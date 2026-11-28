@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## v1.4.1
+
 ### Fixes
 
 - **A lost tmux client no longer leaves a work directory behind**: stopping the interface removed the session with `kill-session` and `kill-server` back to back. The server then kills the pane processes outright, so the inner run never ran its traps and its own `tm_exc_work.*` directory stayed in `TMPDIR` (with the scan files) after the terminal was closed mid-run. `tmux_cleanup` now sends `TERM` to each live pane's process group and waits up to two seconds for the session to close, so the wrapper publishes its status and the inner run cleans up before anything is removed. Skipped once `tmux.rc` is published (a dead pane's pid may already belong to another process). Covered by the new "lost client mid-run" scenario in `tests/test_tmux_ui.sh`.

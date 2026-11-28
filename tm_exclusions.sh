@@ -20,7 +20,7 @@ shopt -u patsub_replacement 2>/dev/null || true
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-readonly VERSION="1.4.0"
+readonly VERSION="1.4.1"
 readonly PROGRAM_NAME="tm-exclusions"
 readonly CUSTOM_CONF="${HOME}/.config/tm_exclusions/custom.conf"
 readonly REPORT_FILE="${HOME}/.config/tm_exclusions/last_report.txt"
