@@ -294,15 +294,18 @@ Events are emitted where the decision is made, not when the batch is flushed:
 
 `--trace` adds the traversal view: `trace_scan_walk()` runs a second `find`
 pass over the same root, streaming one `WALK` line per directory reached
-(`-type d -print`), with the same path-based prune layers as the work scan
-(layer 1 prune zones and layer 2 known static exclusions, each printed then
-pruned; both are empty with `TM_EXCLUSIONS_NO_SCAN_PRUNE=1`). Name-based
-pruning (layer 3) is match-driven, not a path filter, and is not replayed: the
-walk may list a real directory below a match where the work scan already
-stopped. The extra pass is the only cost, and it never changes the scan result,
-the exclusions or the exit status. A failed walk is traced as one `WALK error`
-line; it never fails the run. Without any debug sink, an explicit `--trace`
-writes the same lines to stderr instead of dropping them. Covered by
+(`-type d -print`), with the same path-based prune layers as the work scan:
+layer 1 prune zones (printed then pruned, like the work expression), layer 2
+known static exclusions (pruned without a line, exactly as the work expression
+does), plus the paths that are always pruned — names containing a newline and
+`*.photoslibrary` bundles, which `TM_EXCLUSIONS_NO_SCAN_PRUNE=1` does not
+disable either. Name-based pruning (layer 3) is match-driven, not a path
+filter, and is not replayed: the walk may list a real directory below a match
+where the work scan already stopped. The extra pass is the only cost, and it
+never changes the scan result, the exclusions or the exit status. A failed walk
+is traced as one `WALK error` line; it never fails the run. Without any debug
+sink, an explicit `--trace` writes the same lines to stderr instead of dropping
+them (and a closed stderr never changes the exit status). Covered by
 `tests/test_trace.sh` (`make test`, `make lint`), including a slow-`tmutil`
 scenario that proves the log grows while the scan is still blocked.
 

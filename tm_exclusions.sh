@@ -437,9 +437,10 @@ log_info() {
 # Real-time trace for the debug sink (FD 5, the --tmux right pane). Unlike
 # log_info it never writes to stdout, so a trace line cannot disturb the
 # progress line. Each line is "[ <elapsed>s] <TOKEN> <detail>"; the tokens are
-# the saved report vocabulary (ADD, SKIP, OK, NEED, WOULD, REMOVE, KEEP) plus
-# the scan events (SCAN, FOUND, PRUNE, MATCH, WALK, TMUTIL, STAGE). Plain text,
-# never translated — the report and the debug log are machine-readable.
+# the saved report vocabulary (ADD, SKIP, OK, NEED, WOULD, WOULD_REMOVE,
+# REMOVE, KEEP, BLOCKED, ERROR) plus the scan events (SCAN, STAGE, MATCH,
+# PRUNE, WALK, TMUTIL). Plain text, never translated — the report and the
+# debug log are machine-readable.
 # Silent when no debug sink is open; --trace without a sink writes to stderr so
 # an explicit request is never dropped.
 trace_log() {
@@ -447,7 +448,7 @@ trace_log() {
     if [[ "${DEBUG_LOG_FD}" -eq 1 ]]; then
         printf '[%4ss] %s\n' "$elapsed" "$*" >&5 2>/dev/null || true
     elif [[ "${TRACE}" -eq 1 ]]; then
-        printf '[%4ss] %s\n' "$elapsed" "$*" >&2
+        printf '[%4ss] %s\n' "$elapsed" "$*" >&2 || true
     fi
 }
 
@@ -2569,7 +2570,10 @@ trace_scan_walk() {
     local walk_errors walk_rc walk_path root_glob
     local diagnostic=""
     make_tmp_file walk_errors walk_errors || return 0
-    set -- "$root" -maxdepth 6 -path "*"$'\n'"*" -prune -o
+    # Same shape as the work expression: newline-containing paths and photo
+    # libraries are always pruned (the work scan does the same, whatever
+    # TM_EXCLUSIONS_NO_SCAN_PRUNE says), so the walk never lists them either.
+    set -- "$root" -maxdepth 6 -path "*"$'\n'"*" -prune -o -iname '*.photoslibrary' -prune -o
     if [[ -n "$prune_roots" || -n "$static_roots" ]]; then
         set -- "$@" '('
         local first=1

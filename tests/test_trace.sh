@@ -28,7 +28,8 @@ T_HOME="$WORK/home"
 T_BIN="$WORK/bin"
 mkdir -p "$T_HOME/Work/present" "$T_HOME/Work/already" \
     "$T_HOME/Work/proj/node_modules" "$T_HOME/Work/proj/sub/app" \
-    "$T_HOME/Work/zone/deep/node_modules" "$T_HOME/Work/plain/only" "$T_BIN"
+    "$T_HOME/Work/zone/deep/node_modules" "$T_HOME/Work/plain/only" \
+    "$T_HOME/Work/Pics.photoslibrary/Originals/deep" "$T_BIN"
 
 TMUTIL_CALLS="$WORK/tmutil.calls"
 FIND_CALLS="$WORK/find.calls"
@@ -130,6 +131,8 @@ assert_file_lacks_regex "$WORK/walk.log" "WALK .*/Work/zone/deep" \
     "the walk never descends into a prune zone"
 assert_file_lacks_regex "$WORK/walk.log" "WALK .*/Work/present/" \
     "the walk stops at a known static exclusion"
+assert_file_lacks_regex "$WORK/walk.log" "WALK .*/Work/Pics[.]photoslibrary" \
+    "photo libraries are pruned like the work scan (never listed)"
 assert_file_contains "$WORK/walk.log" "PRUNE   $T_HOME/Work/zone" \
     "the prune decision is traced once"
 
@@ -145,6 +148,8 @@ assert_file_contains "$TMP_SAVE" "WALK    $T_HOME/Work/zone/deep/node_modules" \
     "the unpruned walk visits the zone's subtree"
 assert_file_contains "$TMP_SAVE" "WALK    $T_HOME/Work/present" \
     "the unpruned walk visits a known static exclusion"
+assert_file_lacks_regex "$TMP_SAVE" "WALK .*/Work/Pics[.]photoslibrary" \
+    "photo libraries stay pruned even with TM_EXCLUSIONS_NO_SCAN_PRUNE=1"
 
 # --- --trace without a debug sink: stderr, and never stdout ---
 echo ""
@@ -158,6 +163,17 @@ assert_file_contains "$WORK/nosink.err" "SCAN    end checked=" \
     "the decisions go to stderr too"
 assert_file_lacks_regex "$WORK/nosink.out" '^\[ *[0-9]+s\]' \
     "stdout still holds no trace line"
+
+# --- A closed stderr never changes the exit status ---
+echo ""
+echo "--- --trace with stderr closed ---"
+rc=0
+HOME="$T_HOME" PATH="$T_BIN:$PATH" TM_EXCLUSIONS_DEFAULT_CONF="$CONF" \
+    TM_EXCLUSIONS_REPORT="$WORK/closed.report" \
+    bash "$TM_EXCLUSIONS" --dry-run --trace > "$WORK/closed.out" 2>&- || rc=$?
+assert_eq 0 "$rc" "--trace keeps the exit status when stderr is closed"
+assert_true "--trace with a closed stderr still writes the report" \
+    test -s "$WORK/closed.report"
 
 # --- Real time: the log grows while the scan is still blocked in tmutil ---
 echo ""
