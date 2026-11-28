@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Features
+
+- **`--tmux`'s right pane is now a real trace, and `--trace` makes it complete**: the pane streamed the same `log_info` lines as the left pane, batched at the end of each stage, so a scan showed almost nothing while it ran. Every action now writes one line to the debug log as it happens — `ADD`, `OK`, `SKIP`, `NEED`, `WOULD`, `REMOVE`, `KEEP`, `BLOCKED`, `ERROR`, the `SCAN` start/end counters, `MATCH`, `PRUNE` and the exact `TMUTIL` invocation — in the saved report's untranslated vocabulary, with elapsed seconds. The new `--trace` flag adds a `WALK` line per directory the scan visits, streamed from a second pass that reuses the path-based prune layers (prune zones and known static exclusions); it also works without tmux (debug FIFO, else stderr) and costs one extra traversal of `$HOME`. The scan result, the exclusions and the exit status are unchanged. Covered by the new `tests/test_trace.sh`, including a slow-`tmutil` scenario that proves the log grows mid-run.
+
 ## v1.4.1
 
 ### Fixes

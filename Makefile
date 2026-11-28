@@ -133,6 +133,8 @@ test: ## Run all test suites
 	@bash tests/test_tmp_signal.sh
 	@echo "Running optional tmux interface tests..."
 	@bash tests/test_tmux_ui.sh
+	@echo "Running trace tests..."
+	@bash tests/test_trace.sh
 	@echo "Running home edge case tests..."
 	@bash tests/test_home_edge_cases.sh
 
@@ -185,6 +187,7 @@ lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 	@shellcheck -x -s bash tests/test_loader_guard.sh
 	@shellcheck -x -s bash tests/test_tmp_signal.sh
 	@shellcheck -x -s bash tests/test_tmux_ui.sh
+	@shellcheck -x -s bash tests/test_trace.sh
 	@echo "ShellCheck passed."
 
 install: setup ## Install tm-exclusions to PREFIX (Homebrew bin if writable, else /usr/local/bin)

@@ -40,6 +40,7 @@ declare_i18n_fr() {
     MSG_HELP_OPTIONS="Options :"
     MSG_HELP_QUIET="  -q, --quiet        Mode silencieux"
     MSG_HELP_VERBOSE="  -v, --verbose      Afficher chaque chemin au lieu des résumés groupés"
+    MSG_HELP_TRACE="  --trace            Tracer chaque répertoire visité et chaque action (journal debug / volet --tmux)"
     MSG_BATCH_PRUNED="Élagués :"
     MSG_BATCH_DETAILS="chemins : -v"
     MSG_CATEGORY_DEFAULT="Sans catégorie"

@@ -40,6 +40,7 @@ declare_i18n_en() {
     MSG_HELP_OPTIONS="Options:"
     MSG_HELP_QUIET="  -q, --quiet        Suppress non-essential output"
     MSG_HELP_VERBOSE="  -v, --verbose      Show every path instead of grouped summaries"
+    MSG_HELP_TRACE="  --trace            Trace every visited directory and every action (debug log / --tmux pane)"
     MSG_BATCH_PRUNED="Pruned:"
     MSG_BATCH_DETAILS="paths: -v"
     MSG_CATEGORY_DEFAULT="Uncategorized"
