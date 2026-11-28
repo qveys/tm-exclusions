@@ -472,6 +472,30 @@ else
     assert_true "wrapper: an already published status is never replaced" \
         grep -q '\[ -s "\$TM_EXCLUSIONS_TMUX_RC" \] && return 0' "$WORK/wrapper.copy"
 
+    # --- Log pane style: same spacing and colours as the left pane ---
+    echo ""
+    echo "--- Log pane: styled like the left pane ---"
+    STYLED_LOG="$WORK/styled.log"
+    PLAIN_LOG="$WORK/plain.log"
+    : > "$STYLED_LOG"
+    : > "$PLAIN_LOG"
+    run_pty "$WORK/out-styled" \
+        env HOME="$B_HOME" PATH="$B_BIN:$PATH" TERM=xterm TM_EXCLUSIONS_DEFAULT_CONF="$CONF" \
+            TM_EXCLUSIONS_TMUX_CHILD=1 TM_EXCLUSIONS_DEBUG_FIFO="$STYLED_LOG" \
+            bash "$TM_EXCLUSIONS" --dry-run || true
+    assert_true "log pane: category headers keep the heading colour" \
+        grep -q "$(printf '\033')\\[1;35m══ " "$STYLED_LOG"
+    assert_true "log pane: entries keep the left pane indent and colour" \
+        grep -q "^  $(printf '\033')\\[" "$STYLED_LOG"
+    assert_true "log pane: entries are separated by blank lines" grep -q '^$' "$STYLED_LOG"
+    run_pty "$WORK/out-plain" \
+        env HOME="$B_HOME" PATH="$B_BIN:$PATH" TERM=xterm TM_EXCLUSIONS_DEFAULT_CONF="$CONF" \
+            TM_EXCLUSIONS_DEBUG_FIFO="$PLAIN_LOG" \
+            bash "$TM_EXCLUSIONS" --dry-run || true
+    assert_true "a debug log outside --tmux was written" test -s "$PLAIN_LOG"
+    assert_true "a debug log outside --tmux stays plain" \
+        test "$(grep -c "$(printf '\033')" "$PLAIN_LOG" || true)" -eq 0
+
     # --- Exit status propagation: a failing child exits non-zero ---
     echo ""
     echo "--- Exit status propagation through tmux ---"

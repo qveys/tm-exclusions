@@ -86,6 +86,9 @@ TMP_DIR=""
 # When 1, log_info also appends to FD 5 (opened from TM_EXCLUSIONS_DEBUG_FIFO,
 # a FIFO or, in --tmux mode, the run's debug log file)
 DEBUG_LOG_FD=0
+# When 1, FD 5 gets the same styled lines as the terminal: only for the --tmux
+# log pane (a terminal). Other debug FIFOs and files stay plain.
+DEBUG_LOG_STYLED=0
 # Optional two-pane tmux interface (#14), requested with --tmux. TMUX_MODE marks
 # the flag; TMUX_BIN/SOCK/SESSION name the resources the wrapper creates (so
 # cleanup removes only those, never an existing session); TMUX_CHILD_RC carries
@@ -422,6 +425,11 @@ log_info() {
                 *"${MSG_REPORT_SAVED}"*|*"${MSG_REPORT_DESKTOP_COPY}"*) color="$UI_CYAN"; icon="📄" ;;
             esac
             printf '  %s%s %s%s\n\n' "$color" "$icon" "$*" "$UI_RESET"
+            # The --tmux log pane mirrors the left pane's spacing and colours.
+            if [[ "${DEBUG_LOG_FD}" -eq 1 && "${DEBUG_LOG_STYLED}" -eq 1 ]]; then
+                printf '  %s%s %s%s\n\n' "$color" "$icon" "$*" "$UI_RESET" >&5 2>/dev/null || true
+                return 0
+            fi
         else
             printf '%s\n' "$*"
         fi
@@ -443,7 +451,9 @@ ui_category() {
     clear_progress
     if [[ "${UI}" -eq 1 ]]; then
         printf '\n  %s══ %s ══%s\n' "$UI_HEADING" "$1" "$UI_RESET"
-        if [[ "${DEBUG_LOG_FD}" -eq 1 ]]; then
+        if [[ "${DEBUG_LOG_FD}" -eq 1 && "${DEBUG_LOG_STYLED}" -eq 1 ]]; then
+            printf '\n  %s══ %s ══%s\n' "$UI_HEADING" "$1" "$UI_RESET" >&5 2>/dev/null || true
+        elif [[ "${DEBUG_LOG_FD}" -eq 1 ]]; then
             echo "══ $1 ══" >&5 2>/dev/null || true
         fi
     else
@@ -3856,6 +3866,10 @@ main() {
                 DEBUG_LOG_FD=0
             fi
         fi
+    fi
+
+    if [[ "${DEBUG_LOG_FD}" -eq 1 && -n "${TM_EXCLUSIONS_TMUX_CHILD:-}" ]]; then
+        DEBUG_LOG_STYLED=1
     fi
 
     # Check environment
