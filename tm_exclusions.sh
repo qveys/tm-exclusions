@@ -588,10 +588,13 @@ flush_path_results() {
 
 log_error() {
     clear_progress
+    # A closed or broken stderr must never abort the run: with set -e, an
+    # unguarded redirection failure here used to end the whole process
+    # (reproduced on Linux when fd 2 is closed).
     if [[ -t 2 && "${TERM:-dumb}" != "dumb" && -z "${NO_COLOR:-}" ]]; then
-        printf '\033[33m  ⚠ %s\033[0m\n' "$*" >&2
+        printf '\033[33m  ⚠ %s\033[0m\n' "$*" >&2 || true
     else
-        printf '%s\n' "$*" >&2
+        printf '%s\n' "$*" >&2 || true
     fi
 }
 

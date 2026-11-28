@@ -174,6 +174,11 @@ HOME="$T_HOME" PATH="$T_BIN:$PATH" TM_EXCLUSIONS_DEFAULT_CONF="$CONF" \
 assert_eq 0 "$rc" "--trace keeps the exit status when stderr is closed"
 assert_true "--trace with a closed stderr still writes the report" \
     test -s "$WORK/closed.report"
+rc=0
+HOME="$T_HOME" PATH="$T_BIN:$PATH" TM_EXCLUSIONS_DEFAULT_CONF="$CONF" \
+    TM_EXCLUSIONS_REPORT="$WORK/closed-plain.report" \
+    bash "$TM_EXCLUSIONS" --dry-run > "$WORK/closed-plain.out" 2>&- || rc=$?
+assert_eq 0 "$rc" "a closed stderr never changes the exit status, with or without --trace"
 
 # --- Real time: the log grows while the scan is still blocked in tmutil ---
 echo ""
