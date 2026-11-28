@@ -14,10 +14,10 @@
 class TmExclusions < Formula
   desc "Time Machine exclusion manager for developer Macs"
   homepage "https://github.com/qveys/tm-exclusions"
-  url "https://github.com/qveys/tm-exclusions/archive/refs/tags/v1.3.0.tar.gz"
-  sha256 "4da857c19504d9d0b1ee65e2145591ecb0acfb4d16165ea61f465569638d472e"
+  url "https://github.com/qveys/tm-exclusions/archive/refs/tags/v1.4.0.tar.gz"
+  sha256 "b386fadb20b71271e91403ca3ed78a6904f76f3391003f591c3da581d6b730ee"
   license "MIT"
-  version "1.3.0"
+  version "1.4.0"
 
   depends_on :macos
 
