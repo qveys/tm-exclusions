@@ -654,7 +654,15 @@ CLSTUB
             cl_i=$((cl_i + 1))
         done
         assert_true "real tmux lost client: the scan is running before the kill" test -e "$WORK/cl.ready"
-        cl_client="$(tmux -S "$cl_sock" list-clients -F '#{client_pid}' 2>/dev/null | head -1)"
+        # The socket and cl.ready can exist before attach-session runs (the pane
+        # starts first). Poll for the client instead of racing it.
+        cl_client=""
+        cl_i=0
+        while [ -z "$cl_client" ] && [ "$cl_i" -lt 100 ]; do
+            cl_client="$(tmux -S "$cl_sock" list-clients -F '#{client_pid}' 2>/dev/null | head -1)" || cl_client=""
+            [ -n "$cl_client" ] || sleep 0.1 2>/dev/null || sleep 1
+            cl_i=$((cl_i + 1))
+        done
         assert_true "real tmux lost client: a client is attached" test -n "$cl_client"
         kill "$cl_client" 2>/dev/null || true
         cl_waited=0
