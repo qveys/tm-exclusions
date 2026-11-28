@@ -195,6 +195,16 @@ case "$sub" in
         "${TM_EXCLUSIONS_TMUX_WRAPPER}" < /dev/null >&2 &
         ;;
     attach-session)
+        # Regression guard (not modelled by this stub otherwise): the real
+        # client needs a read-write terminal on stdin. A read-only reopen
+        # ("<") attaches it and it never draws, so the interface stays blank
+        # while the scan runs unseen.
+        if command -v python3 >/dev/null 2>&1; then
+            if ! python3 -c 'import fcntl, os, sys
+sys.exit(0 if (fcntl.fcntl(0, fcntl.F_GETFL) & os.O_ACCMODE) == os.O_RDWR else 1)' 2>/dev/null; then
+                printf 'read-only stdin\n' >> "$TMUX_STDIN_BAD"
+            fi
+        fi
         i=0
         # The pane environment belongs to new-session. The separate client
         # sees session closure through its socket, just like real tmux.
@@ -224,6 +234,7 @@ chmod +x "$STUB_TMUX_DIR/tmux"
 # Exported so the stub tmux (spawned by tmux_launch) always finds the log path,
 # even in the help/redirect/--quiet scenarios that pass no explicit TMUX_CALLS.
 export TMUX_CALLS="$WORK/tmux.calls" TMUX_STUB_TIMEOUTS="$WORK/attach-timeouts"
+export TMUX_STDIN_BAD="$WORK/tmux-stdin-bad"
 
 echo "tm-exclusions optional tmux interface tests (#14)"
 echo "========================================"
@@ -403,12 +414,15 @@ else
     echo "--- Interactive two panes (stub tmux) ---"
     : > "$TMUTIL_CALLS"
     : > "$TMUX_CALLS"
+    rm -f "$TMUX_STDIN_BAD"
     rc=0
     run_pty "$WORK/out-two-panes" \
         env HOME="$B_HOME" PATH="$STUB_TMUX_DIR:$B_BIN:$PATH" TERM=xterm \
             TM_EXCLUSIONS_DEFAULT_CONF="$CONF" TMUX_CALLS="$TMUX_CALLS" \
             bash "$TM_EXCLUSIONS" --tmux --dry-run || rc=$?
     assert_eq 0 "$rc" "interactive --tmux --dry-run exits 0 (child status preserved)"
+    assert_true "the client is attached with a read-write terminal (read-only stdin draws nothing)" \
+        test ! -s "$TMUX_STDIN_BAD"
     assert_true "left pane: new-session runs the re-exec wrapper" grep -q '^SUB=new-session' "$TMUX_CALLS"
     assert_true "right pane: split-window follows the debug log" grep -q '^SUB=split-window' "$TMUX_CALLS"
     # shellcheck disable=SC2016  # the \$ is a literal dollar in the recorded pane command
@@ -663,6 +677,10 @@ CTSTUB
                 bash "$TM_EXCLUSIONS" --tmux --dry-run || rc=$?
         assert_eq 0 "$rc" "real tmux: --tmux --dry-run exits 0"
         assert_eq 1 "$(isexcluded_count)" "real tmux: the scan ran exactly once"
+        # A client attached with a read-only terminal draws nothing: the run
+        # then succeeds silently and the terminal stays blank.
+        assert_file_contains "$WORK/out-real-tmux" "tm-exclusions" \
+            "real tmux: the interface is actually drawn in the terminal"
         assert_eq 0 "$(find "$REAL_TMP" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')" \
             "real tmux: no socket or work directory left behind"
     else
