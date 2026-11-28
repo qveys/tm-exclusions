@@ -609,6 +609,83 @@ CTSTUB
         echo "  SKIP real tmux Ctrl-C: tmux not installed"
     fi
 
+    # --- Real tmux: a lost client stops the run and leaves nothing behind ---
+    echo ""
+    echo "--- Real tmux: lost client mid-run ---"
+    if command -v tmux >/dev/null 2>&1; then
+        CL_TMP="$WORK/lost"
+        mkdir -p "$CL_TMP"
+        # Same slow tmutil as the Ctrl-C scenario: the scan must still be
+        # running when the client disappears.
+        CL_BIN="$WORK/clbin"
+        mkdir -p "$CL_BIN"
+        cp "$B_BIN/tmutil" "$B_BIN/sudo" "$B_BIN/brew" "$CL_BIN/"
+        cat > "$CL_BIN/tmutil" <<'CLSTUB'
+#!/bin/sh
+# A child that ignores HUP models the real scanner: kill-session only HUPs the
+# pane, so the inner run would never get to run its cleanup. Only TERM (sent to
+# the pane's process group before the session goes away) stops it.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap '' HUP
+: > "$CL_READY"
+while [ -e "$CL_READY" ]; do sleep 0.1; done
+printf '[Included] %s\n' "$2"
+exit 0
+CLSTUB
+        chmod +x "$CL_BIN/tmutil"
+        : > "$TMUTIL_CALLS"
+        run_pty "$WORK/out-lost-client" \
+            env HOME="$B_HOME" PATH="$CL_BIN:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" TERM=xterm \
+                CL_READY="$WORK/cl.ready" TMPDIR="$CL_TMP" TM_EXCLUSIONS_DEFAULT_CONF="$CONF" \
+                bash "$TM_EXCLUSIONS" --tmux --dry-run &
+        cl_runner=$!
+        cl_sock=""
+        cl_i=0
+        while [ "$cl_i" -lt 100 ] && [ -z "$cl_sock" ]; do
+            cl_sock="$(find "$CL_TMP" -maxdepth 2 -type s -name s 2>/dev/null | head -1)"
+            [ -n "$cl_sock" ] || sleep 0.1 2>/dev/null || sleep 1
+            cl_i=$((cl_i + 1))
+        done
+        assert_true "real tmux lost client: the private socket appears" test -n "$cl_sock"
+        cl_i=0
+        while [ ! -e "$WORK/cl.ready" ] && [ "$cl_i" -lt 100 ]; do
+            sleep 0.1
+            cl_i=$((cl_i + 1))
+        done
+        assert_true "real tmux lost client: the scan is running before the kill" test -e "$WORK/cl.ready"
+        # The socket and cl.ready can exist before attach-session runs (the pane
+        # starts first). Poll for the client instead of racing it.
+        cl_client=""
+        cl_i=0
+        while [ -z "$cl_client" ] && [ "$cl_i" -lt 100 ]; do
+            cl_client="$(tmux -S "$cl_sock" list-clients -F '#{client_pid}' 2>/dev/null | head -1)" || cl_client=""
+            [ -n "$cl_client" ] || sleep 0.1 2>/dev/null || sleep 1
+            cl_i=$((cl_i + 1))
+        done
+        assert_true "real tmux lost client: a client is attached" test -n "$cl_client"
+        kill "$cl_client" 2>/dev/null || true
+        cl_waited=0
+        while kill -0 "$cl_runner" 2>/dev/null && [ "$cl_waited" -lt 150 ]; do
+            sleep 0.2 2>/dev/null || sleep 1
+            cl_waited=$((cl_waited + 1))
+        done
+        if kill -0 "$cl_runner" 2>/dev/null; then
+            rm -f "$WORK/cl.ready"
+            kill -TERM "$cl_runner" 2>/dev/null || true
+        fi
+        rc=0
+        wait "$cl_runner" 2>/dev/null || rc=$?
+        assert_eq 1 "$rc" "real tmux lost client: the run stops with status 1"
+        assert_file_contains "$WORK/out-lost-client" "Lost the tmux client" \
+            "real tmux lost client: the attach loss is reported"
+        # The inner pane's private work directory is the one that used to leak.
+        assert_eq 0 "$(find "$CL_TMP" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')" \
+            "real tmux lost client: no socket or work directory left behind"
+    else
+        echo "  SKIP real tmux lost client: tmux not installed"
+    fi
+
     # --- Real tmux: a detach at the closing prompt returns the scan status ---
     echo ""
     echo "--- Real tmux: detach at the closing prompt ---"

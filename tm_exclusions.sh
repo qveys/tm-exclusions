@@ -1204,6 +1204,40 @@ cleanup() {
     cleanup_tmp_files
 }
 
+# Stop the run inside the panes before the session is removed. tmux
+# kill-session does not give the pane processes time to run their own traps,
+# and the inner run's private work directory (with its scan files) would be
+# left behind in TMPDIR — exactly what a lost client leaves. Each live pane is
+# its own process-group leader, so TERM to that group reaches the wrapper
+# (status publication) and the inner run (cleanup), then the wrapper closes the
+# session itself. Skipped once the status is published: a dead pane's pid can
+# already belong to another process.
+tmux_stop_panes() {
+    [[ -n "${TMUX_BIN:-}" && -n "${TMUX_SOCK:-}" && -n "${TMUX_SESSION:-}" ]] || return 0
+    if [[ -n "${TMP_DIR:-}" && -s "${TMP_DIR}/tmux.rc" ]]; then
+        return 0
+    fi
+    local panes line pid dead i
+    panes="$("$TMUX_BIN" -S "${TMUX_SOCK}" list-panes -t "${TMUX_SESSION}" \
+        -F '#{pane_dead} #{pane_pid}' 2>/dev/null)" || return 0
+    while IFS= read -r line; do
+        dead="${line%% *}"
+        pid="${line#* }"
+        [[ "$dead" = "0" ]] || continue
+        case "$pid" in ''|*[!0-9]*) continue ;; esac
+        kill -s TERM -- "-${pid}" 2>/dev/null || true
+    done <<EOF
+${panes}
+EOF
+    i=0
+    while [[ "$i" -lt 20 ]]; do
+        "$TMUX_BIN" -S "${TMUX_SOCK}" has-session -t "${TMUX_SESSION}" 2>/dev/null || return 0
+        sleep 0.1 2>/dev/null || sleep 1
+        i=$((i + 1))
+    done
+    return 0
+}
+
 # Remove only the tmux resources this run created: its own dedicated server, on
 # a private socket path inside the run's work directory, its session and its
 # attached client. Never touches an existing tmux server or session: the socket
@@ -1219,6 +1253,8 @@ tmux_cleanup() {
         if [[ -n "${TMUX_CLIENT_PID:-}" ]]; then
             kill "${TMUX_CLIENT_PID}" 2>/dev/null || true
         fi
+        # Let the pane processes clean up before their session goes away.
+        tmux_stop_panes
         if [[ -n "${TMUX_SESSION:-}" ]]; then
             "$TMUX_BIN" -S "$TMUX_SOCK" kill-session -t "$TMUX_SESSION" 2>/dev/null || true
         fi
