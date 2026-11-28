@@ -417,42 +417,68 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 6. HOMEBREW_TOKEN guard — a missing token must fail the run, not skip silently
+# 6. Tap token — the App token comes first, the PAT stays a fallback
 #
-# An `exit 0` here makes the whole Release run green while the tap keeps serving
-# the previous version, which is exactly how v1.3.0 shipped without a tap bump.
+# The tap was updated with a long-lived PAT. The job now mints a token scoped to
+# qveys/homebrew-tools from the same App, and keeps the PAT only for the case
+# where the App is not installed on the tap. Either way a missing token must
+# fail the run, not skip silently: a green run with an un-bumped tap means
+# `brew install` keeps serving the previous version (how v1.3.0 shipped).
 # ---------------------------------------------------------------------------
 echo ""
-echo "--- HOMEBREW_TOKEN guard ---"
+echo "--- Tap token (App first, PAT fallback) ---"
+
+# shellcheck disable=SC2016  # the snippet expands when bash -c runs it
+_guard_snippet='
+    TAP_TOKEN="${APP_TOKEN:-}"
+    if [ -z "${TAP_TOKEN}" ]; then TAP_TOKEN="${HOMEBREW_TOKEN:-}"; fi
+    if [ -z "${TAP_TOKEN:-}" ]; then
+        echo "::error::No tap token: HOMEBREW_TOKEN (or RELEASE_TOKEN) is not set and the App token step failed — the tap was NOT updated for ${TAG}."
+        exit 1
+    fi
+    echo "tap token: ${TAP_TOKEN}"
+'
 
 TESTS_RUN=$((TESTS_RUN + 1))
 _rc=0
-_out="$(bash -c '
-    TAG="v9.9.9"
-    HOMEBREW_TOKEN=""
-    if [ -z "${HOMEBREW_TOKEN:-}" ]; then
-        echo "::error::HOMEBREW_TOKEN (or RELEASE_TOKEN) is not set — the tap was NOT updated for ${TAG}. Add the secret, then re-run: Actions -> Release -> Run workflow -> tag: ${TAG}."
-        exit 1
-    fi
-    echo "token was set"
-' 2>&1)" || _rc=$?
+_out="$(TAG=v9.9.9 APP_TOKEN="" HOMEBREW_TOKEN="" bash -c "$_guard_snippet" 2>&1)" || _rc=$?
 if [[ "$_rc" -eq 1 ]]; then
     TESTS_PASSED=$((TESTS_PASSED + 1))
-    printf "%b  PASS%b Empty HOMEBREW_TOKEN fails the step (exit 1)\n" "$GREEN" "$NC"
+    printf "%b  PASS%b No token at all fails the step (exit 1)\n" "$GREEN" "$NC"
 else
     TESTS_FAILED=$((TESTS_FAILED + 1))
-    printf "%b  FAIL%b Empty HOMEBREW_TOKEN fails the step (expected exit 1, got %d)\n" "$RED" "$NC" "$_rc"
+    printf "%b  FAIL%b No token at all fails the step (expected exit 1, got %d)\n" "$RED" "$NC" "$_rc"
 fi
 
 TESTS_RUN=$((TESTS_RUN + 1))
-if grep -q "::error::" <<<"$_out" &&
-   grep -q "HOMEBREW_TOKEN" <<<"$_out" &&
-   grep -q "the tap was NOT updated for v9.9.9" <<<"$_out"; then
+if grep -q "::error::" <<<"$_out" && grep -q "HOMEBREW_TOKEN" <<<"$_out" && grep -q "v9.9.9" <<<"$_out"; then
     TESTS_PASSED=$((TESTS_PASSED + 1))
     printf "%b  PASS%b Missing token emits an ::error:: annotation naming the tag\n" "$GREEN" "$NC"
 else
     TESTS_FAILED=$((TESTS_FAILED + 1))
     printf "%b  FAIL%b Missing token emits an ::error:: annotation naming the tag (output: '%s')\n" "$RED" "$NC" "$_out"
+fi
+
+TESTS_RUN=$((TESTS_RUN + 1))
+_rc_app=0
+_out_app="$(TAG=v9.9.9 APP_TOKEN="app_tok" HOMEBREW_TOKEN="" bash -c "$_guard_snippet" 2>&1)" || _rc_app=$?
+if [[ "$_rc_app" -eq 0 ]] && grep -q "tap token: app_tok" <<<"$_out_app"; then
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+    printf "%b  PASS%b The App token alone updates the tap (no PAT needed)\n" "$GREEN" "$NC"
+else
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+    printf "%b  FAIL%b The App token alone updates the tap (output: '%s')\n" "$RED" "$NC" "$_out_app"
+fi
+
+TESTS_RUN=$((TESTS_RUN + 1))
+_rc_pat=0
+_out_pat="$(TAG=v9.9.9 APP_TOKEN="" HOMEBREW_TOKEN="pat_tok" bash -c "$_guard_snippet" 2>&1)" || _rc_pat=$?
+if [[ "$_rc_pat" -eq 0 ]] && grep -q "tap token: pat_tok" <<<"$_out_pat"; then
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+    printf "%b  PASS%b The PAT still works as a fallback\n" "$GREEN" "$NC"
+else
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+    printf "%b  FAIL%b The PAT still works as a fallback (output: '%s')\n" "$RED" "$NC" "$_out_pat"
 fi
 
 # The snippets above are copies; assert the real workflow still matches them, so the
@@ -462,7 +488,7 @@ WORKFLOW="${SCRIPT_DIR}/.github/workflows/release.yml"
 # Comment lines are stripped: the guard's own comment mentions "exit 0" on purpose.
 # The sed pattern matches the literal shell text in the workflow, hence single quotes.
 # shellcheck disable=SC2016
-_guard="$(sed -n '/if \[ -z "\${HOMEBREW_TOKEN:-}" \]; then/,/^ *fi$/p' "$WORKFLOW" | grep -v '^[[:space:]]*#')"
+_guard="$(sed -n '/if \[ -z "\${TAP_TOKEN:-}" \]; then/,/^ *fi$/p' "$WORKFLOW" | grep -v '^[[:space:]]*#')"
 if [[ -n "$_guard" ]] && grep -q "exit 1" <<<"$_guard" && ! grep -q "exit 0" <<<"$_guard"; then
     TESTS_PASSED=$((TESTS_PASSED + 1))
     printf "%b  PASS%b release.yml token guard exits non-zero, never 0\n" "$GREEN" "$NC"
@@ -472,22 +498,16 @@ else
 fi
 
 TESTS_RUN=$((TESTS_RUN + 1))
-_rc2=0
-_out2="$(bash -c '
-    TAG="v9.9.9"
-    HOMEBREW_TOKEN="secret_token"
-    if [ -z "${HOMEBREW_TOKEN:-}" ]; then
-        echo "::error::HOMEBREW_TOKEN (or RELEASE_TOKEN) is not set — the tap was NOT updated for ${TAG}."
-        exit 1
-    fi
-    echo "token present"
-' 2>&1)" || _rc2=$?
-if grep -q "token present" <<<"$_out2" && [[ "$_rc2" -eq 0 ]]; then
+_uses_tap_token=0
+grep -qF "x-access-token:\${TAP_TOKEN}" "$WORKFLOW" && _uses_tap_token=1
+if grep -q 'permission-contents: write' "$WORKFLOW" &&
+    grep -q 'repositories: homebrew-tools' "$WORKFLOW" &&
+    [[ "$_uses_tap_token" -eq 1 ]]; then
     TESTS_PASSED=$((TESTS_PASSED + 1))
-    printf "%b  PASS%b Non-empty HOMEBREW_TOKEN proceeds to the tap bump\n" "$GREEN" "$NC"
+    printf "%b  PASS%b release.yml mints a tap-scoped App token and clones with it\n" "$GREEN" "$NC"
 else
     TESTS_FAILED=$((TESTS_FAILED + 1))
-    printf "%b  FAIL%b Non-empty HOMEBREW_TOKEN proceeds to the tap bump (output: '%s')\n" "$RED" "$NC" "$_out2"
+    printf "%b  FAIL%b release.yml mints a tap-scoped App token and clones with it\n" "$RED" "$NC"
 fi
 
 # ---------------------------------------------------------------------------

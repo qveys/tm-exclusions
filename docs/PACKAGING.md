@@ -42,9 +42,9 @@ t="$(mktemp)" && \
 
 When the changelog has no release notes, initial publication uses GitHub-generated notes. Re-running the workflow preserves the existing release body and proceeds to the tap update.
 
-After a **`v*`** tag is pushed, `.github/workflows/release.yml` creates/updates the GitHub Release (injecting release notes extracted directly from `CHANGELOG.md`) and updates **`Formula/tm-exclusions.rb`** in **`qveys/homebrew-tools`** using repository secret **`HOMEBREW_TOKEN`**.
+After a **`v*`** tag is pushed, `.github/workflows/release.yml` creates/updates the GitHub Release (injecting release notes extracted directly from `CHANGELOG.md`) and updates **`Formula/tm-exclusions.rb`** in **`qveys/homebrew-tools`** using a token **minted per job by the Housekeeper App** for that repository only (`owner: qveys`, `repositories: homebrew-tools`, `Contents: write`). Nothing long-lived is stored: the token expires with the job.
 
-`HOMEBREW_TOKEN` should be a **fine-grained** token, not a classic PAT: resource owner `qveys`, repository access limited to `qveys/homebrew-tools`, permission **Contents: Read and write** (Metadata: Read is added automatically). That is all the job needs (clone, commit, push), and it keeps a leaked secret from reaching any other repository. The workflow accepts `RELEASE_TOKEN` as a fallback name.
+Repository secret **`HOMEBREW_TOKEN`** remains a fallback for when the App is not installed on the tap. If you use it, make it a **fine-grained** token, not a classic PAT: resource owner `qveys`, repository access limited to `qveys/homebrew-tools`, permission **Contents: Read and write** (Metadata: Read is added automatically). The workflow accepts `RELEASE_TOKEN` as an alternative secret name. When neither is available the job fails with an `::error::` annotation instead of silently leaving the tap on the previous version.
 
 Then:
 
