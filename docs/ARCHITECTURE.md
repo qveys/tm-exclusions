@@ -215,9 +215,14 @@ session environment of the `new-session` process only (passed with `env`, never
 special characters are safe, there is no shell-injection surface, and a failed
 launch cannot leave `TM_EXCLUSIONS_DEBUG_FIFO` (or the other variables) set for
 the fallback run. The wrapper records the inner exit status in `TMP_DIR/tmux.rc`,
-then closes the session. The client runs in the background on an explicit tty
-(a background command otherwise reads `/dev/null`, and tmux cannot use an
-indirect `/dev/tty`) while the outer script `wait`s for it: a signal interrupts
+then closes the session. The client runs in the background on an explicit
+read-write handle on this run's terminal (`<>/dev/ttysN`, since a background
+command otherwise reads `/dev/null`): with a read-only reopen (`<`) tmux
+attaches the client and then never draws, leaving a blank screen for the whole
+scan, and tmux 3.8 refuses `/dev/tty` outright, so neither is used. The client's
+stderr goes to `TMP_DIR/tmux_attach.err` instead of `/dev/null`, and its first
+line is reported when the client fails while the run is still going. The outer
+script `wait`s for the client: a signal interrupts
 that `wait`, so cleanup runs immediately instead of after the user detaches
 (a foreground `attach-session` defers `TERM` for its whole lifetime). A plain
 detach (`Ctrl-b d`) is re-attached; losing the client while the run is still

@@ -1456,13 +1456,23 @@ tmux_launch() {
     # detach (Ctrl-b d) while the inner run is still going.
     local client_pid="" attach_rc=0
     # The terminal device of this run: a background command would otherwise
-    # read /dev/null, and tmux needs a real tty on stdin (it cannot reuse
-    # /dev/tty when it was opened indirectly).
-    local tty_dev=""
+    # read /dev/null. tmux needs a read-write handle on that terminal: a plain
+    # "<" reopen is read-only, and the client then attaches without ever
+    # drawing the panes (no error, no output). "<>" opens it read-write, like
+    # an inherited terminal. /dev/tty is deliberately not used as a fallback:
+    # it is not this session's device and tmux 3.8 refuses it.
+    local tty_dev="" attach_err="${TMP_DIR}/tmux_attach.err"
     tty_dev="$(tty 2>/dev/null)" || tty_dev=""
-    case "$tty_dev" in /dev/*) ;; *) tty_dev="/dev/tty" ;; esac
+    case "$tty_dev" in /dev/*) ;; *) tty_dev="" ;; esac
     while :; do
-        "$TMUX_BIN" -S "$sock" attach-session -t "$session" < "$tty_dev" 2>/dev/null &
+        # Client stderr goes to a file, not /dev/null: a client that cannot
+        # attach has to say why instead of leaving the screen blank.
+        if [[ -n "$tty_dev" ]]; then
+            "$TMUX_BIN" -S "$sock" attach-session -t "$session" \
+                <>"$tty_dev" 2>"$attach_err" &
+        else
+            "$TMUX_BIN" -S "$sock" attach-session -t "$session" 2>"$attach_err" &
+        fi
         client_pid=$!
         TMUX_CLIENT_PID="$client_pid"
         attach_rc=0
@@ -1472,7 +1482,12 @@ tmux_launch() {
         if "$TMUX_BIN" -S "$sock" has-session -t "$session" 2>/dev/null; then
             [[ "$attach_rc" -eq 0 ]] && continue
             # The interface is gone while the run is still going: stop it and
-            # report, rather than starting a second scan.
+            # report, rather than starting a second scan. The client's own
+            # message explains a failed attach; it would otherwise stay in the
+            # file unseen.
+            if [[ -s "$attach_err" ]]; then
+                log_error "$(head -n 1 "$attach_err" 2>/dev/null)"
+            fi
             log_error "${MSG_TMUX_ATTACH_LOST}"
             tmux_cleanup
             TMUX_CHILD_RC=1

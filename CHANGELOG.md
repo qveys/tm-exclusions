@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Fixes
+
+- **`--tmux` no longer shows a blank screen for the whole run**: the attach client was started with a read-only reopen of the terminal (`< /dev/ttysN`). Real tmux (3.8) attaches such a client, registers it in `list-clients`, and then never draws the two panes, so the interface stayed empty from start to finish with no error, and `--tmux` looked like a run that output nothing. The client now gets a read-write handle (`<>` on the same device), and its stderr goes to `TMP_DIR/tmux_attach.err` instead of `/dev/null`; when the client fails while the run is still going, the first stderr line is reported next to `MSG_TMUX_ATTACH_LOST`. The `/dev/tty` fallback (rejected by tmux 3.8) is dropped: without a usable device the client runs on the inherited stdin and fails loudly. Covered by `tests/test_tmux_ui.sh`, which now checks that the attach client's stdin is `O_RDWR` and, on the real-tmux scenario, that the interface is actually drawn in the terminal.
+
 ## v1.4.0
 
 ### Fixes
