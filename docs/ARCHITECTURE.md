@@ -247,9 +247,15 @@ empty or half-written status, and a published status is never replaced. `finish`
 ignores INT/TERM/HUP with its very first statement, so the signal sent by the
 parent's cleanup cannot interfere.
 `tmux_cleanup` (run from `cleanup`, so also on EXIT/INT/TERM/HUP) stops the
-client, kills only this run's session and server, and removes the socket file
-that tmux 3.x can leave behind; the log file, wrapper and rc file go with `TMP_DIR`
-when the work directory is removed.
+client, sends `TERM` to each live pane's process group (each pane is its own
+session leader) and waits up to two seconds for the wrapper to publish its
+status and the inner run to clean up — `kill-session`/`kill-server` alone leave
+the inner run *no* time to run its traps, and its own `tm_exc_work.*` directory
+stayed behind when the terminal was closed mid-run. Once `tmux.rc` is published
+this step is skipped: a finished pane's pid can already belong to another
+process. Then it kills only this run's session and server and removes the socket
+file that tmux 3.x can leave behind; the log file, wrapper and rc file go with
+`TMP_DIR` when the work directory is removed.
 
 Fallbacks happen only before the inner run starts: no usable tmux →
 `MSG_TMUX_NOT_FOUND`; a failed log-file/`new-session` creation (or a socket path too long
