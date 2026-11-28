@@ -701,4 +701,24 @@ for operation in edit create; do
     done
 done
 
+# ---------------------------------------------------------------------------
+# 10. Signed release commit — `make release` publishes a signed commit
+#
+# GitHub rejects unsigned commits on the protected branches, and the release
+# branch is published directly, so the commit has to be created with -S. The
+# target also refuses to start without a signing key: failing after the branch
+# and the version bump would leave a half-made release behind.
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- Signed release commit (Makefile) ---"
+
+REPO_MAKEFILE="${SCRIPT_DIR}/Makefile"
+
+# shellcheck disable=SC2016  # the \$ is a literal dollar in the Makefile line
+assert_true "make release: the release commit is signed (-S)" \
+    grep -q 'git commit -S -m "🔖 chore(release): bump to v\$(VERSION)"' "$REPO_MAKEFILE"
+assert_true "make release: a missing signing key stops the target before the bump" \
+    grep -q 'the release commit must be signed' "$REPO_MAKEFILE"
+
+
 test_summary

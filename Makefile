@@ -255,6 +255,12 @@ release: ## Cut a release PR — make release VERSION=x.y.z  (run make tag after
 	    echo "Error: '## Unreleased' section in CHANGELOG.md is empty. Add release notes before cutting a release." >&2; \
 	    exit 1; \
 	  }
+	@signing_key="$$(git config --get user.signingkey)"; \
+	  test -n "$$signing_key" || { \
+	    echo "Error: user.signingkey is empty or unset — the release commit must be signed (GitHub rejects unsigned commits)." >&2; \
+	    echo "Configure with: git config --global user.signingkey <KEYID>" >&2; \
+	    exit 1; \
+	  }
 	@$(MAKE) check
 	@git checkout -b release/v$(VERSION) origin/$(BASE_BRANCH)
 	@current_version="$$(sed -n 's/^readonly VERSION="\([^"]*\)"/\1/p' $(SCRIPT))"; \
@@ -267,7 +273,7 @@ release: ## Cut a release PR — make release VERSION=x.y.z  (run make tag after
 	@tmp_file="$$(mktemp)"; \
 	  awk '/^## Unreleased$$/{print; print ""; print "## v$(VERSION)"; next}1' CHANGELOG.md > "$$tmp_file" && mv "$$tmp_file" CHANGELOG.md
 	@git add $(SCRIPT) CHANGELOG.md
-	@git commit -m "🔖 chore(release): bump to v$(VERSION)"
+	@git commit -S -m "🔖 chore(release): bump to v$(VERSION)"
 	@git push -u origin release/v$(VERSION)
 	@pr_body="$$(printf 'Release v%s.\n\n### Changelog\n\n%s\n\n---\nAfter merge, push the tag to trigger the GitHub release workflow:\n```\nmake tag VERSION=%s\n```\n' "$(VERSION)" "$$(awk '/^## v$(VERSION)$$/{found=1; next} found && /^## /{found=0} found && NF{print}' CHANGELOG.md)" "$(VERSION)")"; \
 	  printf '%s\n' "$$pr_body" | gh pr create --title "🔖 chore(release): v$(VERSION)" --body-file - --base $(BASE_BRANCH)

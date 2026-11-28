@@ -61,7 +61,7 @@ If a past release (e.g. before this auto-sync was in place) left a stale install
 
 ## Release cadence and automation
 
-- **Manual releases (Major / Minor / deliberate Patch)**: run `make release VERSION=x.y.z` to cut a release PR with checked changelog notes, merge on GitHub, then run `make tag VERSION=x.y.z` to push the signed tag.
+- **Manual releases (Major / Minor / deliberate Patch)**: run `make release VERSION=x.y.z` to cut a release PR with checked changelog notes, merge on GitHub, then run `make tag VERSION=x.y.z` to push the signed tag. Both steps need a signing key: `make release` creates the bump commit with `git commit -S` and refuses to start when `user.signingkey` is unset (SSH or GPG signing, whichever `gpg.format` selects), because GitHub rejects unsigned commits on the protected branches.
 - **Automated patch releases (Cadence of 5 PRs)**: `.github/workflows/auto-patch.yml` runs after every push to `master`. If $\ge 5$ PRs have been merged since the last release tag without an intermediate manual release, it automatically applies the patch release directly on `master` (bumps `VERSION`, rolls `CHANGELOG.md`, tags `vX.Y.(Z+1)` and publishes to GitHub and Homebrew) without requiring an intermediate PR. Inspect status locally at any time with `make auto-patch DRY_RUN=1`.
 
 ## Relationship to epic #34
