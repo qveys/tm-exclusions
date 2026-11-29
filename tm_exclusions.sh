@@ -536,18 +536,31 @@ trace_log() {
 }
 
 # One aligned trace event: "<TOKEN>  <detail>" (token padded to 7 columns).
-# In the --tmux log pane only, the token gets the left pane's colour for the
-# same outcome; debug files and FIFOs keep the plain vocabulary.
+# In the --tmux log pane only, every token gets its own colour (256-colour
+# palette), so each event type is told apart at a glance. Debug files and
+# FIFOs keep the plain vocabulary.
 trace_event() {
     local token="$1" color=""
     shift
     if [[ "${DEBUG_LOG_FD}" -eq 1 && "${DEBUG_LOG_STYLED}" -eq 1 ]]; then
         case "$token" in
-            ADD|OK) color="$UI_GREEN" ;;
-            WOULD|WOULD_REMOVE|NEED|REMOVE|MATCH) color="$UI_CYAN" ;;
-            BLOCKED|ERROR) color=$'\033[33m' ;;
-            SCAN|STAGE) color="$UI_HEADING" ;;
-            *) color="$UI_DIM" ;;
+            ADD) color=$'\033[38;5;46m' ;;
+            OK) color=$'\033[38;5;71m' ;;
+            WOULD) color=$'\033[38;5;51m' ;;
+            WOULD_REMOVE) color=$'\033[38;5;37m' ;;
+            NEED) color=$'\033[38;5;39m' ;;
+            REMOVE) color=$'\033[38;5;208m' ;;
+            MATCH) color=$'\033[38;5;141m' ;;
+            BLOCKED) color=$'\033[38;5;220m' ;;
+            ERROR) color=$'\033[1;38;5;196m' ;;
+            SCAN) color=$'\033[1;38;5;201m' ;;
+            STAGE) color=$'\033[38;5;213m' ;;
+            TMUTIL) color=$'\033[38;5;33m' ;;
+            SKIP) color=$'\033[38;5;180m' ;;
+            KEEP) color=$'\033[38;5;177m' ;;
+            PRUNE) color=$'\033[38;5;105m' ;;
+            WALK) color=$'\033[38;5;109m' ;;
+            *) color=$'\033[38;5;252m' ;;
         esac
     fi
     if [[ -n "$color" ]]; then

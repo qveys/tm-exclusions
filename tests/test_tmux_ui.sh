@@ -499,12 +499,26 @@ else
         END { exit ok ? 0 : 1 }' "$STYLED_LOG" > /dev/null && action_ok=1 || action_ok=0
     assert_eq 1 "$action_ok" \
         "log pane: an action line keeps the left pane indent, colour and trailing blank line"
-    assert_true "log pane: trace tokens get the left pane colour (WOULD in cyan)" \
-        grep -q "$(printf '\033')\\[1;36mWOULD  $(printf '\033')\\[0m " "$STYLED_LOG"
+    assert_true "log pane: trace tokens are coloured (WOULD)" \
+        grep -q "$(printf '\033')\\[38;5;51mWOULD  $(printf '\033')\\[0m " "$STYLED_LOG"
     assert_true "log pane: trace timestamps are dimmed" \
         grep -q "^$(printf '\033')\\[2m\\[ *[0-9]*s\\]" "$STYLED_LOG"
     assert_true "log pane: section titles keep the heading colour" \
         grep -q "$(printf '\033')\\[1;35m  ━━ " "$STYLED_LOG"
+    # Every token the script emits has a colour of its own (never dim, never shared).
+    TOKENS_FUNCS="$WORK/tokens-funcs.sh"
+    TOKENS_LOG="$WORK/tokens.log"
+    write_functions_file "$TOKENS_FUNCS"
+    tokens="$(grep -o 'trace_event [A-Z_]*' "$TM_EXCLUSIONS" | sort -u | awk '{print $2}' | tr '\n' ' ')"
+    # shellcheck disable=SC2016  # expanded by the inner bash
+    bash -c 'set -eu; source "$1"; exec 5>"$2"; DEBUG_LOG_FD=1; DEBUG_LOG_STYLED=1
+        for t in $3; do trace_event "$t" detail; done' _ "$TOKENS_FUNCS" "$TOKENS_LOG" "$tokens"
+    assert_eq "$(printf '%s' "$tokens" | wc -w | tr -d ' ')" \
+        "$(awk -v esc="$(printf '\033')" '{ i = index($0, "] " esc); if (i) { c = substr($0, i + 2); sub(/m.*/, "", c); print c } }' "$TOKENS_LOG" | sort -u | grep -c .)" \
+        "log pane: every trace token has a distinct colour"
+    assert_true "log pane: no trace token is dim" \
+        test "$(grep -c "\\] $(printf '\033')\\[2m" "$TOKENS_LOG" || true)" -eq 0
+
     WARN_CONF="$WORK/warn.conf"
     WARN_LOG="$WORK/warn.log"
     printf 'keep|not-an-absolute-path|invalid keep\n' > "$WARN_CONF"
