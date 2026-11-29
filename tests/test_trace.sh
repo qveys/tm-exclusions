@@ -131,6 +131,8 @@ assert_file_lacks_regex "$WORK/walk.log" "WALK .*/Work/zone/deep" \
     "the walk never descends into a prune zone"
 assert_file_lacks_regex "$WORK/walk.log" "WALK .*/Work/present/" \
     "the walk stops at a known static exclusion"
+assert_file_contains "$WORK/walk.log" "WALK    $T_HOME/Work/present" \
+    "the static exclusion boundary itself is listed before stopping"
 assert_file_lacks_regex "$WORK/walk.log" "WALK .*/Work/Pics[.]photoslibrary" \
     "photo libraries are pruned like the work scan (never listed)"
 assert_file_contains "$WORK/walk.log" "PRUNE   $T_HOME/Work/zone" \

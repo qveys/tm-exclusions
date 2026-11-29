@@ -295,9 +295,9 @@ Events are emitted where the decision is made, not when the batch is flushed:
 `--trace` adds the traversal view: `trace_scan_walk()` runs a second `find`
 pass over the same root, streaming one `WALK` line per directory reached
 (`-type d -print`), with the same path-based prune layers as the work scan:
-layer 1 prune zones (printed then pruned, like the work expression), layer 2
-known static exclusions (pruned without a line, exactly as the work expression
-does), plus the paths that are always pruned — names containing a newline and
+layer 1 prune zones and layer 2 known static exclusions (each boundary is
+listed once, then pruned — the trace shows where the walk stopped), plus the
+paths that are always pruned — names containing a newline and
 `*.photoslibrary` bundles, which `TM_EXCLUSIONS_NO_SCAN_PRUNE=1` does not
 disable either. Name-based pruning (layer 3) is match-driven, not a path
 filter, and is not replayed: the walk may list a real directory below a match

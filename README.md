@@ -123,13 +123,14 @@ Each trace line reads `[ 12s] TOKEN detail`: the elapsed seconds, a report token
 (`ADD`, `OK`, `SKIP`, `NEED`, `WOULD`, `REMOVE`, `WOULD_REMOVE`, `KEEP`,
 `BLOCKED`, `ERROR`), a scan event (`SCAN`, `STAGE`, `MATCH`, `PRUNE`, `TMUTIL`)
 and the event detail. `--trace` adds one `WALK` line per directory the scan
-visits, in order, with the same path-based prune layers as the work scan (prune
-zones, known static exclusions, and the always-skipped photo libraries and
-newline paths) — an auditable record of where the scan went and why each path
-was kept or dropped. Name-based pruning (a match that stops the descent below
-it) is match-driven and is not replayed: the walk can still list a directory
-below such a match. The tokens are not translated: like the saved report, the
-debug log stays plain, machine-readable text.
+visits, in order, with the same path-based prune layers as the work scan: each
+prune boundary (a prune zone or a known static exclusion) is listed once, then
+pruned, and photo libraries and newline paths are never listed — an auditable
+record of where the scan went and why each path was kept or dropped. Name-based
+pruning (a match that stops the descent below it) is match-driven and is not
+replayed: the walk can still list a directory below such a match. The tokens are
+not translated: like the saved report, the debug log stays plain,
+machine-readable text.
 
 `--trace` also works without tmux: the same lines go to the
 `TM_EXCLUSIONS_DEBUG_FIFO` target when one is set, and to stderr otherwise, so
