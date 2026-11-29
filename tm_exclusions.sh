@@ -199,14 +199,24 @@ UI_CYAN=""
 UI_HEADING=""
 UI_GREEN=""
 UI_DIM=""
+# Second at which SCAN_COLUMNS was last read (see prepare_status).
+UI_COLUMNS_AT=-1
+
+# Read the width of stdout itself, including a tmux pane. Keeps the last known
+# width when stdout is not a terminal.
+ui_read_columns() {
+    local cols
+    { cols="$(stty size <&3 2>/dev/null || true)"; } 3>&1
+    cols="${cols##* }"
+    case "$cols" in ''|0|*[!0-9]*) return 0 ;; esac
+    SCAN_COLUMNS="$cols"
+}
 
 init_ui() {
     if [[ -t 1 && "${TERM:-dumb}" != "dumb" && -z "${NO_COLOR:-}" && "${QUIET}" -eq 0 ]]; then
         UI=1
-        # Read the width of stdout itself, including a tmux pane.
-        { SCAN_COLUMNS="$(stty size <&3 2>/dev/null || true)"; } 3>&1
-        SCAN_COLUMNS="${SCAN_COLUMNS##* }"
-        case "$SCAN_COLUMNS" in ''|0|*[!0-9]*) SCAN_COLUMNS=80 ;; esac
+        ui_read_columns
+        UI_COLUMNS_AT=$SECONDS
         UI_RESET=$'\033[0m'
         UI_CYAN=$'\033[1;36m'
         UI_HEADING=$'\033[1;35m'
@@ -243,6 +253,12 @@ ui_section() {
 
 # Counted stages cache their bar. Unknown totals use a moving marker.
 prepare_status() {
+    # The pane can change size during the run (a tmux client attaches, the
+    # window is resized): read the width again, at most once per second.
+    if [[ "$UI_COLUMNS_AT" != "$SECONDS" ]]; then
+        UI_COLUMNS_AT=$SECONDS
+        ui_read_columns
+    fi
     local meter="$UI_METER"
     if [[ -z "$meter" ]]; then
         local track="...." pos=$((SECONDS % 4))
@@ -292,6 +308,40 @@ show_scan_path() {
     draw_status "$UI_DIM$prefix$display$UI_RESET"
 }
 
+# Fit "<stage> <path>" in $3 cells and set ACTIVITY_TEXT. The stage stays
+# whole and the path loses its start, so the folder being worked on stays
+# visible. A non-ASCII character may take two cells: each one reserves an
+# extra cell.
+fit_activity() {
+    local stage="$1" path="$2" width="$3" text wide keep
+    text="$stage${path:+ $path}"
+    wide="${text//[ -~]/}"
+    if (( ${#text} + ${#wide} <= width )); then
+        ACTIVITY_TEXT="$text"
+        return 0
+    fi
+    if [[ -n "$path" ]]; then
+        wide="${stage//[ -~]/}${path//[ -~]/}"
+        # Room for the path tail after "<stage> …".
+        keep=$((width - ${#stage} - ${#wide} - 2))
+        if (( keep >= 8 )); then
+            ACTIVITY_TEXT="$stage …${path: -keep}"
+            return 0
+        fi
+    fi
+    # Too narrow for the stage: the end of the path (or of the stage) only.
+    text="${path:-$stage}"
+    wide="${text//[ -~]/}"
+    keep=$((width - 1 - ${#wide}))
+    if (( ${#text} + ${#wide} <= width )); then
+        ACTIVITY_TEXT="$text"
+    elif (( keep >= 1 )); then
+        ACTIVITY_TEXT="…${text: -keep}"
+    else
+        ACTIVITY_TEXT=""
+    fi
+}
+
 # Keep blocking commands in the foreground. Only the elapsed-time display runs
 # in the background, and clear_progress joins it before the next output.
 start_activity() {
@@ -304,17 +354,13 @@ start_activity() {
             "$HOME") path="~" ;;
             "$HOME/"*) path="~/${path#"$HOME/"}" ;;
         esac
-        label="$label ${path//[[:cntrl:]]/?}"
+        path="${path//[[:cntrl:]]/?}"
     fi
+    local full_label="$label${path:+ $path}"
     prepare_status
-    local width=$(((STATUS_COLUMNS - 8) / 2))
-    if (( width < 4 )); then width=4; fi
-    local full_label="$label"
-    if (( ${#label} > width )); then
-        local half=$(((width - 1) / 2))
-        label="${label:0:half}…${label: -half}"
-    fi
-    draw_status "$UI_DIM$label$UI_RESET"
+    # Leave room for the " · <elapsed>s" suffix.
+    fit_activity "$label" "$path" $((STATUS_COLUMNS - 8))
+    draw_status "$UI_DIM$ACTIVITY_TEXT$UI_RESET"
     (
         while sleep 1; do
             elapsed=$((SECONDS - started))
@@ -327,7 +373,8 @@ start_activity() {
                 show_scan_path "$full_label" "${elapsed}s " "${elapsed}s "
             else
                 prepare_status
-                draw_status "$UI_DIM$label · ${elapsed}s$UI_RESET"
+                fit_activity "$label" "$path" $((STATUS_COLUMNS - 8))
+                draw_status "$UI_DIM$ACTIVITY_TEXT · ${elapsed}s$UI_RESET"
             fi
         done
     ) &
@@ -1040,7 +1087,8 @@ path_size_column() {
             # "mark": remember a partial (du exited non-zero) measurement.
             if [[ "$UI" -eq 1 ]]; then start_activity "$MSG_UI_MEASURE" "$p"; fi
             szk="$(du_size_kb "$np" mark)"
-            if [[ "$UI" -eq 1 ]]; then clear_progress; prepare_status; draw_status; fi
+            # Keep the path on screen while the rule is applied.
+            if [[ "$UI" -eq 1 ]]; then clear_progress; show_scan_path "$p"; fi
             du_size_record "$np" "$szk"
             case "$szk" in
                 *'!') szk="${szk%!}" ;;
@@ -1437,7 +1485,17 @@ tmux_launch() {
     TMUX_SOCK="$sock"
     TMUX_SESSION="$session"
 
-    local launch_rc=0 left_pane
+    local launch_rc=0 left_pane term_size term_rows=24 term_cols=80
+    # A detached session starts at 80x24 until the client attaches, and the
+    # left pane would measure half of that. Create it at the terminal's size.
+    { term_size="$(stty size <&3 2>/dev/null || true)"; } 3>&1
+    case "$term_size" in
+        [1-9]*' '[1-9]*)
+            term_rows="${term_size%% *}"
+            term_cols="${term_size##* }"
+            ;;
+    esac
+    case "$term_rows$term_cols" in *[!0-9]*) term_rows=24; term_cols=80 ;; esac
     # Pass the child/pane environment only to the tmux process that creates the
     # session (never to this shell), so a failed launch cannot leave
     # TM_EXCLUSIONS_DEBUG_FIFO (or any other variable) set for the fallback run.
@@ -1452,7 +1510,7 @@ tmux_launch() {
         TM_EXCLUSIONS_TMUX_SESSION="$session" \
         TM_EXCLUSIONS_TMUX_DONE_MSG="$MSG_TMUX_DONE" \
         "$TMUX_BIN" -S "$sock" start-server \; set-option -gw remain-on-exit on \; \
-        new-session -d -P -F '#{pane_id}' -s "$session" \
+        new-session -d -x "$term_cols" -y "$term_rows" -P -F '#{pane_id}' -s "$session" \
         'exec "$TM_EXCLUSIONS_TMUX_WRAPPER"')" || launch_rc=$?
     if [[ "$launch_rc" -ne 0 ]]; then
         log_error "${MSG_TMUX_FALLBACK}"

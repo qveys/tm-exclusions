@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Fixes
 
 - **The `--tmux` log pane now looks like the left pane**: the right pane printed bare log lines, with no spacing and no colours, so categories and actions were hard to tell apart. In the tmux child only, the debug log stream now receives the same indented, coloured lines as the terminal (green ✓ for exclusions, cyan for dry-run, heading colour for `━━` section titles and `══ Category ══`, yellow ⚠ for warnings and errors, a blank line between entries). Debug FIFOs and files used outside `--tmux` stay plain. Covered in `tests/test_tmux_ui.sh`.
+- **The progress line keeps its information in narrow panes**: in `--tmux`, the left pane measured its width once, while the detached session still had tmux's 80x24 default, then kept that stale width after the client attached. The status line (for example `Me…uv` while measuring a folder) was cut far below the real pane width. The session is now created at the terminal size, the width is read again at most once per second, and the activity line keeps the stage name whole and shortens the path from its start (`Measuring directory …/folder/name/uv`). After a folder is measured, its path stays on screen instead of an empty line.
 
 ## v1.4.1
 

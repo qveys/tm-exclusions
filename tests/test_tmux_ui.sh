@@ -425,6 +425,8 @@ else
         test ! -s "$TMUX_STDIN_BAD"
     assert_true "left pane: new-session runs the re-exec wrapper" grep -q '^SUB=new-session' "$TMUX_CALLS"
     assert_true "right pane: split-window follows the debug log" grep -q '^SUB=split-window' "$TMUX_CALLS"
+    assert_true "the session is created at the terminal size, not tmux's 80x24 default" \
+        grep -Eq '^SUB=new-session ARGS=new-session -d -x [1-9][0-9]* -y [1-9][0-9]* ' "$TMUX_CALLS"
     # shellcheck disable=SC2016  # the \$ is a literal dollar in the recorded pane command
     assert_true "the two destinations differ: left runs the wrapper, right follows the log" \
         grep -q 'SUB=new-session ARGS=.*exec "\$TM_EXCLUSIONS_TMUX_WRAPPER"' "$TMUX_CALLS"

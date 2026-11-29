@@ -2124,6 +2124,23 @@ sleep 2
 clear_progress >/dev/null
 grep -Eq "50%.*[1-9]s .*ry" "$3/narrow"
 SCAN_COLUMNS=80
+# The stage stays whole and the path keeps its end (the folder being measured).
+long_path="$HOME/Library/Caches/a/rather/long/folder/name/uv"
+start_activity "Mesure du dossier" "$long_path" > "$3/fit-activity"
+clear_progress >/dev/null
+grep -Fq "Mesure du dossier …" "$3/fit-activity"
+grep -Fq "folder/name/uv" "$3/fit-activity"
+# Too narrow for the stage: the end of the path is still shown.
+SCAN_COLUMNS=40
+start_activity "Mesure du dossier" "$long_path" > "$3/fit-narrow"
+clear_progress >/dev/null
+grep -Fq "…" "$3/fit-narrow"
+grep -Fq "name/uv" "$3/fit-narrow"
+# A width that cannot be read (stdout is a file) keeps the last known one.
+UI_COLUMNS_AT=-1
+prepare_status
+[[ "$SCAN_COLUMNS" -eq 40 ]]
+SCAN_COLUMNS=80
 progress_step >> "$3/progress"
 grep -q "100%  2/2" "$3/progress"
 [[ "$UI_PROGRESS" -eq 0 ]]
