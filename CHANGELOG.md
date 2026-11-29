@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixes
 
-- **Every `--trace` token has its own colour in the `--tmux` log pane**: `TMUTIL`, `SKIP`, `KEEP`, `PRUNE` and `WALK` were only dimmed and looked uncoloured, and several tokens shared a colour. Each of the 16 tokens now has a distinct colour from the 256-colour palette (for example bright green `ADD`, orange `REMOVE`, bold red `ERROR`, blue `TMUTIL`). Debug files and FIFOs stay plain. A test checks that every token the script emits gets a distinct, non-dim colour.
+- **Every `--trace` token has its own colour in the `--tmux` log pane**: `TMUTIL`, `SKIP`, `KEEP`, `PRUNE` and `WALK` were only dimmed and looked uncoloured, and several tokens shared a colour. Each of the 16 tokens now has a distinct colour from the 256-colour palette (for example green `ADD`, orange `REMOVE`, bold red `ERROR`, blue `TMUTIL`). The colours are mid-luminance, with at least 3:1 contrast on both a dark and a light pane. Debug files and FIFOs stay plain. Tests check that every token the script emits gets a distinct, non-dim colour that meets that contrast.
 
 ### Features
 

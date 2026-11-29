@@ -537,30 +537,31 @@ trace_log() {
 
 # One aligned trace event: "<TOKEN>  <detail>" (token padded to 7 columns).
 # In the --tmux log pane only, every token gets its own colour (256-colour
-# palette), so each event type is told apart at a glance. Debug files and
-# FIFOs keep the plain vocabulary.
+# palette), so each event type is told apart at a glance. The colours are
+# mid-luminance: at least 3:1 contrast on both a black and a white pane.
+# Debug files and FIFOs keep the plain vocabulary.
 trace_event() {
     local token="$1" color=""
     shift
     if [[ "${DEBUG_LOG_FD}" -eq 1 && "${DEBUG_LOG_STYLED}" -eq 1 ]]; then
         case "$token" in
-            ADD) color=$'\033[38;5;46m' ;;
-            OK) color=$'\033[38;5;71m' ;;
-            WOULD) color=$'\033[38;5;51m' ;;
-            WOULD_REMOVE) color=$'\033[38;5;37m' ;;
-            NEED) color=$'\033[38;5;39m' ;;
-            REMOVE) color=$'\033[38;5;208m' ;;
-            MATCH) color=$'\033[38;5;141m' ;;
-            BLOCKED) color=$'\033[38;5;220m' ;;
-            ERROR) color=$'\033[1;38;5;196m' ;;
-            SCAN) color=$'\033[1;38;5;201m' ;;
-            STAGE) color=$'\033[38;5;213m' ;;
-            TMUTIL) color=$'\033[38;5;33m' ;;
-            SKIP) color=$'\033[38;5;180m' ;;
-            KEEP) color=$'\033[38;5;177m' ;;
-            PRUNE) color=$'\033[38;5;105m' ;;
-            WALK) color=$'\033[38;5;109m' ;;
-            *) color=$'\033[38;5;252m' ;;
+            ADD) color=$'\033[38;5;28m' ;;
+            OK) color=$'\033[38;5;64m' ;;
+            WOULD) color=$'\033[38;5;31m' ;;
+            WOULD_REMOVE) color=$'\033[38;5;30m' ;;
+            NEED) color=$'\033[38;5;32m' ;;
+            REMOVE) color=$'\033[38;5;166m' ;;
+            MATCH) color=$'\033[38;5;98m' ;;
+            BLOCKED) color=$'\033[38;5;136m' ;;
+            ERROR) color=$'\033[1;38;5;160m' ;;
+            SCAN) color=$'\033[1;38;5;163m' ;;
+            STAGE) color=$'\033[38;5;168m' ;;
+            TMUTIL) color=$'\033[38;5;26m' ;;
+            SKIP) color=$'\033[38;5;137m' ;;
+            KEEP) color=$'\033[38;5;133m' ;;
+            PRUNE) color=$'\033[38;5;61m' ;;
+            WALK) color=$'\033[38;5;66m' ;;
+            *) color=$'\033[38;5;102m' ;;
         esac
     fi
     if [[ -n "$color" ]]; then

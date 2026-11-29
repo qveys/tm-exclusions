@@ -500,7 +500,7 @@ else
     assert_eq 1 "$action_ok" \
         "log pane: an action line keeps the left pane indent, colour and trailing blank line"
     assert_true "log pane: trace tokens are coloured (WOULD)" \
-        grep -q "$(printf '\033')\\[38;5;51mWOULD  $(printf '\033')\\[0m " "$STYLED_LOG"
+        grep -q "$(printf '\033')\\[38;5;31mWOULD  $(printf '\033')\\[0m " "$STYLED_LOG"
     assert_true "log pane: trace timestamps are dimmed" \
         grep -q "^$(printf '\033')\\[2m\\[ *[0-9]*s\\]" "$STYLED_LOG"
     assert_true "log pane: section titles keep the heading colour" \
@@ -513,11 +513,36 @@ else
     # shellcheck disable=SC2016  # expanded by the inner bash
     bash -c 'set -eu; source "$1"; exec 5>"$2"; DEBUG_LOG_FD=1; DEBUG_LOG_STYLED=1
         for t in $3; do trace_event "$t" detail; done' _ "$TOKENS_FUNCS" "$TOKENS_LOG" "$tokens"
+    # One line per token: "<256-colour index> <dim 0|1> <contrast on black> <contrast on white>".
+    cat > "$WORK/token-colours.awk" <<'AWK'
+function lin(v) { v = v / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ^ 2.4 }
+function level(x) { return x == 0 ? 0 : 55 + 40 * x }
+{
+    i = index($0, "] " esc "[")
+    if (!i) { print "none 0 0 0"; next }
+    c = substr($0, i + 4); sub(/m.*/, "", c)
+    n = split(c, a, ";"); idx = "none"; dim = 0
+    for (k = 1; k <= n; k++) {
+        if (a[k] == "38" && a[k + 1] == "5") { idx = a[k + 2]; k += 2 }
+        else if (a[k] == "2") dim = 1
+    }
+    if (idx >= 16 && idx <= 231) {
+        q = idx - 16
+        L = 0.2126 * lin(level(int(q / 36))) + 0.7152 * lin(level(int(q / 6) % 6)) + 0.0722 * lin(level(q % 6))
+    } else if (idx >= 232 && idx <= 255) {
+        L = lin(8 + 10 * (idx - 232))
+    } else { print idx, dim, 0, 0; next }
+    printf "%s %d %.2f %.2f\n", idx, dim, (L + 0.05) / 0.05, 1.05 / (L + 0.05)
+}
+AWK
+    awk -v esc="$(printf '\033')" -f "$WORK/token-colours.awk" "$TOKENS_LOG" > "$WORK/token-colours.txt"
     assert_eq "$(printf '%s' "$tokens" | wc -w | tr -d ' ')" \
-        "$(awk -v esc="$(printf '\033')" '{ i = index($0, "] " esc); if (i) { c = substr($0, i + 2); sub(/m.*/, "", c); print c } }' "$TOKENS_LOG" | sort -u | grep -c .)" \
-        "log pane: every trace token has a distinct colour"
-    assert_true "log pane: no trace token is dim" \
-        test "$(grep -c "\\] $(printf '\033')\\[2m" "$TOKENS_LOG" || true)" -eq 0
+        "$(awk '$1 != "none" { print $1 }' "$WORK/token-colours.txt" | sort -u | grep -c .)" \
+        "log pane: every trace token has a distinct 256-colour index"
+    assert_eq 0 "$(awk '$2 == 1' "$WORK/token-colours.txt" | grep -c . || true)" \
+        "log pane: no trace token is dim"
+    assert_eq 0 "$(awk '$3 < 3 || $4 < 3' "$WORK/token-colours.txt" | grep -c . || true)" \
+        "log pane: every token colour has at least 3:1 contrast on black and on white"
 
     WARN_CONF="$WORK/warn.conf"
     WARN_LOG="$WORK/warn.log"
