@@ -503,7 +503,9 @@ log_info() {
 # an explicit request is never dropped.
 trace_log() {
     local elapsed="$SECONDS"
-    if [[ "${DEBUG_LOG_FD}" -eq 1 ]]; then
+    if [[ "${DEBUG_LOG_FD}" -eq 1 && "${DEBUG_LOG_STYLED}" -eq 1 ]]; then
+        printf '%s[%4ss]%s %s\n' "$UI_DIM" "$elapsed" "$UI_RESET" "$*" >&5 2>/dev/null || true
+    elif [[ "${DEBUG_LOG_FD}" -eq 1 ]]; then
         printf '[%4ss] %s\n' "$elapsed" "$*" >&5 2>/dev/null || true
     elif [[ "${TRACE}" -eq 1 ]]; then
         printf '[%4ss] %s\n' "$elapsed" "$*" >&2 || true
@@ -511,10 +513,25 @@ trace_log() {
 }
 
 # One aligned trace event: "<TOKEN>  <detail>" (token padded to 7 columns).
+# In the --tmux log pane only, the token gets the left pane's colour for the
+# same outcome; debug files and FIFOs keep the plain vocabulary.
 trace_event() {
-    local token="$1"
+    local token="$1" color=""
     shift
-    trace_log "$(printf '%-7s %s' "$token" "$*")"
+    if [[ "${DEBUG_LOG_FD}" -eq 1 && "${DEBUG_LOG_STYLED}" -eq 1 ]]; then
+        case "$token" in
+            ADD|OK) color="$UI_GREEN" ;;
+            WOULD|WOULD_REMOVE|NEED|REMOVE|MATCH) color="$UI_CYAN" ;;
+            BLOCKED|ERROR) color=$'\033[33m' ;;
+            SCAN|STAGE) color="$UI_HEADING" ;;
+            *) color="$UI_DIM" ;;
+        esac
+    fi
+    if [[ -n "$color" ]]; then
+        trace_log "$(printf '%s%-7s%s %s' "$color" "$token" "$UI_RESET" "$*")"
+    else
+        trace_log "$(printf '%-7s %s' "$token" "$*")"
+    fi
 }
 
 # Display label of the current rule category; the default category (empty) is
@@ -4053,7 +4070,7 @@ main() {
         fi
     fi
 
-    if [[ "${DEBUG_LOG_FD}" -eq 1 && -n "${TM_EXCLUSIONS_TMUX_CHILD:-}" ]]; then
+    if [[ "${DEBUG_LOG_FD}" -eq 1 && "${UI}" -eq 1 && -n "${TM_EXCLUSIONS_TMUX_CHILD:-}" ]]; then
         DEBUG_LOG_STYLED=1
     fi
 

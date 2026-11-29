@@ -494,6 +494,10 @@ else
         END { exit ok ? 0 : 1 }' "$STYLED_LOG" > /dev/null && action_ok=1 || action_ok=0
     assert_eq 1 "$action_ok" \
         "log pane: an action line keeps the left pane indent, colour and trailing blank line"
+    assert_true "log pane: trace tokens get the left pane colour (WOULD in cyan)" \
+        grep -q "$(printf '\033')\\[1;36mWOULD  $(printf '\033')\\[0m " "$STYLED_LOG"
+    assert_true "log pane: trace timestamps are dimmed" \
+        grep -q "^$(printf '\033')\\[2m\\[ *[0-9]*s\\]" "$STYLED_LOG"
     assert_true "log pane: section titles keep the heading colour" \
         grep -q "$(printf '\033')\\[1;35m  ━━ " "$STYLED_LOG"
     WARN_CONF="$WORK/warn.conf"
