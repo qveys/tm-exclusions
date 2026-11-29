@@ -26,7 +26,7 @@ trap 'rm -rf "${WORK}"' EXIT
 
 T_HOME="$WORK/home"
 T_BIN="$WORK/bin"
-mkdir -p "$T_HOME/Work/present" "$T_HOME/Work/already" \
+mkdir -p "$T_HOME/Work/present/child" "$T_HOME/Work/already" \
     "$T_HOME/Work/proj/node_modules" "$T_HOME/Work/proj/sub/app" \
     "$T_HOME/Work/zone/deep/node_modules" "$T_HOME/Work/plain/only" \
     "$T_HOME/Work/Pics.photoslibrary/Originals/deep" "$T_BIN"

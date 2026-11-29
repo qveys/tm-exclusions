@@ -124,8 +124,9 @@ Each trace line reads `[ 12s] TOKEN detail`: the elapsed seconds, a report token
 `BLOCKED`, `ERROR`), a scan event (`SCAN`, `STAGE`, `MATCH`, `PRUNE`, `TMUTIL`)
 and the event detail. `--trace` adds one `WALK` line per directory the scan
 visits, in order, with the same path-based prune layers as the work scan: each
-prune boundary (a prune zone or a known static exclusion) is listed once, then
-pruned, and photo libraries and newline paths are never listed — an auditable
+prune boundary the walk reaches (a prune zone or a known static exclusion) is
+listed once, then pruned, and photo libraries and newline paths are never
+listed — an auditable
 record of where the scan went and why each path was kept or dropped. Name-based
 pruning (a match that stops the descent below it) is match-driven and is not
 replayed: the walk can still list a directory below such a match. The tokens are
