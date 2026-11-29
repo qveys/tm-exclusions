@@ -314,14 +314,22 @@ show_scan_path() {
 # Keep the end of $1 within $2 cells and set FIT_TAIL. A non-ASCII character
 # may take two cells: each one in the kept part reserves an extra cell.
 fit_tail() {
-    local tail="$1" room="$2" wide excess
+    local tail="$1" room="$2" wide excess byte_locale=0 probe="é"
     FIT_TAIL=""
     (( room > 0 )) || return 0
+    # A byte-oriented locale (C) counts one UTF-8 character as several bytes.
+    if (( ${#probe} > 1 )); then byte_locale=1; fi
     if (( ${#tail} > room )); then tail="${tail: -room}"; fi
     wide="${tail//[ -~]/}"
     while (( ${#tail} + ${#wide} > room )); do
+        # The excess is in cells and a dropped character frees one or two:
+        # drop half of it (rounded up), never more than needed.
         excess=$((${#tail} + ${#wide} - room))
-        tail="${tail:excess}"
+        tail="${tail:$(((excess + 1) / 2))}"
+        if (( byte_locale )); then
+            # Never start on the middle of a UTF-8 character.
+            while [[ "$tail" == [$'\x80'-$'\xbf']* ]]; do tail="${tail:1}"; done
+        fi
         wide="${tail//[ -~]/}"
     done
     FIT_TAIL="$tail"
@@ -512,7 +520,8 @@ log_info() {
 # the saved report vocabulary (ADD, SKIP, OK, NEED, WOULD, WOULD_REMOVE,
 # REMOVE, KEEP, BLOCKED, ERROR) plus the scan events (SCAN, STAGE, MATCH,
 # PRUNE, WALK, TMUTIL). Plain text, never translated — the report and the
-# debug log are machine-readable.
+# debug log are machine-readable. Exception: the --tmux log pane
+# (DEBUG_LOG_STYLED=1) adds ANSI colour codes around the timestamp and token.
 # Silent when no debug sink is open; --trace without a sink writes to stderr so
 # an explicit request is never dropped.
 trace_log() {

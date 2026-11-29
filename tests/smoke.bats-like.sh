@@ -2144,6 +2144,20 @@ start_activity "Mesure du dossier" "/$accents/folder/name/uv" > "$3/fit-accents"
 clear_progress >/dev/null
 grep -Fq "Mesure du dossier …" "$3/fit-accents"
 grep -Fq "folder/name/uv" "$3/fit-accents"
+# Wide characters at the end of the path: keep as many as fit, never none
+# (UTF-8 locale; the suite itself runs in C).
+for utf8 in C.UTF-8 en_US.UTF-8; do
+    LC_ALL=$utf8 bash -c "probe=é; (( \${#probe} == 1 ))" 2>/dev/null || continue
+    LC_ALL=$utf8 bash -c "set -eu; source \"\$1\"
+        fit_tail /x/東京東京東京東京 8; [[ \$FIT_TAIL = 東京東京 ]]
+        fit_tail /x/東京東京東京東京 9; [[ \$FIT_TAIL = 東京東京 ]]" _ "$1"
+    break
+done
+fit_tail "abc" 0
+[[ -z "$FIT_TAIL" ]]
+# A byte locale (C) never cuts a UTF-8 character in two.
+fit_tail "/x/東京東京" 7
+[[ "$FIT_TAIL" = "京" ]]
 SCAN_COLUMNS=40
 # A width that cannot be read (stdout is a file) keeps the last known one.
 UI_COLUMNS_AT=-1
