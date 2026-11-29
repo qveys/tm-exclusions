@@ -103,16 +103,22 @@ TAB_CONF="$WORK/tab.conf"
 printf 'pattern|node_modules*|cache\npattern|cache\tstore|tabbed pattern\nprune|%s|protected zone\n' \
     "$TAB_ZONE" > "$TAB_CONF"
 assert_scan_calls() {
-    local action="$1" no_scan_prune="$2" path
+    local action="$1" no_scan_prune="$2" path missing=0
     shift 2
     for path in "$@"; do
-        printf 'isexcluded %s\n%s %s\n' "$path" "$action" "$path"
+        printf '%s %s\n' "$action" "$path"
     done > "$WORK/tab.expected"
-    # Ignore report-only metadata calls while checking every path lookup and
-    # mutation, including multiplicity and parent/child order.
-    grep -E '^(isexcluded|addexclusion|removeexclusion) ' "$TEST_CALLS" > "$WORK/tab.actual" || true
+    # Mutations only, with multiplicity and parent/child order. The status
+    # prefetch reads the status of candidates that the prune and keep filters
+    # then discard, so the exact number of isexcluded calls is not part of the
+    # contract; each expected path must still be checked at least once.
+    grep -E '^(addexclusion|removeexclusion) ' "$TEST_CALLS" > "$WORK/tab.actual" || true
     assert_true "$action (traversal pruning disabled=$no_scan_prune) receives exactly the expected paths" \
         diff -u "$WORK/tab.expected" "$WORK/tab.actual"
+    for path in "$@"; do
+        grep -qxF "isexcluded $path" "$TEST_CALLS" || missing=1
+    done
+    assert_eq 0 "$missing" "every path is still checked against Time Machine (pruning disabled=$no_scan_prune)"
 }
 
 for no_scan_prune in 0 1; do
