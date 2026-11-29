@@ -169,7 +169,8 @@ Interactive runs retain their compact final summary; the informational inventory
 `--quiet` takes precedence:
 no status lines, and the full report on stdout, as before. All modes save the same
 complete report; if writing fails, compact output falls back to the full report.
-Debug FD 5 receives undecorated console messages.
+Debug FD 5 receives undecorated console messages, plus the live trace events
+described in "Trace log" below.
 
 ### Optional two-pane tmux interface (#14)
 
@@ -199,14 +200,14 @@ unix-socket limit; a longer `TMPDIR` keeps the normal single-pane run instead):
   then keeps the summary on screen and waits for a keypress before closing the
   session (skipped when stdin is not a TTY or `TM_EXCLUSIONS_TMUX_NO_HOLD=1`).
 - **Right pane** — `tail -n +1 -f -- "$TM_EXCLUSIONS_TMUX_LOG"` over the run's
-  debug log (`TMP_DIR/debug.log`). The inner run appends to that file as FD 5
-  through the existing `TM_EXCLUSIONS_DEBUG_FIFO` contract, so the pane streams
-  the same `log_info` lines. A regular file (not a FIFO) is deliberate: no
-  reader can block the run on a full pipe, so a missing pane, or one closed
-  mid-scan, only costs the log view. The split is created with `-d`, so the log
-  pane never takes the keyboard: a `sudo` password typed in the interface stays
-  in the left pane. If the split fails, `MSG_TMUX_NO_PANE` is reported and the
-  run continues in the single left pane (no second scan).
+  debug log (`TMP_DIR/debug.log`). The inner run appends to that file as FD 5,
+  so the pane shows a live trace: `log_info` lines plus one `trace_log` event
+  per decision (see "Trace log" below). A regular file (not a FIFO) is
+  deliberate: no reader can block the run on a full pipe, so a missing pane, or
+  one closed mid-scan, only costs the log view. The split is created with `-d`,
+  so the log pane never takes the keyboard: a `sudo` password typed in the
+  interface stays in the left pane. If the split fails, `MSG_TMUX_NO_PANE` is
+  reported and the run continues in the single left pane (no second scan).
 
 Script path and arguments are `%q`-quoted for the same bash into the wrapper;
 every other path (wrapper, log file, rc file, socket, session) travels through the
@@ -269,6 +270,44 @@ wiring, single scan, exit-code propagation, cleanup). The stub client observes
 scan once, and a `SIGTERM` while attached must stop the client and clean up.
 With Python 3 and tmux installed, the suite also exercises Ctrl-C during a scan,
 detach at the closing prompt and a successful run on private tmux sockets.
+
+### Trace log (`--trace`, debug sink)
+
+`trace_log()` writes one line per event to the debug sink (FD 5 from
+`TM_EXCLUSIONS_DEBUG_FIFO`, which `--tmux` points at `TMP_DIR/debug.log`); it
+never writes to stdout, so a trace line cannot disturb the progress line of the
+left pane. Each line is `[ <elapsed>s] <TOKEN> <detail>` — the tokens are the
+saved-report vocabulary (`ADD`, `OK`, `SKIP`, `NEED`, `WOULD`, `REMOVE`,
+`WOULD_REMOVE`, `KEEP`, `BLOCKED`, `ERROR`) plus the scan events (`SCAN` start
+and end, `STAGE`, `MATCH`, `PRUNE`, `TMUTIL`). They are deliberately not
+translated: the report and the debug log are machine-readable plain text.
+
+Events are emitted where the decision is made, not when the batch is flushed:
+
+- `process_path()` traces its final decision for each path, including a traced
+  `KEEP`, `SKIP` (absent, not excluded, covered) and every `ERROR`.
+- `scan_dynamic_patterns()` traces the scan start (root, pattern count, prune
+  zone count), each discovered match (`MATCH`), each prune decision (`PRUNE`),
+  and the end counters.
+- `tm_add_exclusion()` / `tm_remove_exclusion()` trace the exact `tmutil`
+  invocation (including `sudo … -p` and the simulated non-macOS case).
+
+`--trace` adds the traversal view: `trace_scan_walk()` runs a second `find`
+pass over the same root, streaming one `WALK` line per directory reached
+(`-type d -print`), with the same path-based prune layers as the work scan:
+layer 1 prune zones and layer 2 known static exclusions (each boundary the walk
+reaches is listed once, then pruned — the trace shows where the walk stopped),
+plus the paths that are always pruned — names containing a newline and
+`*.photoslibrary` bundles, which `TM_EXCLUSIONS_NO_SCAN_PRUNE=1` does not
+disable either. Name-based pruning (layer 3) is match-driven, not a path
+filter, and is not replayed: the walk may list a real directory below a match
+where the work scan already stopped. The extra pass is the only cost, and it
+never changes the scan result, the exclusions or the exit status. A failed walk
+is traced as one `WALK error` line; it never fails the run. Without any debug
+sink, an explicit `--trace` writes the same lines to stderr instead of dropping
+them (and a closed stderr never changes the exit status). Covered by
+`tests/test_trace.sh` (`make test`, `make lint`), including a slow-`tmutil`
+scenario that proves the log grows while the scan is still blocked.
 
 Verbose runs prefix every per-path status line with a formatted disk size
 (#45): `process_path()` calls `path_size_column()`, which runs one `du -sk` per

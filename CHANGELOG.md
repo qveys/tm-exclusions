@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Features
+
+- **`--tmux`'s right pane is now a real trace, and `--trace` makes it complete**: the pane streamed the same `log_info` lines as the left pane, batched at the end of each stage, so a scan showed almost nothing while it ran. Every action now writes one line to the debug log as it happens — `ADD`, `OK`, `SKIP`, `NEED`, `WOULD`, `REMOVE`, `KEEP`, `BLOCKED`, `ERROR`, the `SCAN` start/end counters, `MATCH`, `PRUNE` and the exact `TMUTIL` invocation — in the saved report's untranslated vocabulary, with elapsed seconds. The new `--trace` flag adds a `WALK` line per directory the scan visits, streamed from a second pass that reuses the path-based prune layers (prune zones, known static exclusions, photo libraries and newline paths); it also works without tmux (debug FIFO, else stderr) and costs one extra traversal of `$HOME`. The scan result, the exclusions and the exit status are unchanged. Covered by the new `tests/test_trace.sh`, including a slow-`tmutil` scenario that proves the log grows mid-run.
+
+- **A closed stderr no longer aborts the run**: `log_error` printed to fd 2 without guarding the redirection, so with `set -e` a closed stderr (or any write failure) ended the process with status 1 and lost the report. Both branches now ignore the write error. Reproduced on Linux with `2>&-` under `--trace`, covered by `tests/test_trace.sh`.
+
 ### Fixes
 
 - **The `--tmux` log pane now looks like the left pane**: the right pane printed bare log lines, with no spacing and no colours, so categories and actions were hard to tell apart. In the tmux child only, the debug log stream now receives the same indented, coloured lines as the terminal (green ✓ for exclusions, cyan for dry-run, heading colour for `━━` section titles and `══ Category ══`, yellow ⚠ for warnings and errors, a blank line between entries). Debug FIFOs and files used outside `--tmux` stay plain. Covered in `tests/test_tmux_ui.sh`.

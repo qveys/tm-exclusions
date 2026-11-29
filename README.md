@@ -114,10 +114,30 @@ debug logs always remain plain text. No extra dependencies are required.
 
 On an **interactive terminal**, `--tmux` runs the tool inside a dedicated tmux
 session with two panes: the left pane shows the normal progress/status view, the
-right pane streams the debug log (the same `log_info` lines exposed by
-`TM_EXCLUSIONS_DEBUG_FIFO` on FD 5). The session runs on its own private socket,
-so it never touches an existing tmux session; both panes are removed when the
-run ends.
+right pane streams the debug log — a live trace of every action, written line by
+line as it happens, not a copy of the summary. The session runs on its own private
+socket, so it never touches an existing tmux session; both panes are removed when
+the run ends.
+
+Each trace line reads `[ 12s] TOKEN detail`: the elapsed seconds, a report token
+(`ADD`, `OK`, `SKIP`, `NEED`, `WOULD`, `REMOVE`, `WOULD_REMOVE`, `KEEP`,
+`BLOCKED`, `ERROR`), a scan event (`SCAN`, `STAGE`, `MATCH`, `PRUNE`, `TMUTIL`)
+and the event detail. `--trace` adds one `WALK` line per directory the scan
+visits, in order, with the same path-based prune layers as the work scan: each
+prune boundary the walk reaches (a prune zone or a known static exclusion) is
+listed once, then pruned, and photo libraries and newline paths are never
+listed — an auditable
+record of where the scan went and why each path was kept or dropped. Name-based
+pruning (a match that stops the descent below it) is match-driven and is not
+replayed: the walk can still list a directory below such a match. The tokens are
+not translated: like the saved report, the debug log stays plain,
+machine-readable text.
+
+`--trace` also works without tmux: the same lines go to the
+`TM_EXCLUSIONS_DEBUG_FIFO` target when one is set, and to stderr otherwise, so
+the request is never silently dropped. It costs one extra traversal of `$HOME`
+(the walk pass) and never changes the scan result, the exclusions or the exit
+status.
 
 - The flag only takes effect on an interactive TTY. With **stdout redirected**
   (a pipe, a file) or under **`--quiet`**, the option is ignored and the run
@@ -251,12 +271,13 @@ Uninstall (idempotent — missing xattrs/paths silently skipped):
   --uninstall --dry-run Preview what would be removed
 
 Other:
-  --verbose, -v    Show each path instead of grouped summaries
   --quiet, -q      Quiet mode (no banner, no colors, no spinners)
+  --verbose, -v    Show each path instead of grouped summaries
+  --trace          Trace every visited directory and action (debug log / --tmux pane)
   --desktop-report Write a report copy to ~/Desktop (default: off; avoids clutter on cron/launchd runs)
+  --lang <fr|en>, --lang=<fr|en>  Force language
   --tmux           Two-pane tmux interface (progress/status + debug log stream; requires tmux)
   --version        Show version
-  --lang <fr|en>, --lang=<fr|en>  Force language
   --help           Show help
 ```
 

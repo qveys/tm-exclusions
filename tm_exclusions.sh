@@ -89,6 +89,9 @@ DEBUG_LOG_FD=0
 # When 1, FD 5 gets the same styled lines as the terminal: only for the --tmux
 # log pane (a terminal). Other debug FIFOs and files stay plain.
 DEBUG_LOG_STYLED=0
+# --trace: also list every directory the scan visits on the same sink, so the
+# debug log (and the --tmux right pane) is a complete, auditable trace.
+TRACE=0
 # Optional two-pane tmux interface (#14), requested with --tmux. TMUX_MODE marks
 # the flag; TMUX_BIN/SOCK/SESSION name the resources the wrapper creates (so
 # cleanup removes only those, never an existing session); TMUX_CHILD_RC carries
@@ -489,6 +492,31 @@ log_info() {
     fi
 }
 
+# Real-time trace for the debug sink (FD 5, the --tmux right pane). Unlike
+# log_info it never writes to stdout, so a trace line cannot disturb the
+# progress line. Each line is "[ <elapsed>s] <TOKEN> <detail>"; the tokens are
+# the saved report vocabulary (ADD, SKIP, OK, NEED, WOULD, WOULD_REMOVE,
+# REMOVE, KEEP, BLOCKED, ERROR) plus the scan events (SCAN, STAGE, MATCH,
+# PRUNE, WALK, TMUTIL). Plain text, never translated — the report and the
+# debug log are machine-readable.
+# Silent when no debug sink is open; --trace without a sink writes to stderr so
+# an explicit request is never dropped.
+trace_log() {
+    local elapsed="$SECONDS"
+    if [[ "${DEBUG_LOG_FD}" -eq 1 ]]; then
+        printf '[%4ss] %s\n' "$elapsed" "$*" >&5 2>/dev/null || true
+    elif [[ "${TRACE}" -eq 1 ]]; then
+        printf '[%4ss] %s\n' "$elapsed" "$*" >&2 || true
+    fi
+}
+
+# One aligned trace event: "<TOKEN>  <detail>" (token padded to 7 columns).
+trace_event() {
+    local token="$1"
+    shift
+    trace_log "$(printf '%-7s %s' "$token" "$*")"
+}
+
 # Display label of the current rule category; the default category (empty) is
 # localized. Sets CATEGORY_LABEL as a side effect — never capture it with $().
 category_label() {
@@ -620,10 +648,13 @@ flush_path_results() {
 
 log_error() {
     clear_progress
+    # A closed or broken stderr must never abort the run: with set -e, an
+    # unguarded redirection failure here used to end the whole process
+    # (reproduced on Linux when fd 2 is closed).
     if [[ -t 2 && "${TERM:-dumb}" != "dumb" && -z "${NO_COLOR:-}" ]]; then
-        printf '\033[33m  ⚠ %s\033[0m\n' "$*" >&2
+        printf '\033[33m  ⚠ %s\033[0m\n' "$*" >&2 || true
     else
-        printf '%s\n' "$*" >&2
+        printf '%s\n' "$*" >&2 || true
     fi
     # The --tmux log pane also lists warnings and errors, styled like the left pane.
     if [[ "${DEBUG_LOG_FD}" -eq 1 && "${DEBUG_LOG_STYLED}" -eq 1 ]]; then
@@ -1862,15 +1893,18 @@ tm_add_exclusion() {
     local path="$1"
     if [[ "${HAS_TMUTIL}" -eq 1 ]]; then
         if path_under_home "$path"; then
+            trace_event TMUTIL "addexclusion $path"
             tmutil addexclusion "$path" 2>/dev/null
         else
             if ! privileged_tmutil_ok "$path"; then
                 return 1
             fi
             sudo_prepare_for_path "$path"
+            trace_event TMUTIL "sudo addexclusion -p $path"
             sudo tmutil addexclusion -p "$path" 2>/dev/null
         fi
     else
+        trace_event TMUTIL "addexclusion $path (simulated)"
         return 0
     fi
 }
@@ -1879,15 +1913,18 @@ tm_remove_exclusion() {
     local path="$1"
     if [[ "${HAS_TMUTIL}" -eq 1 ]]; then
         if path_under_home "$path"; then
+            trace_event TMUTIL "removeexclusion $path"
             tmutil removeexclusion "$path" 2>/dev/null
         else
             if ! privileged_tmutil_ok "$path"; then
                 return 1
             fi
             sudo_prepare_for_path "$path"
+            trace_event TMUTIL "sudo removeexclusion -p $path"
             sudo tmutil removeexclusion -p "$path" 2>/dev/null
         fi
     else
+        trace_event TMUTIL "removeexclusion $path (simulated)"
         return 0
     fi
 }
@@ -2411,6 +2448,7 @@ process_path() {
     if keep_blocks "$path"; then
         TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
         add_report_line "KEEP  $path ($MSG_KEEP_SKIP)"
+        trace_event KEEP "$path ($MSG_KEEP_SKIP)"
         return 0
     fi
     if [[ ! -e "$path" && ! ( "$MODE" = uninstall && "$FORCE" -eq 1 ) ]]; then
@@ -2419,6 +2457,7 @@ process_path() {
         if du_enabled; then size_col="-"; fi
         log_path_result missing "$path" "  ${MSG_PATH_NOT_FOUND} $(path_suffix "$size_col" "$path")"
         add_report_line "SKIP  ${path} (not found)"
+        trace_event SKIP "$path ($MSG_PATH_NOT_FOUND)"
         return 0
     fi
     local forced_missing=0
@@ -2429,6 +2468,7 @@ process_path() {
         if tm_is_excluded "$path"; then status=0; else status=$?; fi
         if [[ "$status" -gt 1 ]]; then
             record_error "$MSG_CHECK_FAILED $path"
+            trace_event ERROR "$path ($MSG_CHECK_FAILED)"
             return 0
         fi
     else
@@ -2450,42 +2490,53 @@ process_path() {
         if [[ "$status" -eq 1 && "$FORCE" -eq 0 ]]; then
             TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
             add_report_line "SKIP  $path (not excluded)"
+            trace_event SKIP "$path (not excluded)"
         elif [[ "$DRY_RUN" -eq 1 ]]; then
             TOTAL_REMOVED=$((TOTAL_REMOVED + 1))
             log_path_result remove "$path" "  $MSG_DRY_RUN_PREFIX $MSG_REMOVING $(path_suffix "$size_col" "$path")"
             add_report_line "WOULD_REMOVE $path"
+            trace_event WOULD_REMOVE "$path"
         elif cannot_privileged_tmutil "$path"; then
             record_blocked "$MSG_SKIP_PRIVILEGED $path"
+            trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
         elif tm_remove_exclusion "$path"; then
             TOTAL_REMOVED=$((TOTAL_REMOVED + 1))
             log_path_result remove "$path" "  $MSG_REMOVING $(path_suffix "$size_col" "$path")"
             add_report_line "REMOVE $path"
+            trace_event REMOVE "$path"
         else
             record_error "$MSG_REMOVE_FAILED $path"
+            trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
         fi
     elif [[ "$status" -eq 0 ]]; then
         TOTAL_ALREADY=$((TOTAL_ALREADY + 1))
         log_path_result already "$path" "  $MSG_ALREADY $(path_suffix "$size_col" "$path")"
         add_report_line "OK    $path (already excluded)"
+        trace_event OK "$path ($MSG_ALREADY)"
     elif [[ "$MODE" = report-only ]]; then
         TOTAL_EXCLUDED=$((TOTAL_EXCLUDED + 1))
         excl_track_path "$path"
         log_path_result need "$path" "  $MSG_REPORT_NEED_EXCLUSION $(path_suffix "$size_col" "$path")"
         add_report_line "NEED  $path (not excluded)"
+        trace_event NEED "$path"
     elif [[ "$DRY_RUN" -eq 1 ]]; then
         TOTAL_EXCLUDED=$((TOTAL_EXCLUDED + 1))
         excl_track_path "$path"
         log_path_result apply "$path" "  $MSG_DRY_RUN_PREFIX $MSG_APPLYING $(path_suffix "$size_col" "$path")"
         add_report_line "WOULD $path"
+        trace_event WOULD "$path"
     elif cannot_privileged_tmutil "$path"; then
         record_blocked "$MSG_SKIP_PRIVILEGED $path"
+        trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
     elif tm_add_exclusion "$path"; then
         TOTAL_EXCLUDED=$((TOTAL_EXCLUDED + 1))
         excl_track_path "$path"
         log_path_result apply "$path" "  $MSG_APPLYING $(path_suffix "$size_col" "$path")"
         add_report_line "ADD   $path"
+        trace_event ADD "$path"
     else
         record_error "$MSG_ADD_FAILED $path"
+        trace_event ERROR "$path ($MSG_ADD_FAILED)"
     fi
 }
 
@@ -2583,6 +2634,54 @@ record_scan_failure() {
     record_error "$MSG_SCAN_FAILED $1${diagnostic:+ ($diagnostic)}"
 }
 
+# --trace: list every directory the scan visits, in real time, on the trace
+# sink. A separate pass over the same root keeps the single consolidated work
+# traversal (#50) untouched, and applies the same path-based prune layers
+# (prune zones first, then known static exclusions) so the trace shows both the
+# directories that were looked at and where the walk stopped. Name-based
+# pruning (layer 3) is match-driven, not a path filter: replaying it would mean
+# duplicating the work expression, so this pass may still list real directories
+# below a match where the work scan already stopped. With
+# TM_EXCLUSIONS_NO_SCAN_PRUNE=1 both prune layers are empty, like the work scan.
+trace_scan_walk() {
+    local root="$1" prune_roots="$2" static_roots="$3"
+    local walk_errors walk_rc walk_path root_glob
+    local diagnostic=""
+    make_tmp_file walk_errors walk_errors || return 0
+    # Same shape as the work expression: newline-containing paths and photo
+    # libraries are always pruned (the work scan does the same, whatever
+    # TM_EXCLUSIONS_NO_SCAN_PRUNE says), so the walk never lists them either.
+    set -- "$root" -maxdepth 6 -path "*"$'\n'"*" -prune -o -iname '*.photoslibrary' -prune -o
+    if [[ -n "$prune_roots" || -n "$static_roots" ]]; then
+        set -- "$@" '('
+        local first=1
+        while IFS= read -r root_glob; do
+            [[ -z "$root_glob" ]] && continue
+            root_glob="$(printf '%s' "$root_glob" | sed 's/[][\*?]/\\&/g')"
+            if [[ "$first" -eq 1 ]]; then first=0; else set -- "$@" -o; fi
+            set -- "$@" '(' -path "$root_glob" -print -prune ')'
+        done <<EOF
+${prune_roots}${static_roots}
+EOF
+        set -- "$@" ')' -o
+    fi
+    set -- "$@" -type d -print
+    # Streamed, not collected: the trace must grow while the walk runs. The `if
+    # !` keeps set -e/pipefail from aborting on an unreadable subtree; its
+    # find status is traced instead of failing the run.
+    walk_rc=0
+    if ! find "$@" 2>"$walk_errors" | while IFS= read -r walk_path; do
+        trace_event WALK "$walk_path"
+    done; then
+        walk_rc="${PIPESTATUS[0]}"
+    fi
+    if [[ "$walk_rc" -ne 0 ]]; then
+        IFS= read -r diagnostic < "$walk_errors" || true
+        trace_event WALK "error${diagnostic:+ ($diagnostic)}"
+    fi
+    rm -f "$walk_errors"
+}
+
 scan_dynamic_patterns() {
     ui_section "🔍" "${MSG_SCANNING}"
 
@@ -2639,6 +2738,9 @@ EOF
     # ancestor path is a strict string prefix of any descendant.
     local all_results
     make_tmp_file all_results all
+
+    # Trace what this pass is about to do, before the first slow call.
+    trace_event SCAN "start root=${scan_root} patterns=$(printf '%s\n' "${CONF_PATTERNS}" | awk 'NF {n++} END {print n+0}') prune_zones=$(printf '%s\n' "${prune_roots}" | awk 'NF {n++} END {print n+0}')"
 
     start_activity "$MSG_UI_PREPARE_SCAN"
 
@@ -2745,6 +2847,11 @@ EOF
     make_tmp_file tmp_scan scan
     make_tmp_file scan_errors scan_errors
     if [[ "$#" -gt 0 ]]; then
+        # --trace: the traversal trace runs first (same root, same path-based
+        # prune layers), then the single work pass below produces the matches.
+        if [[ "$TRACE" -eq 1 ]]; then
+            trace_scan_walk "$scan_root" "$prune_roots" "$static_roots"
+        fi
         start_activity "$MSG_SCANNING" "$scan_root" "$tmp_scan"
         if ! find "$@" > "$tmp_scan" 2>"$scan_errors"; then
             RULE_CONTEXT=""
@@ -2792,15 +2899,18 @@ EOF
             esac
         fi
         base_name="${found_dir##*/}"
+        local found_match=0
         for pattern_index in "${!scan_patterns[@]}"; do
             pattern_name="${scan_patterns[pattern_index]}"
             # shellcheck disable=SC2254
             case "$base_name" in
                 $pattern_name)
                     printf '%s\t%s\n' "$pattern_index" "$found_dir" >> "$all_results"
+                    found_match=1
                     ;;
             esac
         done
+        if [[ "$found_match" -eq 1 ]]; then trace_event MATCH "$found_dir"; fi
     done < "$tmp_scan"
     if [[ "$extglob_was_on" -eq 1 ]]; then shopt -s extglob; fi
     rm -f "$tmp_scan"
@@ -2836,11 +2946,13 @@ EOF
             set_rule_context prune "$found_dir"
             log_path_result prune "$found_dir" "  ${MSG_PRUNE_SKIP} ${found_dir}"
             add_report_line "SKIP  $found_dir ($MSG_PRUNE_SKIP)"
+            trace_event PRUNE "$found_dir"
             continue
         fi
 
         matched_pattern="${scan_patterns[pattern_index]}"
         if ! pattern_match_allowed "$matched_pattern" "$found_dir"; then
+            trace_event SKIP "$found_dir (guard: $matched_pattern)"
             continue
         fi
 
@@ -2850,6 +2962,7 @@ EOF
         if is_pruned "$found_dir"; then
             log_path_result prune "$found_dir" "  ${MSG_PRUNE_SKIP} ${found_dir}"
             add_report_line "SKIP  $found_dir ($MSG_PRUNE_SKIP)"
+            trace_event PRUNE "$found_dir"
             continue
         fi
 
@@ -2864,6 +2977,7 @@ EOF
         # must be removed individually, otherwise descendants of an excluded
         # parent would be left behind in tmutil's exclusion list.
         if [[ "${MODE}" != "uninstall" ]] && is_covered_by_kept "$found_dir" "$kept_file"; then
+            trace_event SKIP "$found_dir (covered by a kept parent)"
             continue
         fi
 
@@ -2878,6 +2992,7 @@ EOF
     done < "$sorted_results"
     if [[ "$UI" -eq 1 && "$candidate_count" -gt 0 ]]; then progress_step; fi
     clear_progress
+    trace_event SCAN "end checked=${TOTAL_CHECKED} excluded=${TOTAL_EXCLUDED} already=${TOTAL_ALREADY} skipped=${TOTAL_SKIPPED} errors=${TOTAL_ERRORS}"
 
     flush_path_results
     rm -f "$sorted_results" "$kept_file"
@@ -2890,6 +3005,7 @@ apply_static_paths() {
         return 0
     fi
 
+    trace_event STAGE "static paths"
     progress_start "${CONF_PATHS}"
     local static_path static_category static_context static_rules
     # Index the first category/context once, then emit a path and a metadata line
@@ -3710,6 +3826,7 @@ show_help() {
     echo "${MSG_HELP_OPTIONS}"
     echo "${MSG_HELP_QUIET}"
     echo "${MSG_HELP_VERBOSE}"
+    echo "${MSG_HELP_TRACE}"
     echo "${MSG_HELP_FORCE}"
     echo "${MSG_HELP_DESKTOP_REPORT}"
     echo "${MSG_HELP_LANG}"
@@ -3792,6 +3909,9 @@ parse_args() {
                 ;;
             --verbose|-v)
                 VERBOSE=1
+                ;;
+            --trace)
+                TRACE=1
                 ;;
             --quiet|-q)
                 QUIET=1
