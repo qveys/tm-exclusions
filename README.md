@@ -113,8 +113,8 @@ debug logs always remain plain text. No extra dependencies are required.
 ## 🖥️ Two-pane tmux interface (`--tmux`)
 
 On an **interactive terminal**, `--tmux` runs the tool inside a dedicated tmux
-session with two panes: the left pane shows the normal progress/status view, the
-right pane streams the debug log — a live trace of every action, written line by
+session with two panes: the top pane shows the normal progress/status view, the
+bottom pane streams the debug log — a live trace of every action, written line by
 line as it happens, not a copy of the summary. The session runs on its own private
 socket, so it never touches an existing tmux session; both panes are removed when
 the run ends.
@@ -148,15 +148,15 @@ status.
   fallback: a missing log pane keeps a single pane, and a lost client stops the
   run instead of scanning twice (its status is then 1).
 - The log pane never takes the keyboard, so a `sudo` password typed in the
-  interface is only echoed in the left pane.
+  interface is only echoed in the top pane.
 - `Ctrl-C`/`SIGTERM` stop the run and clean up the dedicated server, session and
-  socket immediately, even while the client is attached. If the left pane
+  socket immediately, even while the client is attached. If the top pane
   dies from a signal during startup, the launcher returns its signal exit code.
-- The left pane runs the same script with the same arguments (minus `--tmux`),
+- The top pane runs the same script with the same arguments (minus `--tmux`),
   so the scan, exclusions and exit code are unchanged. The log pane is wired
   through the existing `TM_EXCLUSIONS_DEBUG_FIFO`/FD 5 mechanism, so a
   manually-set `TM_EXCLUSIONS_DEBUG_FIFO` is overridden in this mode.
-- When the run finishes, the left pane keeps the final summary on screen and
+- When the run finishes, the top pane keeps the final summary on screen and
   waits for a keypress before closing (set `TM_EXCLUSIONS_TMUX_NO_HOLD=1` to
   close immediately). The `TM_EXCLUSIONS_TMUX_BIN` variable can point at a
   specific `tmux` binary (escape hatch for unusual installs and tests).

@@ -129,7 +129,7 @@ run_pty() {
 
 # Stub tmux: parses "-S <socket> <subcommand> ..." and records the subcommand,
 # its arguments and the pane environment it would have received. It emulates the
-# left pane (runs the re-exec wrapper), the right pane (nothing to read) and
+# top pane (runs the re-exec wrapper), the bottom pane (nothing to read) and
 # attach-session (blocks until kill-session on this socket). On
 # TMUX_FAIL_NEW_SESSION=1 it fails new-session like an unavailable tmux; on
 # TMUX_FAIL_SPLIT=1 it fails the log pane after the run has started.
@@ -346,11 +346,11 @@ else
     assert_true "log pane failure: the client was still attached to the running session" \
         grep -q '^SUB=attach-session' "$TMUX_CALLS"
 
-    # --- the left pane dies before it reports (signal before its traps) ---
+    # --- the top pane dies before it reports (signal before its traps) ---
     # The session must be closed by the supervisor and its exit status
     # published, instead of the parent waiting on the surviving log pane.
     echo ""
-    echo "--- left pane dies without reporting ---"
+    echo "--- top pane dies without reporting ---"
     : > "$TMUTIL_CALLS"
     : > "$TMUX_CALLS"
     rc=0
@@ -359,8 +359,8 @@ else
             TM_EXCLUSIONS_DEFAULT_CONF="$CONF" TMUX_CALLS="$TMUX_CALLS" \
             TMUX_PANE_DIES=1 TMUX_PANE_STATUS=130 \
             bash "$TM_EXCLUSIONS" --tmux --dry-run || rc=$?
-    assert_eq 130 "$rc" "left pane died: the published pane status is returned"
-    assert_true "left pane died: the session is closed by the supervisor" \
+    assert_eq 130 "$rc" "top pane died: the published pane status is returned"
+    assert_true "top pane died: the session is closed by the supervisor" \
         grep -q '^SUB=kill-session' "$TMUX_CALLS"
 
     for signal_case in int:130 term:143 hup:129; do
@@ -428,15 +428,17 @@ else
     assert_eq 0 "$rc" "interactive --tmux --dry-run exits 0 (child status preserved)"
     assert_true "the client is attached with a read-write terminal (read-only stdin draws nothing)" \
         test ! -s "$TMUX_STDIN_BAD"
-    assert_true "left pane: new-session runs the re-exec wrapper" grep -q '^SUB=new-session' "$TMUX_CALLS"
-    assert_true "right pane: split-window follows the debug log" grep -q '^SUB=split-window' "$TMUX_CALLS"
+    assert_true "top pane: new-session runs the re-exec wrapper" grep -q '^SUB=new-session' "$TMUX_CALLS"
+    assert_true "bottom pane: split-window follows the debug log" grep -q '^SUB=split-window' "$TMUX_CALLS"
+    assert_true "the log pane is stacked below the progress pane (split-window -v)" \
+        grep -q '^SUB=split-window ARGS=split-window -d -t tm-exclusions -v ' "$TMUX_CALLS"
     assert_true "the session is created at the terminal size, not tmux's 80x24 default" \
         grep -q '^SUB=new-session ARGS=new-session -d -x 132 -y 41 ' "$TMUX_CALLS"
     # shellcheck disable=SC2016  # the \$ is a literal dollar in the recorded pane command
     assert_true "the two destinations differ: left runs the wrapper, right follows the log" \
         grep -q 'SUB=new-session ARGS=.*exec "\$TM_EXCLUSIONS_TMUX_WRAPPER"' "$TMUX_CALLS"
     # shellcheck disable=SC2016  # the \$ is a literal dollar in the recorded pane command
-    assert_true "the right pane follows the run's debug log" \
+    assert_true "the bottom pane follows the run's debug log" \
         grep -q 'SUB=split-window ARGS=.*tail -n +1 -f' "$TMUX_CALLS"
     # shellcheck disable=SC2016  # the \$ is a literal dollar in the recorded pane command
     assert_true "the log pane follows the file the inner run appends to" \
@@ -479,9 +481,9 @@ else
     assert_true "wrapper: an already published status is never replaced" \
         grep -q '\[ -s "\$TM_EXCLUSIONS_TMUX_RC" \] && return 0' "$WORK/wrapper.copy"
 
-    # --- Log pane style: same spacing and colours as the left pane ---
+    # --- Log pane style: same spacing and colours as the top pane ---
     echo ""
-    echo "--- Log pane: styled like the left pane ---"
+    echo "--- Log pane: styled like the top pane ---"
     STYLED_LOG="$WORK/styled.log"
     PLAIN_LOG="$WORK/plain.log"
     : > "$STYLED_LOG"
@@ -498,7 +500,7 @@ else
         index($0, "Would exclude") { if (index($0, "  " esc "[1;36m") == 1) found = 1; else exit }
         END { exit ok ? 0 : 1 }' "$STYLED_LOG" > /dev/null && action_ok=1 || action_ok=0
     assert_eq 1 "$action_ok" \
-        "log pane: an action line keeps the left pane indent, colour and trailing blank line"
+        "log pane: an action line keeps the top pane indent, colour and trailing blank line"
     assert_true "log pane: trace tokens are coloured (WOULD)" \
         grep -q "$(printf '\033')\\[38;5;31mWOULD  $(printf '\033')\\[0m " "$STYLED_LOG"
     assert_true "log pane: trace timestamps are dimmed" \
@@ -552,7 +554,7 @@ AWK
         env HOME="$B_HOME" PATH="$B_BIN:$PATH" TERM=xterm TM_EXCLUSIONS_DEFAULT_CONF="$WARN_CONF" \
             TM_EXCLUSIONS_TMUX_CHILD=1 TM_EXCLUSIONS_DEBUG_FIFO="$WARN_LOG" \
             bash "$TM_EXCLUSIONS" --dry-run || true
-    assert_true "log pane: warnings appear in yellow, like the left pane" \
+    assert_true "log pane: warnings appear in yellow, like the top pane" \
         grep -q "^$(printf '\033')\\[33m  ⚠ Invalid keep rule" "$WARN_LOG"
     run_pty "$WORK/out-plain" \
         env HOME="$B_HOME" PATH="$B_BIN:$PATH" TERM=xterm TM_EXCLUSIONS_DEFAULT_CONF="$CONF" \
@@ -630,9 +632,9 @@ AWK
     assert_true "SIGTERM while attached: the dedicated server was killed" \
         grep -q '^SUB=kill-server' "$TMUX_CALLS"
 
-    # --- Real tmux: Ctrl-C in the left pane closes the session (no hang) ---
+    # --- Real tmux: Ctrl-C in the top pane closes the session (no hang) ---
     echo ""
-    echo "--- Real tmux: Ctrl-C in the left pane ---"
+    echo "--- Real tmux: Ctrl-C in the top pane ---"
     if command -v tmux >/dev/null 2>&1; then
         CT_TMP="$WORK/c"
         mkdir -p "$CT_TMP"
@@ -675,10 +677,10 @@ CTSTUB
             ct_i=$((ct_i + 1))
         done
         assert_true "real tmux Ctrl-C: tmutil is running before interrupt" test -e "$WORK/ct.ready"
-        # Left pane = the first pane of the window (the wrapper); address it by
+        # Top pane = the first pane of the window (the wrapper); address it by
         # its pane id, since the window index is not guaranteed.
         ct_pane="$(tmux -S "$ct_sock" list-panes -F '#{pane_id}' 2>/dev/null | head -1)"
-        assert_true "real tmux Ctrl-C: the left pane exists" test -n "$ct_pane"
+        assert_true "real tmux Ctrl-C: the top pane exists" test -n "$ct_pane"
         tmux -S "$ct_sock" send-keys -t "$ct_pane" C-c 2>/dev/null || true
         ct_waited=0
         while kill -0 "$ct_runner" 2>/dev/null && [ "$ct_waited" -lt 100 ]; do

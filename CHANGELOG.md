@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Changes
+
+- **`--tmux` stacks the panes**: the progress/status pane is now on top and the log pane below it, both at full terminal width (`split-window -v`), instead of side by side. Long paths in the progress line and in the trace lines are cut less.
+
 ### Fixes
 
 - **`--trace` no longer lists the inside of pruned matches**: the `WALK` pass replayed the prune zones and static exclusions but not the name-based pruning (layer 3). It listed every package under each `node_modules` (and other unconditional matches) although the work scan never descends there. The walk now lists the match once, then prunes it, like the work scan. With `TM_EXCLUSIONS_NO_SCAN_PRUNE=1`, or `keep` rules, the walk still descends, as the work scan does.

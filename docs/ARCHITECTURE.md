@@ -194,22 +194,22 @@ server can already own that name and cleanup can only reach this run's server
 (the path is measured in bytes and must stay under the 104-byte macOS
 unix-socket limit; a longer `TMPDIR` keeps the normal single-pane run instead):
 
-- **Left pane** — a generated bash re-exec wrapper (`tmux_wrapper.sh`, written
+- **Top pane** — a generated bash re-exec wrapper (`tmux_wrapper.sh`, written
   into `TMP_DIR`) that `cd`s to the original working directory and runs the
   script again through `"$BASH"` with the original arguments minus `--tmux` (the
   explicit interpreter keeps the same Bash as the outer run). Its stdout is the
   normal progress/status view. When the run ends it records the exit status,
   then keeps the summary on screen and waits for a keypress before closing the
   session (skipped when stdin is not a TTY or `TM_EXCLUSIONS_TMUX_NO_HOLD=1`).
-- **Right pane** — `tail -n +1 -f -- "$TM_EXCLUSIONS_TMUX_LOG"` over the run's
+- **Bottom pane** — `tail -n +1 -f -- "$TM_EXCLUSIONS_TMUX_LOG"` over the run's
   debug log (`TMP_DIR/debug.log`). The inner run appends to that file as FD 5,
   so the pane shows a live trace: `log_info` lines plus one `trace_log` event
   per decision (see "Trace log" below). A regular file (not a FIFO) is
   deliberate: no reader can block the run on a full pipe, so a missing pane, or
   one closed mid-scan, only costs the log view. The split is created with `-d`,
   so the log pane never takes the keyboard: a `sudo` password typed in the
-  interface stays in the left pane. If the split fails, `MSG_TMUX_NO_PANE` is
-  reported and the run continues in the single left pane (no second scan).
+  interface stays in the top pane. If the split fails, `MSG_TMUX_NO_PANE` is
+  reported and the run continues in the single top pane (no second scan).
 
 Script path and arguments are `%q`-quoted for the same bash into the wrapper;
 every other path (wrapper, log file, rc file, socket, session) travels through the
@@ -238,7 +238,7 @@ after confirming the pane died. When `tmux.rc` is empty, it publishes the
 pane's exit status or converts its signal to the shell convention (128 plus
 the signal number). `tmux_cleanup` stops and waits for the supervisor.
 
-A signal delivered to the pane (Ctrl-C in the left pane) reaches both the inner
+A signal delivered to the pane (Ctrl-C in the top pane) reaches both the inner
 run and the wrapper: the wrapper has INT/TERM/HUP traps that close the session,
 so the parent never waits for a status that can no longer be written. The status
 is published once: as soon as the scan ends (so a detach at the closing prompt
@@ -278,7 +278,7 @@ detach at the closing prompt and a successful run on private tmux sockets.
 `trace_log()` writes one line per event to the debug sink (FD 5 from
 `TM_EXCLUSIONS_DEBUG_FIFO`, which `--tmux` points at `TMP_DIR/debug.log`); it
 never writes to stdout, so a trace line cannot disturb the progress line of the
-left pane. Each line is `[ <elapsed>s] <TOKEN> <detail>` — the tokens are the
+top pane. Each line is `[ <elapsed>s] <TOKEN> <detail>` — the tokens are the
 saved-report vocabulary (`ADD`, `OK`, `SKIP`, `NEED`, `WOULD`, `REMOVE`,
 `WOULD_REMOVE`, `KEEP`, `BLOCKED`, `ERROR`) plus the scan events (`SCAN` start
 and end, `STAGE`, `MATCH`, `PRUNE`, `TMUTIL`). They are deliberately not
