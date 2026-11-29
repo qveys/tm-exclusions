@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test_trace.sh — real-time trace of the debug log (--tmux right pane, --trace)
+# test_trace.sh — real-time trace of the debug log (--tmux bottom pane, --trace)
 #
 # Verifies the observable contract:
 #   - --trace is documented (--help, en/fr)
@@ -79,7 +79,7 @@ run_trace() {
 
 find_calls() { grep -c '^x$' "$FIND_CALLS" 2>/dev/null || true; }
 
-echo "tm-exclusions trace tests (--trace, debug log, tmux right pane)"
+echo "tm-exclusions trace tests (--trace, debug log, tmux bottom pane)"
 echo "========================================"
 
 # --- Help documents --trace (en/fr) ---

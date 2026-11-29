@@ -157,7 +157,7 @@ if [ "${TMUX_FAIL_NEW_SESSION:-0}" = 1 ] && [ "$sub" = new-session ]; then exit 
 if [ "${TMUX_FAIL_SPLIT:-0}" = 1 ] && [ "$sub" = split-window ]; then exit 1; fi
 case "$sub" in
     display-message)
-        # Left-pane supervisor: alive (default) or dead with a status.
+        # Top-pane supervisor: alive (default) or dead with a status.
         if [ -n "${TMUX_FAIL_PANE_READ_ONCE:-}" ] && [ ! -e "$socket.failed" ]; then
             case "$*" in
                 *pane_dead*) : > "$socket.failed"; exit 1 ;;
@@ -435,7 +435,7 @@ else
     assert_true "the session is created at the terminal size, not tmux's 80x24 default" \
         grep -q '^SUB=new-session ARGS=new-session -d -x 132 -y 41 ' "$TMUX_CALLS"
     # shellcheck disable=SC2016  # the \$ is a literal dollar in the recorded pane command
-    assert_true "the two destinations differ: left runs the wrapper, right follows the log" \
+    assert_true "the two destinations differ: top runs the wrapper, bottom follows the log" \
         grep -q 'SUB=new-session ARGS=.*exec "\$TM_EXCLUSIONS_TMUX_WRAPPER"' "$TMUX_CALLS"
     # shellcheck disable=SC2016  # the \$ is a literal dollar in the recorded pane command
     assert_true "the bottom pane follows the run's debug log" \

@@ -2778,13 +2778,12 @@ record_scan_failure() {
 
 # --trace: list every directory the scan visits, in real time, on the trace
 # sink. A separate pass over the same root keeps the single consolidated work
-# traversal (#50) untouched, and applies the same path-based prune layers
-# (prune zones first, then known static exclusions) so the trace shows both the
-# directories that were looked at and where the walk stopped. Name-based
-# pruning (layer 3) is match-driven, not a path filter: replaying it would mean
-# duplicating the work expression, so this pass may still list real directories
-# below a match where the work scan already stopped. With
-# TM_EXCLUSIONS_NO_SCAN_PRUNE=1 both prune layers are empty, like the work scan.
+# traversal (#50) untouched, and applies the same prune layers in the same
+# order (prune zones, known static exclusions, then unconditional pattern
+# names) so the trace shows both the directories that were looked at and where
+# the walk stopped: a match such as node_modules is listed once, never its
+# children. With TM_EXCLUSIONS_NO_SCAN_PRUNE=1 (or keep rules, or --uninstall)
+# the layers the work scan skips are empty here too.
 trace_scan_walk() {
     local root="$1" prune_roots="$2" static_roots="$3" uncond_names="${4:-}"
     local walk_errors walk_rc walk_path root_glob pattern_name
