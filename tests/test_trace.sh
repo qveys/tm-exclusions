@@ -191,13 +191,11 @@ cp "$T_BIN/find" "$RT_BIN/find"
 cat > "$RT_BIN/tmutil" <<'RTSTUB'
 #!/bin/sh
 if [ "$1" = isexcluded ]; then
-    # Block once only: the release marker must not be recreated by the next
-    # candidate, or the run would never finish.
-    if [ ! -e "$RT_SEEN" ]; then
-        : > "$RT_SEEN"
-        : > "$RT_READY"
-        while [ -e "$RT_READY" ]; do sleep 0.05; done
-    fi
+    # The parent waits for this marker to prove the log grows mid-run; the
+    # release marker is persistent, so a child starting after the release
+    # never blocks (a deleted marker could be recreated and never removed).
+    : > "$RT_READY"
+    while [ ! -e "$RT_RELEASE" ]; do sleep 0.05; done
     printf '[Included] %s\n' "$2"
 fi
 exit 0
@@ -208,7 +206,7 @@ printf 'pattern|node_modules|node modules\n' > "$RT_CONF"
 : > "$WORK/rt.log"
 HOME="$T_HOME" PATH="$RT_BIN:$PATH" TM_EXCLUSIONS_DEFAULT_CONF="$RT_CONF" \
     TM_EXCLUSIONS_REPORT="$WORK/rt.report" TM_EXCLUSIONS_DEBUG_FIFO="$WORK/rt.log" \
-    RT_READY="$WORK/rt.ready" RT_SEEN="$WORK/rt.seen" \
+    RT_READY="$WORK/rt.ready" RT_RELEASE="$WORK/rt.release" \
     bash "$TM_EXCLUSIONS" --dry-run --trace > "$WORK/rt.out" 2> "$WORK/rt.err" &
 rt_pid=$!
 rt_i=0
@@ -223,7 +221,7 @@ assert_file_contains "$WORK/rt.log" "WALK    $T_HOME/Work/proj/node_modules" \
     "real time: the walk already streamed while tmutil still runs"
 assert_file_lacks_regex "$WORK/rt.log" '^\[ *[0-9]+s\] SCAN    end ' \
     "real time: the end summary is written only after the scan"
-rm -f "$WORK/rt.ready"
+: > "$WORK/rt.release"
 rt_rc=0
 wait "$rt_pid" || rt_rc=$?
 assert_eq 0 "$rt_rc" "real time: the released run exits 0"
