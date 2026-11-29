@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixes
 
-- **The `--tmux` log pane now looks like the left pane**: the right pane printed bare log lines, with no spacing and no colours, so categories and actions were hard to tell apart. In the tmux child only, the debug log stream now receives the same indented, coloured lines as the terminal (green ✓ for exclusions, cyan for dry-run, heading colour for `══ Category ══`, a blank line between entries). Debug FIFOs and files used outside `--tmux` stay plain. Covered in `tests/test_tmux_ui.sh`.
+- **The `--tmux` log pane now looks like the left pane**: the right pane printed bare log lines, with no spacing and no colours, so categories and actions were hard to tell apart. In the tmux child only, the debug log stream now receives the same indented, coloured lines as the terminal (green ✓ for exclusions, cyan for dry-run, heading colour for `━━` section titles and `══ Category ══`, yellow ⚠ for warnings and errors, a blank line between entries). Debug FIFOs and files used outside `--tmux` stay plain. Covered in `tests/test_tmux_ui.sh`.
 
 ## v1.4.1
 

@@ -232,6 +232,9 @@ ui_section() {
     clear_progress
     if [[ "${UI}" -eq 1 ]]; then
         printf '\n%s  ━━ %s  %s%s\n\n' "$UI_HEADING" "$1" "$2" "$UI_RESET"
+        if [[ "${DEBUG_LOG_FD}" -eq 1 && "${DEBUG_LOG_STYLED}" -eq 1 ]]; then
+            printf '\n%s  ━━ %s  %s%s\n\n' "$UI_HEADING" "$1" "$2" "$UI_RESET" >&5 2>/dev/null || true
+        fi
     else
         log_info ""
         log_info "$2"
@@ -574,6 +577,10 @@ log_error() {
         printf '\033[33m  ⚠ %s\033[0m\n' "$*" >&2
     else
         printf '%s\n' "$*" >&2
+    fi
+    # The --tmux log pane also lists warnings and errors, styled like the left pane.
+    if [[ "${DEBUG_LOG_FD}" -eq 1 && "${DEBUG_LOG_STYLED}" -eq 1 ]]; then
+        printf '\033[33m  ⚠ %s\033[0m\n\n' "$*" >&5 2>/dev/null || true
     fi
 }
 

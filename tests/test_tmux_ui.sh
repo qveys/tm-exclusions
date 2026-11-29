@@ -492,6 +492,18 @@ else
         END { exit ok ? 0 : 1 }' "$STYLED_LOG" > /dev/null && action_ok=1 || action_ok=0
     assert_eq 1 "$action_ok" \
         "log pane: an action line keeps the left pane indent, colour and trailing blank line"
+    assert_true "log pane: section titles keep the heading colour" \
+        grep -q "$(printf '\033')\\[1;35m  ━━ " "$STYLED_LOG"
+    WARN_CONF="$WORK/warn.conf"
+    WARN_LOG="$WORK/warn.log"
+    printf 'keep|not-an-absolute-path|invalid keep\n' > "$WARN_CONF"
+    : > "$WARN_LOG"
+    run_pty "$WORK/out-warn" \
+        env HOME="$B_HOME" PATH="$B_BIN:$PATH" TERM=xterm TM_EXCLUSIONS_DEFAULT_CONF="$WARN_CONF" \
+            TM_EXCLUSIONS_TMUX_CHILD=1 TM_EXCLUSIONS_DEBUG_FIFO="$WARN_LOG" \
+            bash "$TM_EXCLUSIONS" --dry-run || true
+    assert_true "log pane: warnings appear in yellow, like the left pane" \
+        grep -q "^$(printf '\033')\\[33m  ⚠ Invalid keep rule" "$WARN_LOG"
     run_pty "$WORK/out-plain" \
         env HOME="$B_HOME" PATH="$B_BIN:$PATH" TERM=xterm TM_EXCLUSIONS_DEFAULT_CONF="$CONF" \
             TM_EXCLUSIONS_DEBUG_FIFO="$PLAIN_LOG" \
