@@ -2786,8 +2786,8 @@ record_scan_failure() {
 # below a match where the work scan already stopped. With
 # TM_EXCLUSIONS_NO_SCAN_PRUNE=1 both prune layers are empty, like the work scan.
 trace_scan_walk() {
-    local root="$1" prune_roots="$2" static_roots="$3"
-    local walk_errors walk_rc walk_path root_glob
+    local root="$1" prune_roots="$2" static_roots="$3" uncond_names="${4:-}"
+    local walk_errors walk_rc walk_path root_glob pattern_name
     local diagnostic=""
     make_tmp_file walk_errors walk_errors || return 0
     # Same shape as the work expression: newline-containing paths and photo
@@ -2806,6 +2806,20 @@ trace_scan_walk() {
 ${prune_roots}${static_roots}
 EOF
         set -- "$@" ')' -o
+    fi
+    # Layer 3: an unconditional match is listed, then pruned, exactly where the
+    # work scan stops (never its children, e.g. node_modules/<package>).
+    if [[ -n "$uncond_names" ]]; then
+        set -- "$@" '(' -type d '('
+        local first_name=1
+        while IFS= read -r pattern_name; do
+            [[ -z "$pattern_name" ]] && continue
+            if [[ "$first_name" -eq 1 ]]; then first_name=0; else set -- "$@" -o; fi
+            set -- "$@" -name "$pattern_name"
+        done <<EOF
+${uncond_names}
+EOF
+        set -- "$@" ')' -print -prune ')' -o
     fi
     set -- "$@" -type d -print
     # Streamed, not collected: the trace must grow while the walk runs. The `if
@@ -2992,7 +3006,7 @@ EOF
         # --trace: the traversal trace runs first (same root, same path-based
         # prune layers), then the single work pass below produces the matches.
         if [[ "$TRACE" -eq 1 ]]; then
-            trace_scan_walk "$scan_root" "$prune_roots" "$static_roots"
+            trace_scan_walk "$scan_root" "$prune_roots" "$static_roots" "$uncond_names"
         fi
         start_activity "$MSG_SCANNING" "$scan_root" "$tmp_scan"
         if ! find "$@" > "$tmp_scan" 2>"$scan_errors"; then

@@ -27,7 +27,7 @@ trap 'rm -rf "${WORK}"' EXIT
 T_HOME="$WORK/home"
 T_BIN="$WORK/bin"
 mkdir -p "$T_HOME/Work/present/child" "$T_HOME/Work/already" \
-    "$T_HOME/Work/proj/node_modules" "$T_HOME/Work/proj/sub/app" \
+    "$T_HOME/Work/proj/node_modules/pkg/lib" "$T_HOME/Work/proj/sub/app" \
     "$T_HOME/Work/zone/deep/node_modules" "$T_HOME/Work/plain/only" \
     "$T_HOME/Work/Pics.photoslibrary/Originals/deep" "$T_BIN"
 
@@ -135,6 +135,10 @@ assert_file_contains "$WORK/walk.log" "WALK    $T_HOME/Work/present" \
     "the static exclusion boundary itself is listed before stopping"
 assert_file_lacks_regex "$WORK/walk.log" "WALK .*/Work/Pics[.]photoslibrary" \
     "photo libraries are pruned like the work scan (never listed)"
+assert_file_contains "$WORK/walk.log" "WALK    $T_HOME/Work/proj/node_modules" \
+    "a pattern match is listed where the walk stopped"
+assert_file_lacks_regex "$WORK/walk.log" "WALK .*/Work/proj/node_modules/" \
+    "the walk never descends into a match the work scan prunes (node_modules/<package>)"
 assert_file_contains "$WORK/walk.log" "PRUNE   $T_HOME/Work/zone" \
     "the prune decision is traced once"
 
@@ -150,6 +154,8 @@ assert_file_contains "$TMP_SAVE" "WALK    $T_HOME/Work/zone/deep/node_modules" \
     "the unpruned walk visits the zone's subtree"
 assert_file_contains "$TMP_SAVE" "WALK    $T_HOME/Work/present" \
     "the unpruned walk visits a known static exclusion"
+assert_file_contains "$TMP_SAVE" "WALK    $T_HOME/Work/proj/node_modules/pkg" \
+    "the unpruned walk visits the children of a match"
 assert_file_lacks_regex "$TMP_SAVE" "WALK .*/Work/Pics[.]photoslibrary" \
     "photo libraries stay pruned even with TM_EXCLUSIONS_NO_SCAN_PRUNE=1"
 

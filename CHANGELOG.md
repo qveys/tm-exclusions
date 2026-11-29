@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Fixes
+
+- **`--trace` no longer lists the inside of pruned matches**: the `WALK` pass replayed the prune zones and static exclusions but not the name-based pruning (layer 3). It listed every package under each `node_modules` (and other unconditional matches) although the work scan never descends there. The walk now lists the match once, then prunes it, like the work scan. With `TM_EXCLUSIONS_NO_SCAN_PRUNE=1`, or `keep` rules, the walk still descends, as the work scan does.
+
 ### Performance
 
 - **Time Machine statuses are read in parallel**: a run checks about a thousand paths, and one `tmutil isexcluded` costs an XPC round trip of 0.07-0.15 s (more while a backup runs), so a full run spent minutes between paths. The candidate lists (static rules, discovered matches, extra paths) are now read once by `TM_EXCLUSIONS_STATUS_JOBS` concurrent `tmutil` processes (default 4) before the decision loop, which finds each answer in that table; writes stay one at a time, in order. Measured on a developer Mac with a backup running: status checks went from ~180 s to ~25 s. `TM_EXCLUSIONS_STATUS_JOBS=1` restores the previous behaviour. The time is not in `du`: on the same machine `TM_EXCLUSIONS_SKIP_DU=1` saves ~70 s but leaves the per-path round trips. Covered by `tests/test_status_prefetch.sh` (one check per path, real concurrency, sequential mode, unreadable status still an error).

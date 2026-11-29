@@ -301,9 +301,9 @@ layer 1 prune zones and layer 2 known static exclusions (each boundary the walk
 reaches is listed once, then pruned — the trace shows where the walk stopped),
 plus the paths that are always pruned — names containing a newline and
 `*.photoslibrary` bundles, which `TM_EXCLUSIONS_NO_SCAN_PRUNE=1` does not
-disable either. Name-based pruning (layer 3) is match-driven, not a path
-filter, and is not replayed: the walk may list a real directory below a match
-where the work scan already stopped. The extra pass is the only cost, and it
+disable either. Name-based pruning (layer 3) is replayed with the same
+unconditional names: a match such as `node_modules` is listed once, then
+pruned, so the walk never lists its children where the work scan stopped. The extra pass is the only cost, and it
 never changes the scan result, the exclusions or the exit status. A failed walk
 is traced as one `WALK error` line; it never fails the run. Without any debug
 sink, an explicit `--trace` writes the same lines to stderr instead of dropping
