@@ -2136,6 +2136,15 @@ start_activity "Mesure du dossier" "$long_path" > "$3/fit-narrow"
 clear_progress >/dev/null
 grep -Fq "…" "$3/fit-narrow"
 grep -Fq "name/uv" "$3/fit-narrow"
+# Many non-ASCII characters before the tail must not empty the line.
+SCAN_COLUMNS=80
+accents=""
+for ((i=0; i<60; i++)); do accents="${accents}é"; done
+start_activity "Mesure du dossier" "/$accents/folder/name/uv" > "$3/fit-accents"
+clear_progress >/dev/null
+grep -Fq "Mesure du dossier …" "$3/fit-accents"
+grep -Fq "folder/name/uv" "$3/fit-accents"
+SCAN_COLUMNS=40
 # A width that cannot be read (stdout is a file) keeps the last known one.
 UI_COLUMNS_AT=-1
 prepare_status

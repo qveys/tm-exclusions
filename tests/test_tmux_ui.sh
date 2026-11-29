@@ -70,6 +70,11 @@ signame = os.environ.get("PTY_SIGNAL") or "TERM"
 ready_file = os.environ.get("PTY_SIGNAL_READY")
 pid, fd = pty.fork()
 if pid == 0:
+    size = os.environ.get("PTY_SIZE")
+    if size:
+        import fcntl, struct, termios
+        rows, cols = (int(v) for v in size.split("x"))
+        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     try:
         os.execvp(argv[0], argv)
     except OSError:
@@ -416,7 +421,7 @@ else
     : > "$TMUX_CALLS"
     rm -f "$TMUX_STDIN_BAD"
     rc=0
-    run_pty "$WORK/out-two-panes" \
+    PTY_SIZE=41x132 run_pty "$WORK/out-two-panes" \
         env HOME="$B_HOME" PATH="$STUB_TMUX_DIR:$B_BIN:$PATH" TERM=xterm \
             TM_EXCLUSIONS_DEFAULT_CONF="$CONF" TMUX_CALLS="$TMUX_CALLS" \
             bash "$TM_EXCLUSIONS" --tmux --dry-run || rc=$?
@@ -426,7 +431,7 @@ else
     assert_true "left pane: new-session runs the re-exec wrapper" grep -q '^SUB=new-session' "$TMUX_CALLS"
     assert_true "right pane: split-window follows the debug log" grep -q '^SUB=split-window' "$TMUX_CALLS"
     assert_true "the session is created at the terminal size, not tmux's 80x24 default" \
-        grep -Eq '^SUB=new-session ARGS=new-session -d -x [1-9][0-9]* -y [1-9][0-9]* ' "$TMUX_CALLS"
+        grep -q '^SUB=new-session ARGS=new-session -d -x 132 -y 41 ' "$TMUX_CALLS"
     # shellcheck disable=SC2016  # the \$ is a literal dollar in the recorded pane command
     assert_true "the two destinations differ: left runs the wrapper, right follows the log" \
         grep -q 'SUB=new-session ARGS=.*exec "\$TM_EXCLUSIONS_TMUX_WRAPPER"' "$TMUX_CALLS"

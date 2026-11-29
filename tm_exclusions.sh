@@ -311,12 +311,27 @@ show_scan_path() {
     draw_status "$UI_DIM$prefix$display$UI_RESET"
 }
 
+# Keep the end of $1 within $2 cells and set FIT_TAIL. A non-ASCII character
+# may take two cells: each one in the kept part reserves an extra cell.
+fit_tail() {
+    local tail="$1" room="$2" wide excess
+    FIT_TAIL=""
+    (( room > 0 )) || return 0
+    if (( ${#tail} > room )); then tail="${tail: -room}"; fi
+    wide="${tail//[ -~]/}"
+    while (( ${#tail} + ${#wide} > room )); do
+        excess=$((${#tail} + ${#wide} - room))
+        tail="${tail:excess}"
+        wide="${tail//[ -~]/}"
+    done
+    FIT_TAIL="$tail"
+}
+
 # Fit "<stage> <path>" in $3 cells and set ACTIVITY_TEXT. The stage stays
 # whole and the path loses its start, so the folder being worked on stays
-# visible. A non-ASCII character may take two cells: each one reserves an
-# extra cell.
+# visible.
 fit_activity() {
-    local stage="$1" path="$2" width="$3" text wide keep
+    local stage="$1" path="$2" width="$3" text wide room
     text="$stage${path:+ $path}"
     wide="${text//[ -~]/}"
     if (( ${#text} + ${#wide} <= width )); then
@@ -324,25 +339,24 @@ fit_activity() {
         return 0
     fi
     if [[ -n "$path" ]]; then
-        wide="${stage//[ -~]/}${path//[ -~]/}"
+        wide="${stage//[ -~]/}"
         # Room for the path tail after "<stage> …".
-        keep=$((width - ${#stage} - ${#wide} - 2))
-        if (( keep >= 8 )); then
-            ACTIVITY_TEXT="$stage …${path: -keep}"
+        room=$((width - ${#stage} - ${#wide} - 2))
+        if (( room >= 8 )); then
+            fit_tail "$path" "$room"
+            ACTIVITY_TEXT="$stage …$FIT_TAIL"
             return 0
         fi
     fi
     # Too narrow for the stage: the end of the path (or of the stage) only.
     text="${path:-$stage}"
     wide="${text//[ -~]/}"
-    keep=$((width - 1 - ${#wide}))
     if (( ${#text} + ${#wide} <= width )); then
         ACTIVITY_TEXT="$text"
-    elif (( keep >= 1 )); then
-        ACTIVITY_TEXT="…${text: -keep}"
-    else
-        ACTIVITY_TEXT=""
+        return 0
     fi
+    fit_tail "$text" $((width - 1))
+    ACTIVITY_TEXT="${FIT_TAIL:+…$FIT_TAIL}"
 }
 
 # Keep blocking commands in the foreground. Only the elapsed-time display runs
