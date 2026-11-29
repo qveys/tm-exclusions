@@ -4,9 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
-### Fixes
+### Performance
 
-- **Every `--trace` token has its own colour in the `--tmux` log pane**: `TMUTIL`, `SKIP`, `KEEP`, `PRUNE` and `WALK` were only dimmed and looked uncoloured, and several tokens shared a colour. Each of the 16 tokens now has a distinct colour from the 256-colour palette (for example green `ADD`, orange `REMOVE`, bold red `ERROR`, blue `TMUTIL`). The colours are mid-luminance, with at least 3:1 contrast on both a dark and a light pane. Debug files and FIFOs stay plain. Tests check that every token the script emits gets a distinct, non-dim colour that meets that contrast.
+- **Time Machine statuses are read in parallel**: a run checks about a thousand paths, and one `tmutil isexcluded` costs an XPC round trip of 0.07-0.15 s (more while a backup runs), so a full run spent minutes between paths. The candidate lists (static rules, discovered matches, extra paths) are now read once by `TM_EXCLUSIONS_STATUS_JOBS` concurrent `tmutil` processes (default 4) before the decision loop, which finds each answer in that table; writes stay one at a time, in order. Measured on a developer Mac with a backup running: status checks went from ~180 s to ~25 s. `TM_EXCLUSIONS_STATUS_JOBS=1` restores the previous behaviour. The time is not in `du`: on the same machine `TM_EXCLUSIONS_SKIP_DU=1` saves ~70 s but leaves the per-path round trips. Covered by `tests/test_status_prefetch.sh` (one check per path, real concurrency, sequential mode, unreadable status still an error).
 
 ### Features
 
@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixes
 
+- **Every `--trace` token has its own colour in the `--tmux` log pane**: `TMUTIL`, `SKIP`, `KEEP`, `PRUNE` and `WALK` were only dimmed and looked uncoloured, and several tokens shared a colour. Each of the 16 tokens now has a distinct colour from the 256-colour palette (for example green `ADD`, orange `REMOVE`, bold red `ERROR`, blue `TMUTIL`). The colours are mid-luminance, with at least 3:1 contrast on both a dark and a light pane. Debug files and FIFOs stay plain. Tests check that every token the script emits gets a distinct, non-dim colour that meets that contrast.
 - **The `--tmux` log pane now looks like the left pane**: the right pane printed bare log lines, with no spacing and no colours, so categories and actions were hard to tell apart. In the tmux child only, the debug log stream now receives the same indented, coloured lines as the terminal (green ✓ for exclusions, cyan for dry-run, heading colour for `━━` section titles and `══ Category ══`, yellow ⚠ for warnings and errors, a blank line between entries). The `--trace` vocabulary stays: in the pane only, its tokens take the matching colour (green `ADD`/`OK`, cyan `WOULD`/`NEED`/`REMOVE`/`MATCH`, yellow `BLOCKED`/`ERROR`, heading colour for `SCAN`) and the timestamps are dimmed. Debug FIFOs and files used outside `--tmux` stay plain. Covered in `tests/test_tmux_ui.sh`.
 - **The progress line keeps its information in narrow panes**: in `--tmux`, the left pane measured its width once, while the detached session still had tmux's 80x24 default, then kept that stale width after the client attached. The status line (for example `Me…uv` while measuring a folder) was cut far below the real pane width. The session is now created at the terminal size, the width is read again at most once per second, and the activity line keeps the stage name whole and shortens the path from its start (`Measuring directory …/folder/name/uv`). After a folder is measured, its path stays on screen instead of an empty line.
 

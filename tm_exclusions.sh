@@ -1927,8 +1927,96 @@ check_environment() {
 # ---------------------------------------------------------------------------
 # tmutil wrappers (mockable for testing / non-macOS)
 # ---------------------------------------------------------------------------
+# Parallel status prefetch. One `tmutil isexcluded` costs 0.07-0.15 s (an XPC
+# round trip to the Time Machine daemon, slower while a backup runs), and a run
+# checks around a thousand paths. Reading a status is side-effect free, so the
+# candidate list is read once with several tmutil processes, then every decision
+# finds its answer in STATUS_CACHE instead of paying the round trip again.
+# Writes (addexclusion/removeexclusion) stay one at a time, in order.
+# TM_EXCLUSIONS_STATUS_JOBS caps the parallelism (1 = sequential).
+STATUS_JOBS="${TM_EXCLUSIONS_STATUS_JOBS:-4}"
+STATUS_CACHE=""
+
+# Read the status of every path listed in $1 (one per line) in parallel and
+# store "<path><TAB><0|1|2>" in STATUS_CACHE. A path whose status cannot be read
+# records 2, the same value tm_is_excluded returns on failure. Any failure
+# leaves STATUS_CACHE empty, so callers keep the one-call-per-path behaviour.
+status_prefetch_file() {
+    [[ "${HAS_TMUTIL}" -eq 1 ]] || return 0
+    ensure_tmp_dir || return 0
+    local list="$1" out="${TMP_DIR}/status.prefetch" helper="${TMP_DIR}/status_prefetch.sh"
+    local jobs="$STATUS_JOBS" count=0
+    [[ -n "${list}" && -s "${list}" ]] || return 0
+    case "$jobs" in ''|*[!0-9]*|0) jobs=4 ;; esac
+    count="$(wc -l < "$list" 2>/dev/null)"
+    count="${count//[[:space:]]/}"
+    [[ -n "$count" && "$count" -gt 0 ]] || return 0
+    cat > "$helper" <<'PREFETCH'
+#!/bin/sh
+rc=0
+result="$(tmutil isexcluded "$1" 2>/dev/null)" || rc=$?
+if [ "$rc" -ne 0 ]; then
+    printf '%s	2
+' "$1"
+    exit 0
+fi
+case "$result" in
+    "[Excluded]"[[:blank:]]*) printf '%s	0
+' "$1" ;;
+    "[Included]"[[:blank:]]*) printf '%s	1
+' "$1" ;;
+    *) printf '%s	2
+' "$1" ;;
+esac
+PREFETCH
+    chmod +x "$helper" 2>/dev/null || return 0
+    : > "$out" 2>/dev/null || return 0
+    if [[ "${UI}" -eq 1 ]]; then start_activity "${MSG_UI_CHECK} ${count}"; fi
+    if ! tr '\n' '\0' < "$list" | xargs -0 -n 1 -P "$jobs" "$helper" >> "$out" 2>/dev/null; then
+        : > "$out"
+        if [[ "${UI}" -eq 1 ]]; then clear_progress; fi
+        return 0
+    fi
+    if [[ "${UI}" -eq 1 ]]; then clear_progress; fi
+    [[ -s "$out" ]] || return 0
+    STATUS_CACHE="$out"
+    return 0
+}
+
+# Fill <list> (arg 1) with the existing, listable paths of the newline list in
+# arg 2. A name with a newline cannot travel in this file at all (the scan skips
+# those paths too), so it keeps the one-call-per-path fallback.
+status_prefetch_list() {
+    local list="$1" paths="$2" p
+    ensure_tmp_dir || return 1
+    : > "$list" || return 1
+    while IFS= read -r p; do
+        [[ -n "$p" && -e "$p" ]] || continue
+        case "$p" in *$'\n'*) continue ;; esac
+        printf '%s\n' "$p" >> "$list"
+    done <<EOF
+${paths}
+EOF
+    return 0
+}
+
+# Drop the status cache: later phases (verification, migration) must read the
+# real status again, since the writes of the processed paths changed it.
+status_prefetch_reset() {
+    STATUS_CACHE=""
+    return 0
+}
+
 tm_is_excluded() {
-    local path="$1"
+    local path="$1" cached=""
+    if [[ -n "${STATUS_CACHE:-}" && -s "${STATUS_CACHE}" ]]; then
+        cached="$(awk -F '\t' -v p="$path" '$1 == p { print $2; exit }' "$STATUS_CACHE" 2>/dev/null)"
+        case "$cached" in
+            0) return 0 ;;
+            1) return 1 ;;
+            2) return 2 ;;
+        esac
+    fi
     if [[ "${HAS_TMUTIL}" -eq 1 ]]; then
         local result=""
         result="$(tmutil isexcluded "$path" 2>/dev/null)" || return 2
@@ -2977,6 +3065,16 @@ EOF
     LC_ALL=C sort -t$'\t' -k2 -k1,1n "$all_results" > "$sorted_results"
     rm -f "$all_results"
 
+    # Same for the discovered matches: read every status once, in parallel,
+    # before the decision loop (the list is already sorted and stable).
+    local status_list
+    if [[ "${HAS_TMUTIL}" -eq 1 ]] && ensure_tmp_dir; then
+        status_list="${TMP_DIR}/status_dynamic"
+        cut -f2- "$sorted_results" > "$status_list" 2>/dev/null || : > "$status_list"
+        status_prefetch_file "$status_list"
+        rm -f "$status_list"
+    fi
+
     clear_progress
     local candidate_count=0 candidate_index=0
     if [[ "$UI" -eq 1 ]]; then
@@ -3049,6 +3147,7 @@ EOF
     trace_event SCAN "end checked=${TOTAL_CHECKED} excluded=${TOTAL_EXCLUDED} already=${TOTAL_ALREADY} skipped=${TOTAL_SKIPPED} errors=${TOTAL_ERRORS}"
 
     flush_path_results
+    status_prefetch_reset
     rm -f "$sorted_results" "$kept_file"
 }
 
@@ -3057,6 +3156,15 @@ apply_static_paths() {
 
     if [[ -z "${CONF_PATHS}" ]]; then
         return 0
+    fi
+
+    # Read every static status once, in parallel, before any decision: the
+    # per-path check then costs a table lookup instead of an XPC round trip.
+    if [[ "${HAS_TMUTIL}" -eq 1 ]] && ensure_tmp_dir; then
+        local status_list="${TMP_DIR}/status_static"
+        status_prefetch_list "$status_list" "${CONF_PATHS}"
+        status_prefetch_file "$status_list"
+        rm -f "$status_list"
     fi
 
     trace_event STAGE "static paths"
@@ -3093,6 +3201,7 @@ PATHS
 ${static_rules}
 EOF
     flush_path_results
+    status_prefetch_reset
 }
 
 # True when $1 is an active static path| rule. A rule written with a trailing
@@ -3294,6 +3403,13 @@ apply_extra_paths() {
 
     ui_section "📦" "${MSG_EXTRA_PATHS}"
 
+    if [[ "${HAS_TMUTIL}" -eq 1 ]] && ensure_tmp_dir; then
+        local status_list="${TMP_DIR}/status_extra"
+        status_prefetch_list "$status_list" "${EXTRA_PATHS}"
+        status_prefetch_file "$status_list"
+        rm -f "$status_list"
+    fi
+
     progress_start "${EXTRA_PATHS}"
     local extra_path
     while IFS= read -r extra_path; do
@@ -3307,6 +3423,7 @@ apply_extra_paths() {
 ${EXTRA_PATHS}
 EOF
     flush_path_results
+    status_prefetch_reset
 }
 
 # ---------------------------------------------------------------------------

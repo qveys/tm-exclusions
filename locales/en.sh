@@ -19,6 +19,7 @@ declare_i18n_en() {
     MSG_UI_CLASSIFY="Classifying"
     MSG_UI_SORT="Sorting results"
     MSG_UI_MEASURE="Measuring directory"
+    MSG_UI_CHECK="Checking Time Machine status"
     MSG_UI_BREW="Locating the Homebrew cache…"
     MSG_UI_DISCOVERY="Discovering caches and disk images…"
     MSG_UI_REPORT="Preparing the detailed report…"
