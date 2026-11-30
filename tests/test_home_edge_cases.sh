@@ -129,7 +129,7 @@ for no_scan_prune in 0 1; do
     assert_scan_calls addexclusion "$no_scan_prune" \
         "$TAB_LITERAL" "$TAB_PARENT" "$TAB_NEIGHBOR" "$TAB_ZONE_NEIGHBOR"
     if [[ "$no_scan_prune" = 0 ]]; then
-        assert_file_contains "$WORK/tab.report" "SKIP  $TAB_ZONE (" \
+        assert_file_contains "$WORK/tab.report" "PRUNE  $TAB_ZONE (scan skipped, not an exclusion)" \
             "the prune zone is reported with its full path"
     fi
 

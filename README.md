@@ -107,7 +107,10 @@ Pipes, redirected output, `TERM=dumb` and `NO_COLOR=1` use the same compact
 output without decorations or progress updates; `--verbose` restores the full
 plain report in these runs. `--quiet` keeps its existing behavior: no status
 lines, but the full report on stdout. Saved reports retain every exclusion,
-prune decision and missing path, regardless of verbosity. Saved reports and
+prune decision and missing path, regardless of verbosity. Prune decisions use
+`PRUNE  <path> (scan skipped, not an exclusion)` under their own **Prune zones**
+category. The report and console count them as **Prune zones:** separately from
+**Skipped:**; pruning does not create a Time Machine exclusion. Saved reports and
 debug logs always remain plain text. No extra dependencies are required.
 
 ## 🖥️ Two-pane tmux interface (`--tmux`)
@@ -121,7 +124,7 @@ the run ends.
 
 Each trace line reads `[ 12s] TOKEN detail`: the elapsed seconds, a report token
 (`ADD`, `OK`, `SKIP`, `NEED`, `WOULD`, `REMOVE`, `WOULD_REMOVE`, `KEEP`,
-`BLOCKED`, `ERROR`), a scan event (`SCAN`, `STAGE`, `MATCH`, `PRUNE`, `TMUTIL`)
+`PRUNE`, `BLOCKED`, `ERROR`), a scan event (`SCAN`, `STAGE`, `MATCH`, `TMUTIL`)
 and the event detail. `--trace` adds one `WALK` line per directory the scan
 visits, in order, with the same path-based prune layers as the work scan: each
 prune boundary the walk reaches (a prune zone or a known static exclusion) is

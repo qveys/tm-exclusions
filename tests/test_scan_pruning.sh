@@ -178,8 +178,12 @@ assert_true "reference traversal visits the glob-named prune zone contents" \
 # shellcheck disable=SC2016
 assert_true "layer 1: zone with glob characters is pruned (not mistaken for a pattern)" \
     bash -c '! grep -qF -e "'"$H"'/zo*ne[1]/" "$1"' _ "$TEST_DIR/visited.apply_pruned"
-assert_true "layer 1: the zone root itself is still reported as skipped" \
-    grep -qF "SKIP  $H/zone (" "$TEST_DIR/report.apply_pruned"
+assert_true "layer 1: the zone root itself is reported as PRUNE" \
+    grep -qF "PRUNE  $H/zone (scan skipped, not an exclusion)" "$TEST_DIR/report.apply_pruned"
+assert_true "prune decisions have their own category" \
+    grep -qxF "── Prune zones ──" "$TEST_DIR/report.apply_pruned"
+assert_true "prune counter matches the number of PRUNE detail lines" \
+    grep -qxF "Prune zones: $(grep -c '^PRUNE ' "$TEST_DIR/report.apply_pruned")" "$TEST_DIR/report.apply_pruned"
 # shellcheck disable=SC2016
 assert_true "layer 2: nothing below a static exclusion is visited" \
     bash -c '! grep -qE "^'"$H"'/staticdir/" "$1"' _ "$TEST_DIR/visited.apply_pruned"
@@ -238,6 +242,21 @@ assert_true "uninstall: directories below a static rule are still visited" \
 # shellcheck disable=SC2016
 assert_true "uninstall: prune zones stay pruned" \
     bash -c '! grep -qE "^'"$H"'/zone/" "$1"' _ "$TEST_DIR/visited.un_pruned"
+
+for report_mode in apply_full apply_pruned un_full un_pruned; do
+    prune_report="$TEST_DIR/report.$report_mode"
+    assert_true "$report_mode: prune counter agrees with emitted decisions" \
+        grep -qxF "Prune zones: $(grep -c '^PRUNE ' "$prune_report")" "$prune_report"
+    assert_file_contains "$prune_report" '── Prune zones ──' \
+        "$report_mode: prune category is independent of scan mode"
+    assert_file_lacks_regex "$prune_report" '^SKIP .*/zone(/| )' \
+        "$report_mode: prune decisions never use SKIP"
+done
+assert_file_contains "$TEST_DIR/report.apply_full" \
+    "PRUNE  $H/zone/a/node_modules (scan skipped, not an exclusion)" \
+    "full traversal uses PRUNE for a match below a zone"
+assert_file_contains "$TEST_DIR/report.apply_full" "prune|$H/zone |" \
+    "full traversal keeps the covering prune rule context"
 
 # ---------------------------------------------------------------------------
 # keep rules: layer 3 must stay off (a keep decides per match), parity holds
