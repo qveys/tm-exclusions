@@ -2427,14 +2427,23 @@ echo "--- Application bundle matches ---"
 APP_HOME="$TEST_HOME/app-home"
 APP_PATH="$APP_HOME/Tool Box.app/Contents/Resources/node_modules"
 PROJECT_PATH="$APP_HOME/project/node_modules"
-mkdir -p "$APP_PATH" "$PROJECT_PATH" "$APP_HOME/bin"
+# A real bundle has Contents/Info.plist; the extension is matched without case.
+UPPER_PATH="$APP_HOME/Up.APP/Contents/Resources/node_modules"
+# Folders only named *.app are not bundles: they must still be excluded.
+DOMAIN_PATH="$APP_HOME/cal.app/node_modules"
+DOT_APP_PATH="$APP_HOME/.app/node_modules"
+NO_PLIST_PATH="$APP_HOME/foo.app/Contents/Resources/node_modules"
+mkdir -p "$APP_PATH" "$PROJECT_PATH" "$UPPER_PATH" "$DOMAIN_PATH" "$DOT_APP_PATH" \
+    "$NO_PLIST_PATH" "$APP_HOME/bin"
+: > "$APP_HOME/Tool Box.app/Contents/Info.plist"
+: > "$APP_HOME/Up.APP/Contents/Info.plist"
 printf 'pattern|node_modules|dependencies\n' > "$APP_HOME/rules"
 cat > "$APP_HOME/bin/tmutil" <<'STUB'
 #!/bin/sh
 printf '%s %s\n' "$1" "$2" >> "$HOME/tmutil.calls"
 if [ "$1" = isexcluded ]; then
     case "$2" in
-        *.app/*) printf '[Excluded] %s\n' "$2" ;;
+        */Tool\ Box.app/*) printf '[Excluded] %s\n' "$2" ;;
         *) printf '[Included] %s\n' "$2" ;;
     esac
 fi
@@ -2461,6 +2470,16 @@ for mode in apply --dry-run --report-only; do
         "$mode makes no tmutil calls for the bundle match"
     assert_file_contains "$APP_HOME/report" "$result $PROJECT_PATH" \
         "$mode still processes the project match"
+    assert_file_contains "$APP_HOME/report" "SKIP  $UPPER_PATH (inside an application bundle)" \
+        "$mode matches the .app extension without regard to case"
+    for not_bundle in "$DOMAIN_PATH" "$DOT_APP_PATH" "$NO_PLIST_PATH"; do
+        assert_file_contains "$APP_HOME/report" "$result $not_bundle" \
+            "$mode still processes a *.app folder that is not a bundle: $not_bundle"
+    done
+    assert_file_contains "$APP_HOME/report" 'Paths checked: 6' \
+        "$mode counts every bundle skip as a checked path"
+    assert_file_contains "$APP_HOME/report" 'Skipped: 2' \
+        "$mode counts only the two bundle skips as skipped"
 done
 
 : > "$APP_HOME/tmutil.calls"

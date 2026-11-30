@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixes
 
+- **Pattern matches inside application bundles are skipped, not excluded**: a `node_modules` inside `Some.app/Contents/Resources` is part of the installed app and `npm install` cannot rebuild it. `tmutil addexclusion` also fails on some of these paths, which gave a persistent `ERROR` on every run. Apply, `--dry-run` and `--report-only` now report such a match as `SKIP (inside an application bundle)` in the report and the trace, count it as checked and skipped, and make no `tmutil` call for it. Only a real bundle counts: the path must be under `<name>.app/Contents/` and `<name>.app/Contents/Info.plist` must exist, and `.app` is matched without regard to case, as on macOS. A repository or folder merely named `*.app` is still processed. `--uninstall` is unchanged, so it still removes exclusions added by earlier versions. Covered in `tests/smoke.bats-like.sh`.
 - **`--trace` no longer lists the inside of pruned matches**: the `WALK` pass replayed the prune zones and static exclusions but not the name-based pruning (layer 3). It listed every package under each `node_modules` (and other unconditional matches) although the work scan never descends there. The walk now lists the match once, then prunes it, like the work scan. With `TM_EXCLUSIONS_NO_SCAN_PRUNE=1`, or `keep` rules, the walk still descends, as the work scan does.
 
 ### Performance

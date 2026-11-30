@@ -1754,8 +1754,24 @@ cannot_privileged_tmutil() {
 }
 
 # Bundle payloads can look like caches. Uninstall still needs to reach them.
+# A real bundle has <x>.app/Contents/Info.plist; a folder that is only named
+# *.app (a domain-named repository) is not one. macOS matches ".app" without
+# regard to case, so the glob does too (Bash 3.2: no ${var,,}).
 pattern_in_app_bundle() {
-    [[ "$MODE" != uninstall && "$1" = *.app/* ]]
+    [[ "$MODE" != uninstall ]] || return 1
+    case "$1" in
+        *.[aA][pP][pP]/Contents/*) ;;
+        *) return 1 ;;
+    esac
+    local d="${1%/*}"
+    while [[ -n "$d" && "$d" != / ]]; do
+        case "$d" in
+            *.[aA][pP][pP])
+                [[ -f "$d/Contents/Info.plist" ]] && return 0 ;;
+        esac
+        d="${d%/*}"
+    done
+    return 1
 }
 
 # Return 2 for a bundle match, which has its own report and trace reason.
@@ -3135,6 +3151,7 @@ EOF
             set_rule_context pattern "$matched_pattern"
         elif [[ "$?" -eq 2 ]]; then
             set_rule_context pattern "$matched_pattern"
+            TOTAL_CHECKED=$((TOTAL_CHECKED + 1))
             TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
             add_report_line "SKIP  $found_dir ($MSG_SKIP_APP_BUNDLE)"
             trace_event SKIP "$found_dir ($MSG_SKIP_APP_BUNDLE)"
