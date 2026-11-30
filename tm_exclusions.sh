@@ -843,62 +843,92 @@ EOF
 )"
 }
 
-# Paths newly excluded (or that would be, in dry-run/audit) by this run, for the
-# "space excluded" figure of the end-of-run summary and the report (#44); they
-# are recorded in the EXCL_FILE temporary file (see excl_track_path).
+# Disk size per exclusion status, for the figures of the end-of-run summary and
+# the report (#44). Each processed path is journaled under one kind (see
+# excl_track_path):
+#   N  newly excluded by this run (or that would be, in dry-run/audit): EXCL_FILE
+#   A  already excluded before this run:                                ALRD_FILE
+#   B  covered by a rule that ended BLOCKED or in ERROR (not excluded): BLKD_FILE
 EXCL_TOTAL_KB=0
 EXCL_MEASURED=0
 EXCL_UNKNOWN=0
 SPACE_EXCL_DISP=""
+# Display string of the last space_figure call.
+SPACE_FIG=""
 
 EXCL_UNTRACKED=0
+ALRD_UNTRACKED=0
+BLKD_UNTRACKED=0
 # First newly excluded path and first processed existing path: the verification
 # tip of the banner shows a real, copy-pasteable command (#44).
 EXCL_FIRST_PATH=""
 TIP_PATH=""
 
-# Records $1 (already measured by path_size_column) for the space figure: one
-# "<normalized path><TAB><complete KiB or empty>" line appended to a temporary
-# file (split at the last tab, so tabs in names are safe). Nothing is
-# concatenated in a shell variable (that is quadratic in Bash 3.2) and no cd,
-# stat or cache lookup happens here; nesting is decided later, in one awk pass
-# (excl_space_compute). A path whose name is unsafe to measure (size_path_unsafe:
-# newline), without a normalized form, or holding the byte 0x01 (unsupported:
-# it is the awk/sort field separator) is counted as unmeasured instead.
+# Records $1 (already measured by path_size_column) under kind $2 (N, A or B;
+# default N) for the space figures: one
+# "<normalized path><TAB><complete KiB or empty>" line appended to the journal
+# of that kind (a temporary file; split at the last tab, so tabs in names are
+# safe). Nothing is concatenated in a shell variable (that is quadratic in Bash
+# 3.2) and no cd, stat or cache lookup happens here; nesting is decided later,
+# in one awk pass (excl_space_compute). A path whose name is unsafe to measure
+# (size_path_unsafe: newline), without a normalized form, or holding the byte
+# 0x01 (unsupported: it is the awk/sort field separator) is counted as
+# unmeasured instead. Only kind N sets the verification tip path.
 EXCL_FILE=""
+ALRD_FILE=""
+BLKD_FILE=""
 EXCL_FILE_FAILED=0
 EXCL_TRACKED=0
+ALRD_TRACKED=0
+BLKD_TRACKED=0
+
+# Increment the global counter named $1 (printf -v: no eval, Bash 3.1+).
+excl_bump() {
+    builtin printf -v "$1" '%d' $(( ${!1} + 1 ))
+}
+
 excl_track_path() {
-    local p="$1"
+    local p="$1" kind="${2:-N}" fvar tvar uvar
     [[ -z "$p" || ! -e "$p" ]] && return 0
-    if [[ -z "$EXCL_FIRST_PATH" ]]; then EXCL_FIRST_PATH="$p"; fi
+    case "$kind" in
+        N)
+            fvar=EXCL_FILE; tvar=EXCL_TRACKED; uvar=EXCL_UNTRACKED
+            if [[ -z "$EXCL_FIRST_PATH" ]]; then EXCL_FIRST_PATH="$p"; fi
+            ;;
+        A) fvar=ALRD_FILE; tvar=ALRD_TRACKED; uvar=ALRD_UNTRACKED ;;
+        B) fvar=BLKD_FILE; tvar=BLKD_TRACKED; uvar=BLKD_UNTRACKED ;;
+        *) return 0 ;;
+    esac
     du_enabled || return 0
     case "$PATH_SIZE_NP" in
-        *$'\001'*) EXCL_UNTRACKED=$((EXCL_UNTRACKED + 1)); return 0 ;;
+        *$'\001'*) excl_bump "$uvar"; return 0 ;;
     esac
     if [[ "$SIZE_UNSAFE_NOW" -eq 1 || -z "$PATH_SIZE_NP" || "$EXCL_FILE_FAILED" -eq 1 ]]; then
-        EXCL_UNTRACKED=$((EXCL_UNTRACKED + 1))
+        excl_bump "$uvar"
         return 0
     fi
-    if [[ -z "$EXCL_FILE" ]]; then
-        if ! make_tmp_file EXCL_FILE space 2>/dev/null; then
+    if [[ -z "${!fvar}" ]]; then
+        if ! make_tmp_file "$fvar" "space-${kind}" 2>/dev/null; then
             EXCL_FILE_FAILED=1
-            EXCL_UNTRACKED=$((EXCL_UNTRACKED + 1))
+            excl_bump "$uvar"
             return 0
         fi
     fi
-    if printf '%s\t%s\n' "$PATH_SIZE_NP" "$PATH_SIZE_KB" >> "$EXCL_FILE" 2>/dev/null; then
-        EXCL_TRACKED=$((EXCL_TRACKED + 1))
+    if printf '%s\t%s\n' "$PATH_SIZE_NP" "$PATH_SIZE_KB" >> "${!fvar}" 2>/dev/null; then
+        excl_bump "$tvar"
     else
         # A failed write can leave a fragment without its newline: the journal
         # is no longer trustworthy, so stop writing and let the aggregation
         # report everything as unmeasured.
         EXCL_FILE_FAILED=1
-        EXCL_UNTRACKED=$((EXCL_UNTRACKED + 1))
+        excl_bump "$uvar"
     fi
 }
 
-# Sets EXCL_TOTAL_KB / EXCL_MEASURED / EXCL_UNKNOWN from the EXCL_FILE records —
+# Sets EXCL_TOTAL_KB / EXCL_MEASURED / EXCL_UNKNOWN from the journal records of
+# the kinds listed in $1 (letters among N, A, B; default N). Journals of several
+# kinds are merged before nesting, so a path journaled twice (or a child under an
+# already counted ancestor) is counted once —
 # sizes already measured while each path was processed, never a fresh du (it can
 # take tens of seconds per tree). An entry is MEASURED when its size is complete,
 # UNMEASURED when du failed or was partial (non-zero exit, GNU and BSD alike);
@@ -923,16 +953,34 @@ excl_track_path() {
 # the sorted list with a stack of open ancestors. O(n log n), no shell loop.
 # Not meant for $() — it sets globals.
 excl_space_compute() {
-    local res="" total="" measured="" unknown=""
+    local kinds="${1:-N}" k i res="" total="" measured="" unknown=""
+    local tracked=0 untracked=0 files=()
+    for ((i = 0; i < ${#kinds}; i++)); do
+        k="${kinds:i:1}"
+        case "$k" in
+            N)
+                tracked=$((tracked + EXCL_TRACKED)); untracked=$((untracked + EXCL_UNTRACKED))
+                if [[ "$EXCL_TRACKED" -gt 0 ]]; then files+=("$EXCL_FILE"); fi
+                ;;
+            A)
+                tracked=$((tracked + ALRD_TRACKED)); untracked=$((untracked + ALRD_UNTRACKED))
+                if [[ "$ALRD_TRACKED" -gt 0 ]]; then files+=("$ALRD_FILE"); fi
+                ;;
+            B)
+                tracked=$((tracked + BLKD_TRACKED)); untracked=$((untracked + BLKD_UNTRACKED))
+                if [[ "$BLKD_TRACKED" -gt 0 ]]; then files+=("$BLKD_FILE"); fi
+                ;;
+        esac
+    done
     EXCL_TOTAL_KB=0
     EXCL_MEASURED=0
-    EXCL_UNKNOWN="$EXCL_UNTRACKED"
+    EXCL_UNKNOWN="$untracked"
     if [[ "$EXCL_FILE_FAILED" -eq 1 ]]; then
         # The journal may hold a truncated record: never read it, no false total.
-        EXCL_UNKNOWN=$((EXCL_TRACKED + EXCL_UNTRACKED))
+        EXCL_UNKNOWN=$((tracked + untracked))
         return 0
     fi
-    [[ -n "$EXCL_FILE" && "$EXCL_TRACKED" -gt 0 ]] || return 0
+    [[ "$tracked" -gt 0 && "${#files[@]}" -gt 0 ]] || return 0
     if res="$(LC_ALL=C awk '
             {
                 line = $0
@@ -942,7 +990,7 @@ excl_space_compute() {
                 k = tolower(substr(line, 1, j - 1))
                 if (substr(k, length(k), 1) != "/") k = k "/"
                 printf "%s\001%s\n", k, substr(line, j + 1)
-            }' "$EXCL_FILE" | LC_ALL=C sort | LC_ALL=C awk '
+            }' "${files[@]}" | LC_ALL=C sort | LC_ALL=C awk '
             function flush(   mc, uc) {
                 if (!have) return
                 while (sp > 0 && index(ckey, sk[sp]) != 1) sp--
@@ -978,31 +1026,38 @@ excl_space_compute() {
     fi
     if [[ -z "$res" ]]; then
         # Aggregation failed: stay cautious, nothing measured.
-        EXCL_UNKNOWN=$((EXCL_UNTRACKED + EXCL_TRACKED))
+        EXCL_UNKNOWN=$((untracked + tracked))
         return 0
     fi
     EXCL_TOTAL_KB="$total"
     EXCL_MEASURED="$measured"
-    EXCL_UNKNOWN=$((EXCL_UNTRACKED + unknown))
+    EXCL_UNKNOWN=$((untracked + unknown))
     return 0
 }
 
-# Sets SPACE_EXCL_DISP: the readable total, "≥ <total> (partial: N unmeasured)"
-# when some sizes are unknown, or "unknown" when none could be measured.
+# Sets SPACE_FIG for the journal kinds in $1 (see excl_space_compute): the
+# readable total, "≥ <total> (partial: N unmeasured)" when some sizes are
+# unknown, or "unknown" when none could be measured.
+space_figure() {
+    excl_space_compute "$1"
+    if [[ "$EXCL_UNKNOWN" -eq 0 ]]; then
+        SPACE_FIG="$(format_size_kb "$EXCL_TOTAL_KB")"
+    elif [[ "$EXCL_MEASURED" -eq 0 ]]; then
+        SPACE_FIG="${MSG_UI_SIZE_UNKNOWN}"
+    else
+        # Lower bound: truncated, never rounded up past the known total.
+        SPACE_FIG="≥ $(format_size_kb "$EXCL_TOTAL_KB" floor) (${MSG_UI_SIZE_PARTIAL} ${EXCL_UNKNOWN})"
+    fi
+}
+
+# Sets SPACE_EXCL_DISP: the figure of the newly excluded paths (kind N).
 # Empty when the figure does not apply (du disabled or uninstall mode).
 excl_space_display() {
     SPACE_EXCL_DISP=""
     du_enabled || return 0
     [[ "${MODE}" != "uninstall" ]] || return 0
-    excl_space_compute
-    if [[ "$EXCL_UNKNOWN" -eq 0 ]]; then
-        SPACE_EXCL_DISP="$(format_size_kb "$EXCL_TOTAL_KB")"
-    elif [[ "$EXCL_MEASURED" -eq 0 ]]; then
-        SPACE_EXCL_DISP="${MSG_UI_SIZE_UNKNOWN}"
-    else
-        # Lower bound: truncated, never rounded up past the known total.
-        SPACE_EXCL_DISP="≥ $(format_size_kb "$EXCL_TOTAL_KB" floor) (${MSG_UI_SIZE_PARTIAL} ${EXCL_UNKNOWN})"
-    fi
+    space_figure N
+    SPACE_EXCL_DISP="$SPACE_FIG"
     return 0
 }
 
@@ -2732,6 +2787,7 @@ process_path() {
         fi
     elif [[ "$status" -eq 0 ]]; then
         TOTAL_ALREADY=$((TOTAL_ALREADY + 1))
+        excl_track_path "$path" A
         log_path_result already "$path" "  $MSG_ALREADY $(path_suffix "$size_col" "$path")"
         add_report_line "OK    $path (already excluded)"
         trace_event OK "$path ($MSG_ALREADY)"
@@ -2748,6 +2804,7 @@ process_path() {
         add_report_line "WOULD $path"
         trace_event WOULD "$path"
     elif cannot_privileged_tmutil "$path"; then
+        excl_track_path "$path" B
         record_blocked "$MSG_SKIP_PRIVILEGED $path"
         trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
     else
@@ -2761,9 +2818,11 @@ process_path() {
         elif [[ "$tm_rc" -eq 3 ]]; then
             # The attribute could not be set on a user-writable path and the
             # fixed-path fallback needs sudo.
+            excl_track_path "$path" B
             record_blocked "$MSG_SKIP_PRIVILEGED $path"
             trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
         else
+            excl_track_path "$path" B
             record_error "$MSG_ADD_FAILED $path"
             trace_event ERROR "$path ($MSG_ADD_FAILED)"
         fi

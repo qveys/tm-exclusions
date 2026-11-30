@@ -916,6 +916,30 @@ WF_BAD="$(TMPDIR="$TEST_HOME" "$BASH" -c "$WF_SCRIPT" _ "$B_FUNCS" "$TEST_HOME" 
 assert_eq "0 0 2 1" "$WF_BAD" "journal on an unwritable path: both paths unmeasured, no total"
 
 echo ""
+echo "--- Journal kinds: N (new), A (already), B (blocked/failed) stay separate ---"
+# shellcheck disable=SC2016
+JK_SCRIPT='
+    source "$1"
+    d="$2/jk"; mkdir -p "$d/a/child" "$d/n" "$d/b" "$d/b2"
+    trk() { PATH_SIZE_NP="$1"; PATH_SIZE_KB="$2"; SIZE_UNSAFE_NOW=0; excl_track_path "$1" "$3"; }
+    trk "$d/a" 500 A
+    trk "$d/a/child" 100 N
+    trk "$d/n" 40 N
+    trk "$d/b" 7000 B
+    trk "$d/b2" "" B
+    for k in N A B AN NAB; do excl_space_compute "$k"; echo "$k $EXCL_TOTAL_KB $EXCL_MEASURED $EXCL_UNKNOWN"; done
+    excl_space_compute; echo "default $EXCL_TOTAL_KB $EXCL_MEASURED $EXCL_UNKNOWN"
+    echo "first=${EXCL_FIRST_PATH#"$d"/}"'
+JK_OUT="$(TMPDIR="$TEST_HOME" "$BASH" -c "$JK_SCRIPT" _ "$B_FUNCS" "$TEST_HOME" 2>&1)" || true
+assert_eq "N 140 2 0
+A 500 1 0
+B 7000 1 1
+AN 540 2 0
+NAB 7540 3 1
+default 140 2 0
+first=a/child" "$JK_OUT" "kinds are journaled separately; a selector merges them with nesting (child under an already-excluded parent counts once); only kind N sets the tip path"
+
+echo ""
 echo "--- Documented limits and unsupported bytes ---"
 # A name with the byte 0x01 (the sort/awk field separator) is unsupported: no crash, counted as unmeasured.
 BYTE1_REL="c/sz7"$'\001'"x"
