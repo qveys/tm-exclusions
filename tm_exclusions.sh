@@ -50,6 +50,7 @@ TOTAL_CHECKED=0
 TOTAL_EXCLUDED=0
 TOTAL_ALREADY=0
 TOTAL_SKIPPED=0
+TOTAL_PRUNED=0
 TOTAL_ERRORS=0
 TOTAL_REMOVED=0
 TOTAL_BLOCKED=0
@@ -457,6 +458,7 @@ ui_summary() {
     printf '  %s%s %s%s\n' "$UI_GREEN" "$1" "$TOTAL_EXCLUDED" "$UI_RESET"
     printf '  %s %s\n' "$MSG_REPORT_ALREADY" "$TOTAL_ALREADY"
     printf '\n  %s%s %s%s\n' "$UI_DIM" "$MSG_REPORT_SKIPPED" "$TOTAL_SKIPPED" "$UI_RESET"
+    printf '  %s %s\n' "$MSG_REPORT_PRUNED" "$TOTAL_PRUNED"
     printf '  %s %s\n' "$MSG_REPORT_NOT_FOUND" "$TOTAL_NOT_FOUND"
     printf '  %s %s\n' "$MSG_REPORT_ERRORS" "$TOTAL_ERRORS"
     printf '  %s %s\n' "$MSG_REPORT_BLOCKED" "$TOTAL_BLOCKED"
@@ -2280,6 +2282,8 @@ ${entry_target}"
                 # Keep literal names for find -path; directory separators at
                 # the end do not change the zone, including the root itself.
                 while [[ "$entry_target" == ?*/ ]]; do entry_target="${entry_target%/}"; done
+                CONF_RULES="${CONF_RULES}prune|${entry_target}|${RULE_CATEGORY}|${RULE_CONTEXT}
+"
                 if [[ -z "${CONF_PRUNES}" ]]; then
                     CONF_PRUNES="${entry_target}"
                 else
@@ -2794,6 +2798,27 @@ EOF
     return 1
 }
 
+# Prune decisions are scan results, separate from skipped exclusion checks.
+# Look up the covering explicit rule (also for the full-traversal fallback).
+# Auto-derived .bak/.old zones have no explicit config provenance.
+record_prune() {
+    local path="$1" type target category context
+    RULE_CONTEXT=""
+    RULE_CATEGORY="$MSG_CATEGORY_PRUNE"
+    while IFS='|' read -r type target category context; do
+        if [[ "$type" = prune ]] && path_under "$path" "$target"; then
+            RULE_CONTEXT="$context"
+            break
+        fi
+    done <<EOF
+${CONF_RULES}
+EOF
+    TOTAL_PRUNED=$((TOTAL_PRUNED + 1))
+    log_path_result prune "$path" "  PRUNE  $path ($MSG_PRUNE_SKIP)"
+    add_report_line "PRUNE  $path ($MSG_PRUNE_SKIP)"
+    trace_event PRUNE "$path"
+}
+
 # Returns 0 if $1 is the same as $2 or a descendant of $2.
 # Pure string check — the quoted "$ancestor" expansion is treated literally
 # inside the `case` pattern, so paths containing `*`, `?`, or `[…]` are
@@ -3192,10 +3217,7 @@ EOF
         fi
 
         if [[ "$pattern_index" = "$prune_marker" ]]; then
-            set_rule_context prune "$found_dir"
-            log_path_result prune "$found_dir" "  ${MSG_PRUNE_SKIP} ${found_dir}"
-            add_report_line "SKIP  $found_dir ($MSG_PRUNE_SKIP)"
-            trace_event PRUNE "$found_dir"
+            record_prune "$found_dir"
             continue
         fi
 
@@ -3209,9 +3231,7 @@ EOF
 
         # Skip if a config-level prune zone covers this path.
         if is_pruned "$found_dir"; then
-            log_path_result prune "$found_dir" "  ${MSG_PRUNE_SKIP} ${found_dir}"
-            add_report_line "SKIP  $found_dir ($MSG_PRUNE_SKIP)"
-            trace_event PRUNE "$found_dir"
+            record_prune "$found_dir"
             continue
         fi
 
@@ -3990,6 +4010,7 @@ ${MSG_REPORT_CHECKED} ${TOTAL_CHECKED}
 ${excluded_label} ${TOTAL_EXCLUDED}
 ${MSG_REPORT_ALREADY} ${TOTAL_ALREADY}
 ${MSG_REPORT_SKIPPED} ${TOTAL_SKIPPED}
+${MSG_REPORT_PRUNED} ${TOTAL_PRUNED}
 ${MSG_REPORT_ERRORS} ${TOTAL_ERRORS}
 ${MSG_REPORT_BLOCKED} ${TOTAL_BLOCKED}
 ${MSG_REPORT_NOT_FOUND} ${TOTAL_NOT_FOUND}${size_total_line}"

@@ -860,7 +860,7 @@ else
     printf '%b  FAIL%b ~/.bun.bak should not emit exclusions, got %d\n' "$RED" "$NC" "${BAK_BUN_APPLY}"
 fi
 
-BAK_BUN_PRUNE=$(printf '%s\n' "${BAK_OUT}" | grep -cE "Pruning \(skipping scan of\):.*\.bun\.bak(/|$)" || true)
+BAK_BUN_PRUNE=$(printf '%s\n' "${BAK_OUT}" | grep -cE "PRUNE  .*\.bun\.bak \(scan skipped, not an exclusion\)" || true)
 TESTS_RUN=$((TESTS_RUN + 1))
 if [[ "${BAK_BUN_PRUNE}" -ge 1 ]]; then
     TESTS_PASSED=$((TESTS_PASSED + 1))
@@ -1458,7 +1458,7 @@ assert_exit_code 0 \
         TM_EXCLUSIONS_EXTRA_CONF="${EXTRA_CONF}" \
         bash "$TM_EXCLUSIONS" --verbose --dry-run
 
-assert_output_contains "Pruning" \
+assert_output_contains "PRUNE  ${EXTRA_HOME}/FakeDropbox (scan skipped, not an exclusion)" \
     "TM_EXCLUSIONS_EXTRA_CONF prune rule is applied (prune message emitted)" \
     env HOME="${EXTRA_HOME}" \
         TM_EXCLUSIONS_DEFAULT_CONF="${EXTRA_DEFAULT}" \
@@ -2326,10 +2326,29 @@ assert_file_contains "$BATCH_HOME/report" \
     "saved report retains individual exclusions"
 assert_file_contains "$BATCH_HOME/report" "SKIP  $BATCH_HOME/missing-one (not found)" \
     "saved report retains missing static paths"
-assert_file_contains "$BATCH_HOME/report" "SKIP  $BATCH_HOME/.tool/pruned (" \
+assert_file_contains "$BATCH_HOME/report" "PRUNE  $BATCH_HOME/.tool/pruned (scan skipped, not an exclusion)" \
     "saved report retains one prune decision per zone (#13: nested matches are no longer visited)"
 assert_file_contains "$BATCH_HOME/report" "OK    $BATCH_HOME/already/cache" \
     "saved report retains already-excluded paths"
+assert_eq 2 "$(grep -c '^PRUNE ' "$BATCH_HOME/report")" \
+    "each reached prune zone has one PRUNE detail"
+assert_file_contains "$BATCH_HOME/report" 'Prune zones: 2' \
+    "saved report counts prune zones separately"
+assert_file_contains "$BATCH_HOME/default" 'Prune zones: 2' \
+    "console counts prune zones separately"
+assert_file_contains "$BATCH_HOME/report" 'Skipped: 2' \
+    "prune decisions do not increase Skipped"
+assert_file_contains "$BATCH_HOME/report" '── Prune zones ──' \
+    "prune decisions have their own category"
+# $0 is the awk record, not a shell variable.
+# shellcheck disable=SC2016
+assert_true "PRUNE details stay under their dedicated category" \
+    awk '/^── / {category=$0} /^PRUNE / {if (category != "── Prune zones ──") exit 1}' "$BATCH_HOME/report"
+assert_file_contains "$BATCH_HOME/report" \
+    "prune|$BATCH_HOME/.tool/pruned | skip archived build output" \
+    "prune detail retains the covering rule provenance"
+assert_file_lacks_regex "$BATCH_HOME/report" '^SKIP .*pruned|Pruning \(skipping scan of\):' \
+    "prune decisions no longer use SKIP or the colon-terminated label"
 sed '/^Date:/d' "$BATCH_HOME/report" > "$BATCH_HOME/report-reference"
 
 for BATCH_FLAG in -v --verbose; do
@@ -2341,7 +2360,7 @@ for BATCH_FLAG in -v --verbose; do
         "$BATCH_FLAG restores missing-path lines"
     assert_file_contains "$BATCH_HOME/verbose" "Already excluded: $BATCH_HOME/already/cache" \
         "$BATCH_FLAG restores already-excluded lines"
-    assert_file_contains "$BATCH_HOME/verbose" "Pruning (skipping scan of): $BATCH_HOME/.tool/pruned" \
+    assert_file_contains "$BATCH_HOME/verbose" "PRUNE  $BATCH_HOME/.tool/pruned (scan skipped, not an exclusion)" \
         "$BATCH_FLAG restores individual prune lines (one per zone, #13)"
     assert_file_lacks_regex "$BATCH_HOME/verbose" ' → ' "$BATCH_FLAG emits no grouped lines"
     sed '/^Date:/d' "$BATCH_HOME/report" > "$BATCH_HOME/report-current"
@@ -2351,7 +2370,7 @@ done
 
 batch_run "$BATCH_HOME/quiet" --quiet --dry-run
 assert_file_lacks_regex "$BATCH_HOME/quiet" \
-    '^  (Applying exclusion:|Path not found, skipping:|Pruning \(skipping scan of\):)| → ' \
+    '^  (Applying exclusion:|Path not found, skipping:|PRUNE  )| → ' \
     "quiet output suppresses both progress details and grouped lines"
 sed '/^Date:/d' "$BATCH_HOME/report" > "$BATCH_HOME/report-current"
 assert_true "quiet keeps the same full saved report" \
@@ -2369,6 +2388,13 @@ assert_file_contains "$BATCH_HOME/french" \
     "root summaries are localized in French"
 assert_file_contains "$BATCH_HOME/french" 'Chemins absents : 2 (chemins : -v)' \
     "missing-path summary is localized in French"
+assert_file_contains "$BATCH_HOME/french" "Zones d'élagage : 2" \
+    "prune counter is localized in French"
+assert_file_contains "$BATCH_HOME/report" "── Zones d'élagage ──" \
+    "prune category is localized in French"
+assert_file_contains "$BATCH_HOME/report" \
+    "PRUNE  $BATCH_HOME/.tool/pruned (scan ignoré, aucune exclusion)" \
+    "French PRUNE detail explains that no exclusion is applied"
 batch_run "$BATCH_HOME/audit" --report-only
 assert_file_contains "$BATCH_HOME/audit" \
     "$BATCH_HOME/Git/repo one → Paths not yet excluded (action needed): 2" \

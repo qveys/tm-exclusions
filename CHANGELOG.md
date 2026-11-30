@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixes
 
+- **Prune zones are reported as `PRUNE`, under their own category**: the report showed them as `SKIP  <path> (Pruning (skipping scan of):)`, filed under "Uncategorized" and not counted anywhere distinct. They now read `PRUNE  <path> (scan skipped, not an exclusion)`, sit under a dedicated "Prune zones" category with the covering rule's provenance, and are counted by a new `Prune zones:` line in the report header and the console. `Skipped:` is unchanged. Tests that pinned the old `SKIP … Pruning` format now assert the new `PRUNE` contract.
 - **`--trace` no longer lists the inside of pruned matches**: the `WALK` pass replayed the prune zones and static exclusions but not the name-based pruning (layer 3). It listed every package under each `node_modules` (and other unconditional matches) although the work scan never descends there. The walk now lists the match once, then prunes it, like the work scan. With `TM_EXCLUSIONS_NO_SCAN_PRUNE=1`, or `keep` rules, the walk still descends, as the work scan does.
 
 ### Performance
