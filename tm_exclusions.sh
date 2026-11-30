@@ -2701,8 +2701,15 @@ process_path() {
         add_report_line "ADD   $path"
         trace_event ADD "$path"
     else
-        add_stderr="${add_stderr//$'\r'/}"
-        add_stderr="${add_stderr//$'\n'/ }"
+        # One printable line: control bytes (CR, LF, ESC, tab...) become a
+        # space, runs collapse, and a long diagnostic is cut. High bytes stay,
+        # so UTF-8 text survives.
+        add_stderr="$(printf '%s' "$add_stderr" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
+        add_stderr="${add_stderr# }"
+        add_stderr="${add_stderr% }"
+        if [[ "${#add_stderr}" -gt 200 ]]; then
+            add_stderr="${add_stderr:0:200}..."
+        fi
         local failure="$MSG_ADD_FAILED $path${add_stderr:+ ($add_stderr)}"
         record_error "$failure"
         trace_event ERROR "$failure"
