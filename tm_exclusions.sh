@@ -2681,6 +2681,21 @@ EOF
     RULE_CATEGORY=""
 }
 
+# Cut $1 to $2 characters and set CAP_TEXT, ending with "..." when cut. A
+# byte-oriented locale (C, a LaunchAgent without LANG) counts bytes, so the cut
+# must not leave half of a UTF-8 character.
+cap_text() {
+    local text="$1" max="$2" probe="é"
+    CAP_TEXT="$text"
+    (( ${#text} > max )) || return 0
+    CAP_TEXT="${text:0:max}"
+    if (( ${#probe} > 1 )) && [[ "${text:max:1}" == [$'\x80'-$'\xbf'] ]]; then
+        while [[ "$CAP_TEXT" == *[$'\x80'-$'\xbf'] ]]; do CAP_TEXT="${CAP_TEXT%?}"; done
+        if [[ "$CAP_TEXT" == *[$'\xc0'-$'\xff'] ]]; then CAP_TEXT="${CAP_TEXT%?}"; fi
+    fi
+    CAP_TEXT="${CAP_TEXT}..."
+}
+
 # One decision path for static rules, dynamic matches and discovered paths.
 process_path() {
     local path="$1" status size_col="" tm_rc=0 add_stderr=""
@@ -2795,9 +2810,8 @@ process_path() {
             add_stderr="$(printf '%s' "$add_stderr" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
             add_stderr="${add_stderr# }"
             add_stderr="${add_stderr% }"
-            if [[ "${#add_stderr}" -gt 200 ]]; then
-                add_stderr="${add_stderr:0:200}..."
-            fi
+            cap_text "$add_stderr" 200
+            add_stderr="$CAP_TEXT"
             local failure="$MSG_ADD_FAILED $path${add_stderr:+ ($add_stderr)}"
             record_error "$failure"
             trace_event ERROR "$failure"
@@ -3267,6 +3281,7 @@ EOF
             set_rule_context pattern "$matched_pattern"
             TOTAL_CHECKED=$((TOTAL_CHECKED + 1))
             TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
+            log_path_result bundle "$found_dir" "  $found_dir ($MSG_SKIP_APP_BUNDLE)"
             add_report_line "SKIP  $found_dir ($MSG_SKIP_APP_BUNDLE)"
             trace_event SKIP "$found_dir ($MSG_SKIP_APP_BUNDLE)"
             continue

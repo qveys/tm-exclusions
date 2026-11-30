@@ -2701,6 +2701,11 @@ for mode in apply --dry-run --report-only; do
         "$mode counts only the two bundle skips as skipped"
 done
 
+assert_success_output "$APP_HOME/output" "bundle scan with --verbose exits 0" \
+    "${APP_ENV[@]}" bash "$TM_EXCLUSIONS" --verbose
+assert_file_contains "$APP_HOME/output" "$APP_PATH (inside an application bundle)" \
+    "--verbose lists the bundle skip like a path that is not found"
+
 : > "$APP_HOME/tmutil.calls"
 assert_success_output "$APP_HOME/output" "uninstall with a bundle match exits 0" \
     "${APP_ENV[@]}" bash "$TM_EXCLUSIONS" --uninstall
@@ -2713,7 +2718,7 @@ assert_file_contains "$APP_HOME/tmutil.calls" "removeexclusion $APP_PATH" \
 echo "--- tmutil addexclusion diagnostics ---"
 ADD_HOME="$TEST_HOME/add-home"
 ADD_SYSTEM="$TEST_HOME/add-system"
-mkdir -p "$ADD_HOME/bin" "$ADD_HOME/failed" "$ADD_HOME/long" "$ADD_HOME/silent" "$ADD_SYSTEM"
+mkdir -p "$ADD_HOME/bin" "$ADD_HOME/failed" "$ADD_HOME/long" "$ADD_HOME/wide" "$ADD_HOME/silent" "$ADD_SYSTEM"
 cat > "$ADD_HOME/rules" <<CONF
 path|$ADD_HOME/failed|failed add
 path|$ADD_HOME/silent|failed add without a diagnostic
@@ -2728,6 +2733,7 @@ case "$1" in
         case "$2" in
             */failed) printf 'Refused by Time Machine\r\nThe operation\twas \033[31mdenied\n' >&2 ;;
             */long) printf '%0300d\n' 0 | tr 0 x >&2 ;;
+            */wide) printf 'x%s\n' "$(printf 'é%.0s' $(seq 150))" >&2 ;;
             -p) printf '%s\n' 'Fixed-path exclusion failed' >&2 ;;
         esac
         exit 1 ;;
@@ -2753,6 +2759,15 @@ assert_true "an empty diagnostic adds no suffix and does not reuse an earlier on
     grep -Fxq -- "Error excluding: $ADD_HOME/silent" "$ADD_HOME/err"
 assert_file_contains "$ADD_HOME/report" "ERROR Error excluding: $ADD_SYSTEM (Fixed-path exclusion failed)" \
     "the report includes stderr from a privileged add"
+
+# A byte-oriented locale (C) must not cut a UTF-8 character in half.
+printf 'path|%s|wide diagnostic\n' "$ADD_HOME/wide" > "$ADD_HOME/rules-wide"
+env HOME="$ADD_HOME" PATH="$ADD_HOME/bin:$PATH" LC_ALL=C \
+    TM_EXCLUSIONS_DEFAULT_CONF="$ADD_HOME/rules-wide" TM_EXCLUSIONS_REPORT="$ADD_HOME/report-wide" \
+    bash "$TM_EXCLUSIONS" > "$ADD_HOME/out-wide" 2> "$ADD_HOME/err-wide" || true
+wide_diag="x$(printf 'é%.0s' $(seq 99))..."
+assert_file_contains "$ADD_HOME/report-wide" "ERROR Error excluding: $ADD_HOME/wide ($wide_diag)" \
+    "the byte-locale cut stops before a partial UTF-8 character"
 
 # ---- Summary ----
 test_summary
