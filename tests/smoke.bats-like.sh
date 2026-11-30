@@ -2703,8 +2703,23 @@ done
 
 assert_success_output "$APP_HOME/output" "bundle scan with --verbose exits 0" \
     "${APP_ENV[@]}" bash "$TM_EXCLUSIONS" --verbose
-assert_file_contains "$APP_HOME/output" "$APP_PATH (inside an application bundle)" \
-    "--verbose lists the bundle skip like a path that is not found"
+# The console detail line has two leading spaces and no SKIP token; the saved
+# report echoed in --verbose holds the "SKIP  <path> (...)" line instead.
+assert_true "--verbose lists the bundle skip like a path that is not found" \
+    grep -Fxq -- "  $APP_PATH (inside an application bundle)" "$APP_HOME/output"
+
+# A lone bundle match must not leave an empty category header without --verbose.
+ONLY_HOME="$TEST_HOME/app-only-home"
+mkdir -p "$ONLY_HOME/A.app/Contents/Resources/node_modules"
+: > "$ONLY_HOME/A.app/Contents/Info.plist"
+printf 'pattern|node_modules|dependencies\n' > "$ONLY_HOME/rules"
+assert_success_output "$ONLY_HOME/output" "a lone bundle match exits 0" \
+    env HOME="$ONLY_HOME" TM_EXCLUSIONS_DEFAULT_CONF="$ONLY_HOME/rules" \
+        TM_EXCLUSIONS_REPORT="$ONLY_HOME/report" bash "$TM_EXCLUSIONS"
+assert_file_contains "$ONLY_HOME/report" "SKIP  $ONLY_HOME/A.app/Contents/Resources/node_modules (inside an application bundle)" \
+    "the lone bundle match is still reported"
+assert_eq 0 "$(grep -c '══' "$ONLY_HOME/output" || true)" \
+    "no category header is printed when no line sits under it"
 
 : > "$APP_HOME/tmutil.calls"
 assert_success_output "$APP_HOME/output" "uninstall with a bundle match exits 0" \

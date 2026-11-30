@@ -3281,7 +3281,11 @@ EOF
             set_rule_context pattern "$matched_pattern"
             TOTAL_CHECKED=$((TOTAL_CHECKED + 1))
             TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
-            log_path_result bundle "$found_dir" "  $found_dir ($MSG_SKIP_APP_BUNDLE)"
+            # Detail line for --verbose only: the grouped summary has no label
+            # for a bundle skip, so an event there would leave an empty header.
+            if [[ "$VERBOSE" -eq 1 ]]; then
+                log_path_result bundle "$found_dir" "  $found_dir ($MSG_SKIP_APP_BUNDLE)"
+            fi
             add_report_line "SKIP  $found_dir ($MSG_SKIP_APP_BUNDLE)"
             trace_event SKIP "$found_dir ($MSG_SKIP_APP_BUNDLE)"
             continue
