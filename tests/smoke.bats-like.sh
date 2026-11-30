@@ -2421,6 +2421,11 @@ assert_file_contains "$BATCH_HOME/system-err" \
     "grouping keeps system-path skips individually visible"
 assert_file_contains "$BATCH_HOME/report" "BLOCKED " \
     "a read-only path outside \$HOME stays privilege-blocked"
+# A privilege block is counted as Blocked, not as an Error, yet still fails the run.
+assert_file_contains "$BATCH_HOME/report" 'Errors: 0' \
+    "privilege block does not increase the Errors count"
+assert_file_contains "$BATCH_HOME/report" 'Blocked (privileges): 1' \
+    "privilege block increases the Blocked count"
 chmod 755 "$system_cache"
 
 # ---- User-writable paths outside $HOME: attribute exclusion, no sudo ----
