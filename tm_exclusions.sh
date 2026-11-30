@@ -2485,7 +2485,6 @@ record_error() {
 
 record_blocked() {
     TOTAL_BLOCKED=$((TOTAL_BLOCKED + 1))
-    TOTAL_ERRORS=$((TOTAL_ERRORS + 1))
     log_error "$*"
     add_report_line "BLOCKED $*"
 }
@@ -3157,7 +3156,7 @@ EOF
     done < "$sorted_results"
     if [[ "$UI" -eq 1 && "$candidate_count" -gt 0 ]]; then progress_step; fi
     clear_progress
-    trace_event SCAN "end checked=${TOTAL_CHECKED} excluded=${TOTAL_EXCLUDED} already=${TOTAL_ALREADY} skipped=${TOTAL_SKIPPED} errors=${TOTAL_ERRORS}"
+    trace_event SCAN "end checked=${TOTAL_CHECKED} excluded=${TOTAL_EXCLUDED} already=${TOTAL_ALREADY} skipped=${TOTAL_SKIPPED} errors=${TOTAL_ERRORS} blocked=${TOTAL_BLOCKED}"
 
     flush_path_results
     status_prefetch_reset
@@ -4298,7 +4297,8 @@ main() {
             generate_report
             ;;
     esac
-    [[ "$TOTAL_ERRORS" -eq 0 ]]
+    # Blocked paths are counted apart from errors but still fail the run.
+    [[ $((TOTAL_ERRORS + TOTAL_BLOCKED)) -eq 0 ]]
 }
 
 main "$@"

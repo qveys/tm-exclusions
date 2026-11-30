@@ -395,8 +395,8 @@ saved report. Other candidates are processed and the run exits with status 1.
 
 ### Results and exit codes
 
-Exit 0 means processing completed without recorded errors; exit 1 means a failed
-operation, unknown exclusion status, unavailable required privileges, incomplete scan,
+Exit 0 means processing completed without recorded errors or blocked paths; exit 1
+means a failed operation, unknown exclusion status, unavailable required privileges, incomplete scan,
 invalid protection rule, keep conflict, or failed report write. Partial scan results
 are still processed and reported. Only the leading status marker in `tmutil isexcluded` output determines exclusion status. An unknown result never permits
 an add/remove, even with `--force`. Missing paths remain ordinary skips.
@@ -570,7 +570,7 @@ launchctl load ~/Library/LaunchAgents/com.tm-exclusions.weekly.plist
 
 ## 🔎 Current behavior notes
 
-- Status checks, including dry-run and report-only, read system paths with unprivileged `tmutil isexcluded`. In non-interactive runs without cached/passwordless sudo (`sudo -n`), each required system-path change is recorded as a privilege-blocked entry in the report and counted, so the run exits non-zero (see [Results and exit codes](#results-and-exit-codes)). No blocking prompt is ever shown. Privileged exclusions such as `/private/var/folders` use `sudo tmutil addexclusion -p` when credentials are available.
+- Status checks, including dry-run and report-only, read system paths with unprivileged `tmutil isexcluded`. In non-interactive runs without cached/passwordless sudo (`sudo -n`), each required system-path change is recorded as a privilege-blocked entry in the report and counted under `Blocked (privileges)` (separately from `Errors`), so the run exits non-zero (see [Results and exit codes](#results-and-exit-codes)). No blocking prompt is ever shown. Privileged exclusions such as `/private/var/folders` use `sudo tmutil addexclusion -p` when credentials are available.
 - Report disk-usage uses `du -sk` and ignores permission-denied children, so partially-readable trees like `/private/var/folders` cannot abort a run under `set -euo pipefail`.
 - Verbose runs show a right-aligned, human-readable size (e.g. `1.0G`) next to each processed path; missing or unreadable paths show `-` without failing, and the summary/report gain a cumulative `Disk usage total:` line. Each path is measured once (`du -sk`) and the report reuses that measurement, so trees are never walked twice. `--quiet` adds no per-path lines; `TM_EXCLUSIONS_SKIP_DU=1` disables the size column as well.
 - Reports include a rule summary, separate missing-path and privilege-blocked counts.

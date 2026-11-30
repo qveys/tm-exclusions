@@ -481,9 +481,11 @@ line, original rule and reason. `set_rule_context()` selects the first matching 
 provenance before processing. Identical duplicate rules therefore use the first source.
 The report adds this context to action lines; discovered paths use a discovery label.
 
-`record_error()` increments `TOTAL_ERRORS` and appends a diagnostic. Both discovery walks prune Photos libraries before descent. Each failed traversal
+`record_error()` increments `TOTAL_ERRORS` and appends a diagnostic. `record_blocked()` increments
+`TOTAL_BLOCKED` only (not `TOTAL_ERRORS`), so the report counts privilege-blocked paths apart from
+errors. Both discovery walks prune Photos libraries before descent. Each failed traversal
 retains partial results and reports one error with the first diagnostic from `find`. The final exit status is
-1 when errors were recorded, including add/remove/status failures, required privileges,
+1 when errors or blocked paths were recorded (`TOTAL_ERRORS + TOTAL_BLOCKED`), including add/remove/status failures, required privileges,
 keep conflicts, invalid keep rules and report persistence errors. A report-write error
 is printed to stderr (and full results to stdout in terminal mode); an unwritable report
 cannot contain its own persistence failure. Optional inventory remains informational.

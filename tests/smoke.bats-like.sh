@@ -2416,6 +2416,11 @@ assert_eq 1 "$BATCH_RC" "system writes without privileges still exit nonzero"
 assert_file_contains "$BATCH_HOME/system-err" \
     "Skipping (non-interactive / no sudo cache) for system path: $system_cache" \
     "grouping keeps system-path skips individually visible"
+# A privilege block is counted as Blocked, not as an Error, yet still fails the run.
+assert_file_contains "$BATCH_HOME/report" 'Errors: 0' \
+    "privilege block does not increase the Errors count"
+assert_file_contains "$BATCH_HOME/report" 'Blocked (privileges): 1' \
+    "privilege block increases the Blocked count"
 
 # ---- Summary ----
 test_summary
