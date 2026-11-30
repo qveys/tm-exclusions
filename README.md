@@ -400,6 +400,8 @@ operation, unknown exclusion status, unavailable required privileges, incomplete
 invalid protection rule, keep conflict, or failed report write. Partial scan results
 are still processed and reported. Only the leading status marker in `tmutil isexcluded` output determines exclusion status. An unknown result never permits
 an add/remove, even with `--force`. Missing paths remain ordinary skips.
+When `tmutil addexclusion` fails, the error in the report and log includes its
+stderr on one line if available.
 
 Report details include the source config file and line, matching rule and reason.
 For discovery, the origin is indicated instead. Disk totals omit nested paths already

@@ -2466,5 +2466,43 @@ assert_file_contains "$APP_HOME/report" "REMOVE $APP_PATH" \
 assert_file_contains "$APP_HOME/tmutil.calls" "removeexclusion $APP_PATH" \
     "uninstall calls tmutil for the bundle match"
 
+# ---- tmutil addexclusion diagnostics ----
+echo "--- tmutil addexclusion diagnostics ---"
+ADD_HOME="$TEST_HOME/add-home"
+ADD_SYSTEM="$TEST_HOME/add-system"
+mkdir -p "$ADD_HOME/bin" "$ADD_HOME/failed" "$ADD_HOME/silent" "$ADD_SYSTEM"
+cat > "$ADD_HOME/rules" <<CONF
+path|$ADD_HOME/failed|failed add
+path|$ADD_HOME/silent|failed add without a diagnostic
+path|$ADD_SYSTEM|failed system add
+CONF
+cat > "$ADD_HOME/bin/tmutil" <<'STUB'
+#!/bin/sh
+case "$1" in
+    isexcluded) printf '[Included] %s\n' "$2" ;;
+    addexclusion)
+        case "$2" in
+            */failed) printf 'Refused by Time Machine\r\nThe operation was denied\n' >&2 ;;
+            -p) printf '%s\n' 'Fixed-path exclusion failed' >&2 ;;
+        esac
+        exit 1 ;;
+esac
+STUB
+chmod +x "$ADD_HOME/bin/tmutil"
+ADD_RC=0
+env HOME="$ADD_HOME" PATH="$ADD_HOME/bin:$PATH" \
+    TM_EXCLUSIONS_DEFAULT_CONF="$ADD_HOME/rules" TM_EXCLUSIONS_REPORT="$ADD_HOME/report" \
+    bash "$TM_EXCLUSIONS" --trace > "$ADD_HOME/out" 2> "$ADD_HOME/err" || ADD_RC=$?
+assert_eq 1 "$ADD_RC" "failed adds still exit nonzero"
+add_failure="Error excluding: $ADD_HOME/failed (Refused by Time Machine The operation was denied)"
+assert_file_contains "$ADD_HOME/report" "ERROR $add_failure" "the report includes multiline stderr on one line"
+assert_true "the stderr log includes the same one-line diagnostic" \
+    grep -Fxq -- "$add_failure" "$ADD_HOME/err"
+assert_file_contains "$ADD_HOME/err" "ERROR   $add_failure" "the trace includes the same one-line diagnostic"
+assert_true "an empty diagnostic adds no suffix and does not reuse an earlier one" \
+    grep -Fxq -- "Error excluding: $ADD_HOME/silent" "$ADD_HOME/err"
+assert_file_contains "$ADD_HOME/report" "ERROR Error excluding: $ADD_SYSTEM (Fixed-path exclusion failed)" \
+    "the report includes stderr from a privileged add"
+
 # ---- Summary ----
 test_summary

@@ -127,6 +127,9 @@ Status reads are batched: before each decision pass (static rules, discovered ma
 
 A background **sudo credential refresh** loop may start when a privileged path is processed, mirroring long interactive runs.
 
+`tm_add_exclusion` captures stderr from both direct and sudo calls. On failure,
+`process_path` puts that text on one line in the report, stderr log and trace.
+
 ### Cleanup and Signal Traps
 
 The tool traps `EXIT`, `INT` (SIGINT), `TERM` (SIGTERM), and `HUP` (SIGHUP) via `cleanup()` and `on_signal()`:

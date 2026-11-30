@@ -2037,24 +2037,27 @@ tm_is_excluded() {
     fi
 }
 
+# Leave stderr in process_path's add_stderr and preserve stdout and status.
 tm_add_exclusion() {
     local path="$1"
-    if [[ "${HAS_TMUTIL}" -eq 1 ]]; then
-        if path_under_home "$path"; then
-            trace_event TMUTIL "addexclusion $path"
-            tmutil addexclusion "$path" 2>/dev/null
-        else
-            if ! privileged_tmutil_ok "$path"; then
-                return 1
-            fi
-            sudo_prepare_for_path "$path"
-            trace_event TMUTIL "sudo addexclusion -p $path"
-            sudo tmutil addexclusion -p "$path" 2>/dev/null
-        fi
-    else
+    if [[ "${HAS_TMUTIL}" -eq 0 ]]; then
         trace_event TMUTIL "addexclusion $path (simulated)"
         return 0
     fi
+
+    local -a tmutil_cmd
+    if path_under_home "$path"; then
+        trace_event TMUTIL "addexclusion $path"
+        tmutil_cmd=(tmutil addexclusion)
+    else
+        if ! privileged_tmutil_ok "$path"; then
+            return 1
+        fi
+        sudo_prepare_for_path "$path"
+        trace_event TMUTIL "sudo addexclusion -p $path"
+        tmutil_cmd=(sudo tmutil addexclusion -p)
+    fi
+    { add_stderr="$("${tmutil_cmd[@]}" "$path" 2>&1 >&3)"; } 3>&1
 }
 
 tm_remove_exclusion() {
@@ -2591,7 +2594,7 @@ EOF
 
 # One decision path for static rules, dynamic matches and discovered paths.
 process_path() {
-    local path="$1" status size_col=""
+    local path="$1" status size_col="" add_stderr=""
     TOTAL_CHECKED=$((TOTAL_CHECKED + 1))
     if keep_blocks "$path"; then
         TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
@@ -2683,8 +2686,11 @@ process_path() {
         add_report_line "ADD   $path"
         trace_event ADD "$path"
     else
-        record_error "$MSG_ADD_FAILED $path"
-        trace_event ERROR "$path ($MSG_ADD_FAILED)"
+        add_stderr="${add_stderr//$'\r'/}"
+        add_stderr="${add_stderr//$'\n'/ }"
+        local failure="$MSG_ADD_FAILED $path${add_stderr:+ ($add_stderr)}"
+        record_error "$failure"
+        trace_event ERROR "$failure"
     fi
 }
 
