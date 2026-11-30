@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changes
 
+- **The report splits disk usage by exclusion status**: `Disk usage total: 174.8G` summed the size of every touched path, including those whose exclusion was blocked or failed (so not excluded), next to a `Space excluded: 32.5M` that counted only the new additions. It is replaced by three lines: `Excluded on disk (total):` (paths really excluded: already excluded plus added by the run; only the already excluded with `--dry-run` and `--report-only`), `New this run:` (the former `Space excluded`, same value; still labelled simulated or needing exclusion in `--dry-run` and `--report-only`) and `Under blocked or failed rules (upper bound):` (paths under a blocked or failed rule, shown only when there is one; an upper bound because a blocked rule can cover children already excluded). The detailed "Disk usage" section is unchanged. `--uninstall` no longer prints a size total. English and French labels are aligned.
 - **`--tmux` stacks the panes**: the progress/status pane is now on top and the log pane below it, both at full terminal width (`split-window -v`), instead of side by side. Long paths in the progress line and in the trace lines are cut less.
 
 ### Fixes

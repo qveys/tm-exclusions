@@ -443,9 +443,10 @@ progress_step() {
 
 # End-of-run banner for interactive runs (#44). Arguments, all computed once by
 # generate_report so the banner and the saved report show the same figures:
-#   $1 label of the excluded counter     $2 disk usage total of touched paths
-#   $3 label of the space-excluded line  $4 space-excluded value ("" = hide)
+#   $1 label of the excluded counter     $2 size excluded on disk ("" = hide)
+#   $3 label of the new-space line       $4 new-space value ("" = hide)
 #   $5 report file path ("" = hide)     $6 path for the verification tip ("" = example)
+#   $7 size under blocked or failed rules ("" = hide)
 # --quiet never shows it. Nothing here runs du: every size was measured once
 # while its path was processed.
 ui_summary() {
@@ -462,15 +463,18 @@ ui_summary() {
     printf '  %s %s\n' "$MSG_REPORT_NOT_FOUND" "$TOTAL_NOT_FOUND"
     printf '  %s %s\n' "$MSG_REPORT_ERRORS" "$TOTAL_ERRORS"
     printf '  %s %s\n' "$MSG_REPORT_BLOCKED" "$TOTAL_BLOCKED"
-    # Cumulative disk usage of the paths touched in this run (#45). The total is
-    # computed once by generate_report and passed in as $2 — never recomputed
-    # here — so the summary always matches the report even if a path disappears
-    # while the report is being written between the two.
+    # Disk size per exclusion status (#45): excluded on disk, new in this run,
+    # under blocked or failed rules. Computed once by generate_report from the
+    # sizes journaled while each path was processed and passed in — never
+    # recomputed here — so the summary always matches the report.
     if [[ -n "${2:-}" ]]; then
-        printf '\n  %s %s\n' "$MSG_REPORT_SIZE_TOTAL" "$2"
+        printf '\n  %s %s\n' "$MSG_REPORT_SIZE_ONDISK" "$2"
     fi
     if [[ -n "${4:-}" ]]; then
         printf '  %s%s %s%s\n' "$UI_GREEN" "$3" "$4" "$UI_RESET"
+    fi
+    if [[ -n "${7:-}" ]]; then
+        printf '  %s %s\n' "$MSG_REPORT_SIZE_BLOCKED" "$7"
     fi
     if [[ "${MODE}" = "uninstall" ]]; then
         printf '  %s %s\n' "$MSG_REPORT_REMOVED" "$TOTAL_REMOVED"
@@ -3974,8 +3978,9 @@ generate_report() {
     local report="" console_report=""
     local dry_run_note=""
     local excluded_label="${MSG_REPORT_EXCLUDED}"
-    local inv du_sec size_total_line size_total_disp out_path path_total path_dirs p szk sh total_k desk_copy
+    local inv du_sec size_lines out_path path_total path_dirs p szk sh total_k desk_copy
     local space_label banner_path report_saved=0 space_line="" tip_path=""
+    local ondisk_disp="" blocked_disp="" ondisk_kinds=AN ondisk_line="" blocked_line="" quiet_report=""
     local stdout_tty=0
     # Evaluated here, in the main shell: inside $(...) stdout is a pipe and
     # [[ -t 1 ]] would always be false.
@@ -3998,8 +4003,7 @@ generate_report() {
 
     finalize_du_paths
     du_sec=""
-    size_total_line=""
-    size_total_disp=""
+    size_lines=""
     if [[ "${TM_EXCLUSIONS_SKIP_DU:-}" = "1" ]]; then
         du_sec="
 === Disk usage (paths touched in this run, present on disk) ===
@@ -4025,26 +4029,38 @@ generate_report() {
         done <<EOF
 ${DU_PATHS}
 EOF
-        # The total is computed ONCE here (du_total_kb skips paths deleted
-        # since their measurement, exactly like the per-path lines above) and
-        # passed to ui_summary as $2 — it is never recomputed afterwards, so
-        # the report and the interactive summary always agree, even if a path
-        # disappears between this computation and the end-of-run summary (#45, #77 review).
+        # The detail total is computed ONCE here (du_total_kb skips paths deleted
+        # since their measurement, exactly like the per-path lines above). It
+        # sums every listed path whatever its status; the honest per-status
+        # figures of the counters are computed below.
         total_k="$(du_total_kb)"
-        size_total_disp="$(format_size_kb "${total_k}")"
         du_sec="${du_sec}
 Total (sum of du -sk, KiB): ${total_k}
 "
-        # Cumulative formatted counter for the report counters (#45); same
-        # total_k as the KiB line above.
-        size_total_line="
-${MSG_REPORT_SIZE_TOTAL} ${size_total_disp}"
     fi
 
-    # Space of the newly excluded paths (#44), from the sizes recorded while the
-    # paths were processed. Computed once; the report counters and the
-    # interactive banner both print this exact string. Simulated in dry-run,
-    # "needing exclusion" in audit mode.
+    # Disk size per exclusion status (#44, #45), from the sizes recorded while
+    # the paths were processed. Computed once; the report counters and the
+    # interactive banner both print these exact strings. Not shown in uninstall
+    # mode or when du is disabled.
+    # - Excluded on disk: paths already excluded plus those added by this run;
+    #   in dry-run and audit nothing is added, so only the already excluded.
+    # - New this run: simulated in dry-run, "needing exclusion" in audit mode.
+    # - Under blocked or failed rules: shown only when such a path was met; an
+    #   upper bound, since a blocked rule may cover children already excluded.
+    if du_enabled && [[ "${MODE}" != "uninstall" ]]; then
+        if [[ "${DRY_RUN}" -eq 1 || "${MODE}" = "report-only" ]]; then ondisk_kinds=A; fi
+        space_figure "$ondisk_kinds"
+        ondisk_disp="$SPACE_FIG"
+        ondisk_line="
+${MSG_REPORT_SIZE_ONDISK} ${ondisk_disp}"
+        if [[ $((BLKD_TRACKED + BLKD_UNTRACKED)) -gt 0 ]]; then
+            space_figure B
+            blocked_disp="$SPACE_FIG"
+            blocked_line="
+${MSG_REPORT_SIZE_BLOCKED} ${blocked_disp}"
+        fi
+    fi
     excl_space_display
     space_label="${MSG_UI_SPACE_EXCLUDED}"
     if [[ "${DRY_RUN}" -eq 1 ]]; then
@@ -4055,8 +4071,8 @@ ${MSG_REPORT_SIZE_TOTAL} ${size_total_disp}"
     if [[ -n "${SPACE_EXCL_DISP}" ]]; then
         space_line="
 ${space_label} ${SPACE_EXCL_DISP}"
-        size_total_line="${size_total_line}${space_line}"
     fi
+    size_lines="${ondisk_line}${space_line}${blocked_line}"
 
     report="${MSG_REPORT_TITLE}
 Host: $(hostname 2>/dev/null || echo unknown)
@@ -4072,7 +4088,7 @@ ${MSG_REPORT_SKIPPED} ${TOTAL_SKIPPED}
 ${MSG_REPORT_PRUNED} ${TOTAL_PRUNED}
 ${MSG_REPORT_ERRORS} ${TOTAL_ERRORS}
 ${MSG_REPORT_BLOCKED} ${TOTAL_BLOCKED}
-${MSG_REPORT_NOT_FOUND} ${TOTAL_NOT_FOUND}${size_total_line}"
+${MSG_REPORT_NOT_FOUND} ${TOTAL_NOT_FOUND}${size_lines}"
 
     if [[ "${MODE}" = "uninstall" ]]; then
         report="${report}
@@ -4125,11 +4141,12 @@ ${MSG_REPORT_RULE_SUMMARY_EMPTY}"
         banner_path=""
         if [[ "$report_saved" -eq 1 ]]; then banner_path="$out_path"; fi
         tip_path="${EXCL_FIRST_PATH:-$TIP_PATH}"
-        ui_summary "$excluded_label" "$size_total_disp" "$space_label" "$SPACE_EXCL_DISP" "$banner_path" "$tip_path"
+        ui_summary "$excluded_label" "$ondisk_disp" "$space_label" "$SPACE_EXCL_DISP" "$banner_path" "$tip_path" "$blocked_disp"
     elif [[ "$QUIET" -eq 1 ]]; then
-        # --quiet stdout is unchanged from before #44: the new space line stays
-        # in the saved report file only.
-        printf '\n%s\n' "${report/"$space_line"/}"
+        # --quiet stdout keeps its short form: the new-this-run and blocked
+        # size lines stay in the saved report file only.
+        quiet_report="${report/"$space_line"/}"
+        printf '\n%s\n' "${quiet_report/"$blocked_line"/}"
     elif [[ "$VERBOSE" -eq 1 ]]; then
         printf '\n%s\n' "$report"
     else

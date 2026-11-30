@@ -54,8 +54,8 @@ the config (`-v` and `--quiet` follow the same rules as below; `--quiet` prints 
 headers). Missing paths and already-excluded paths use counters.
 Errors and system-path privilege skips remain individually visible. Use
 `-v` / `--verbose` for every path and its formatted on-disk size (`du -sk`, right-aligned in a fixed column; `-` when the
-path is missing or unreadable), and the summary ends with a cumulative
-`Usage disque total :` line. During cache and disk-image discovery, the
+path is missing or unreadable), and the summary ends with the disk-size lines
+described below (`Exclu sur le disque (total) :` and the lines that follow it). During cache and disk-image discovery, the
 current directory updates (when `setting|scan_images|true` is enabled) on a single line (long paths show their tail).
 During Homebrew cache lookup, directory-size measurement, the pattern scan and
 inventory collection, a status line shows the current operation and elapsed seconds.
@@ -85,7 +85,7 @@ subheadings.
   Ignorés : 5
   Chemins absents : 5
   Erreurs : 0
-  Usage disque total : 2.0G
+  Exclu sur le disque (total) : 812.0M
   Espace qui serait exclu (simulé) : 1.2G
 
   📄 Rapport sauvegardé dans : ~/.config/tm_exclusions/last_report.txt
@@ -93,13 +93,16 @@ subheadings.
 ```
 
 The final summary is a banner: counters (newly excluded / already excluded / skipped / missing),
-the cumulative disk usage of the touched paths, the **space excluded** by this run (sum of the
-`du -sk` sizes already measured for the newly excluded paths, shown as KB/MB/GB; nested paths
-counted once), the saved report path and a copy-pasteable `tmutil isexcluded '<first processed path>'` verification tip (shell-quoted real path). With
+three disk-size lines, then the saved report path and a copy-pasteable `tmutil isexcluded '<first processed path>'` verification tip (shell-quoted real path). With
 `--dry-run` the banner says the run is **simulated** (no exclusion added or removed — only the read-only `tmutil isexcluded` status lookups run — projected values); `--report-only`
 labels the figure "space needing exclusion" unless `--dry-run` is also set (the simulated label then wins). If some sizes cannot be read (or `du` exits non-zero on unreadable children, so its total is partial) the figure is shown as
 a lower bound (truncated, never rounded up) (`≥ 1.0M (partial, unmeasured paths: 1)`), or `unknown` when none could be read — never a false
-total. Interactive terminals only: `--quiet`, pipes and `NO_COLOR` runs print no banner (`--quiet` stdout gains no line — the space line stays in the saved report — but it benefits from the size-formatting fix at unit boundaries, e.g. `1048575K` now prints `1.0G` instead of `1024.0M`;
+total. The three disk-size lines (sums of the `du -sk` sizes already measured while each path was processed, shown as KB/MB/GB, nested paths counted once):
+- **Excluded on disk (total)**: the paths that are really excluded — already excluded before the run plus those added by it. With `--dry-run` and `--report-only` nothing is added, so it counts only the already excluded paths.
+- **New this run**: the paths this run newly excludes (the figure formerly labelled "Space excluded"). With `--dry-run` it reads "Space that would be excluded (simulated)", with `--report-only` "Space needing exclusion".
+- **Under blocked or failed rules (upper bound)**: the paths whose exclusion was blocked (privileges) or failed. They are **not** excluded, so they are kept apart from the total above. It is an upper bound: a blocked rule can cover children that are already excluded (for example `CoreSimulator`), whose size is then counted here too. The line only appears when such a path was met. A path whose Time Machine status could not be read is not measured.
+
+None of the three lines is shown by `--uninstall` or with `TM_EXCLUSIONS_SKIP_DU=1`. Interactive terminals only: `--quiet`, pipes and `NO_COLOR` runs print no banner (`--quiet` stdout keeps only the excluded-on-disk line — the new-this-run and blocked lines stay in the saved report — but it benefits from the size-formatting fix at unit boundaries, e.g. `1048575K` now prints `1.0G` instead of `1024.0M`;
 the figure is in the saved report and, for non-quiet plain runs, in the printed counters), and `TM_EXCLUSIONS_SKIP_DU=1` hides the size figures.
 
 Try `bash tm_exclusions.sh --dry-run --lang fr` in your terminal.
@@ -576,7 +579,7 @@ launchctl load ~/Library/LaunchAgents/com.tm-exclusions.weekly.plist
 - Paths outside `$HOME` that the user can write (for example `/opt/homebrew/Cellar` and `/opt/homebrew/Caskroom`) are excluded like user paths, with `tmutil addexclusion` and no sudo. Only paths the user cannot write (for example `/private/var/folders`) need `sudo tmutil addexclusion -p`. If the attribute cannot be set on such a path (ACL, SIP), the run falls back to `sudo tmutil addexclusion -p`, privilege-blocked without sudo. `--uninstall` follows the same rule, and still removes a fixed-path exclusion that an older version set with sudo on a now user-writable path (with sudo; privilege-blocked without it). A path that is only excluded through an excluded parent directory never needs sudo.
 - Status checks, including dry-run and report-only, read system paths with unprivileged `tmutil isexcluded`. In non-interactive runs without cached/passwordless sudo (`sudo -n`), each required system-path change is recorded as a privilege-blocked entry in the report and counted under `Blocked (privileges)` (separately from `Errors`), so the run exits non-zero (see [Results and exit codes](#results-and-exit-codes)). No blocking prompt is ever shown. Privileged exclusions such as `/private/var/folders` use `sudo tmutil addexclusion -p` when credentials are available.
 - Report disk-usage uses `du -sk` and ignores permission-denied children, so partially-readable trees like `/private/var/folders` cannot abort a run under `set -euo pipefail`.
-- Verbose runs show a right-aligned, human-readable size (e.g. `1.0G`) next to each processed path; missing or unreadable paths show `-` without failing, and the summary/report gain a cumulative `Disk usage total:` line. Each path is measured once (`du -sk`) and the report reuses that measurement, so trees are never walked twice. `--quiet` adds no per-path lines; `TM_EXCLUSIONS_SKIP_DU=1` disables the size column as well.
+- Verbose runs show a right-aligned, human-readable size (e.g. `1.0G`) next to each processed path; missing or unreadable paths show `-` without failing, and the summary/report gain the per-status size lines (`Excluded on disk (total):`, `New this run:`, `Under blocked or failed rules (upper bound):`). Each path is measured once (`du -sk`) and the report reuses that measurement, so trees are never walked twice. `--quiet` adds no per-path lines; `TM_EXCLUSIONS_SKIP_DU=1` disables the size column as well.
 - Reports include a rule summary, separate missing-path and privilege-blocked counts.
 - `--uninstall` removes exclusions matching current configured static rules, dynamic matches, and discovered extra paths. It also drops retired catalog paths that are still excluded (today: the former `$HOME/Library/Developer/CoreSimulator` parent, and `$HOME/.gradle`, which the `.gradle` pattern used to match as a whole).
 - Apply and `--dry-run` drop those same retired exclusions when `tmutil` still has them, then add the granular rules (CoreSimulator subdirs, `~/.gradle/caches` and `~/.gradle/wrapper`); `--dry-run` only reports the removal. A retired path you still exclude with your own `path` rule is not migrated (`--uninstall` still removes it, like any static rule), and a `keep` rule below a retired path never blocks its removal. Manual equivalent: `tmutil removeexclusion "$HOME/Library/Developer/CoreSimulator"` and `tmutil removeexclusion "$HOME/.gradle"`.
