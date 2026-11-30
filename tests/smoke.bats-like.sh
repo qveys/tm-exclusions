@@ -2434,13 +2434,16 @@ echo "--- User-writable paths outside \$HOME ---"
 # The stub records every tmutil call and keeps an exclusion state in files:
 # "<path>" in $WR_STATE/attr for the extended attribute, in $WR_STATE/fixed for
 # a fixed-path (-p) exclusion. The -p calls fail unless WR_ROOT=1, which only
-# the sudo stub sets — as the real tmutil does without root.
+# the sudo stub sets — as the real tmutil does without root. Like the real
+# tmutil, isexcluded answers [Excluded] below an excluded directory. Setting the
+# attribute fails on the path named by WR_ATTR_FAIL.
 WR_HOME="$TEST_HOME/wr-home"
 WR_BIN="$TEST_HOME/wr-bin"
 WR_STATE="$TEST_HOME/wr-state"
 WR_OUT="$TEST_HOME/wr-outside"
 mkdir -p "$WR_HOME/.config/tm_exclusions" "$WR_BIN" "$WR_STATE" \
-    "$WR_OUT/writable" "$WR_OUT/readonly" "$WR_OUT/legacy"
+    "$WR_OUT/writable" "$WR_OUT/readonly" "$WR_OUT/legacy" \
+    "$WR_OUT/tree/child" "$WR_OUT/noattr"
 : > "$WR_HOME/.config/tm_exclusions/custom.conf"
 : > "$WR_STATE/attr"; : > "$WR_STATE/fixed"; : > "$WR_STATE/calls"
 cat > "$WR_BIN/tmutil" <<'STUB'
@@ -2449,16 +2452,23 @@ printf '%s%s\n' "${WR_ROOT:+sudo }" "$*" >> "$WR_STATE/calls"
 drop() { grep -vxF -- "$2" "$1" > "$1.tmp"; mv "$1.tmp" "$1"; }
 case "$1" in
     isexcluded)
-        if grep -qxF -- "$2" "$WR_STATE/attr" || grep -qxF -- "$2" "$WR_STATE/fixed"; then
-            printf '[Excluded] %s\n' "$2"
-        else
-            printf '[Included] %s\n' "$2"
-        fi ;;
+        state='[Included]'
+        p="$2"
+        while :; do
+            if grep -qxF -- "$p" "$WR_STATE/attr" || grep -qxF -- "$p" "$WR_STATE/fixed"; then
+                state='[Excluded]'
+                break
+            fi
+            [ "$p" != / ] || break
+            p="$(dirname "$p")"
+        done
+        printf '%s %s\n' "$state" "$2" ;;
     addexclusion)
         if [ "$2" = -p ]; then
             [ "${WR_ROOT:-0}" = 1 ] || exit 1
             printf '%s\n' "$3" >> "$WR_STATE/fixed"
         else
+            [ "$2" != "${WR_ATTR_FAIL:-}" ] || exit 1
             printf '%s\n' "$2" >> "$WR_STATE/attr"
         fi ;;
     removeexclusion)
@@ -2472,6 +2482,7 @@ esac
 exit 0
 STUB
 # WR_SUDO=1: passwordless sudo is available. Default: sudo needs a password.
+# WR_SUDO and WR_ATTR_FAIL are set as a prefix of one wr_run call.
 cat > "$WR_BIN/sudo" <<'STUB'
 #!/bin/sh
 printf 'sudo %s\n' "$*" >> "$WR_STATE/sudo-calls"
@@ -2496,7 +2507,7 @@ wr_run() {
 # Root can write everywhere, so `-w` cannot route there: root keeps the
 # fixed-path route (see path_needs_privilege) and these cases do not apply.
 if [[ "${EUID}" -eq 0 ]]; then
-    echo "  SKIP user-writable routing: running as root, every path is writable"
+    test_skip root "user-writable routing outside \$HOME: every path is writable for root"
 else
     wr_run
     assert_eq 0 "$WR_RC" "writable path outside \$HOME is excluded without privileges (exit 0)"
@@ -2538,8 +2549,7 @@ else
     assert_file_contains "$WR_STATE/fixed" "$WR_OUT/legacy" \
         "legacy fixed-path exclusion is untouched without sudo"
     rm -f "$WR_STATE/sudo-calls"
-    WR_ENV=("${WR_ENV[@]}" WR_SUDO=1)
-    wr_run --uninstall
+    WR_SUDO=1 wr_run --uninstall
     assert_eq 0 "$WR_RC" "legacy fixed-path removal with sudo exits 0"
     assert_file_contains "$WR_HOME/report" "REMOVE $WR_OUT/legacy" \
         "uninstall still removes a legacy fixed-path exclusion"
@@ -2551,15 +2561,58 @@ else
     chmod 555 "$WR_OUT/readonly"
     printf 'path|%s|read-only outside home\n' "$WR_OUT/readonly" > "$WR_HOME/rules"
     : > "$WR_STATE/calls"
-    wr_run
+    WR_SUDO=1 wr_run
     assert_eq 0 "$WR_RC" "read-only path outside \$HOME is excluded when sudo is available"
     assert_file_contains "$WR_STATE/calls" "sudo addexclusion -p $WR_OUT/readonly" \
         "read-only path outside \$HOME still uses sudo tmutil addexclusion -p"
-    wr_run --uninstall
+    WR_SUDO=1 wr_run --uninstall
     assert_eq 0 "$WR_RC" "read-only path outside \$HOME is removed when sudo is available"
     assert_file_contains "$WR_STATE/calls" "sudo removeexclusion -p $WR_OUT/readonly" \
         "read-only path outside \$HOME still uses sudo tmutil removeexclusion -p"
     chmod 755 "$WR_OUT/readonly"
+
+    # Inherited status: only the parent carries the attribute, and the child
+    # rule comes first. The child still reads [Excluded] after its own attribute
+    # removal; that says nothing about a fixed-path exclusion, so no sudo.
+    printf 'path|%s|child of an excluded directory\npath|%s|excluded directory\n' \
+        "$WR_OUT/tree/child" "$WR_OUT/tree" > "$WR_HOME/rules"
+    printf '%s\n' "$WR_OUT/tree" > "$WR_STATE/attr"
+    : > "$WR_STATE/fixed"; : > "$WR_STATE/calls"; rm -f "$WR_STATE/sudo-calls"
+    wr_run --uninstall
+    assert_eq 0 "$WR_RC" "uninstall of a child below an excluded parent exits 0"
+    assert_true "inherited exclusion status never invokes sudo" \
+        test ! -e "$WR_STATE/sudo-calls"
+    assert_file_lacks_regex "$WR_HOME/report" '^BLOCKED ' \
+        "inherited exclusion status is not privilege-blocked"
+    assert_file_contains "$WR_HOME/report" 'Blocked (privileges): 0' \
+        "inherited exclusion status leaves the Blocked count at 0"
+    assert_file_contains "$WR_HOME/report" "REMOVE $WR_OUT/tree " \
+        "the excluded parent itself is removed"
+    assert_true "parent attribute is gone after uninstall" test ! -s "$WR_STATE/attr"
+
+    # The attribute cannot be set on a path that `-w` reports writable (ACL,
+    # SIP): the fixed-path route is the fallback, privilege-blocked without sudo.
+    printf 'path|%s|writable but attribute refused\n' "$WR_OUT/noattr" > "$WR_HOME/rules"
+    : > "$WR_STATE/calls"
+    WR_ATTR_FAIL="$WR_OUT/noattr" wr_run
+    assert_eq 1 "$WR_RC" "refused attribute without sudo exits nonzero"
+    assert_file_contains "$WR_HOME/report" "BLOCKED " \
+        "refused attribute without sudo is privilege-blocked"
+    assert_file_contains "$WR_HOME/report" 'Errors: 0' \
+        "refused attribute without sudo is not counted as an error"
+    assert_true "refused attribute without sudo sets no exclusion" \
+        test ! -s "$WR_STATE/attr" -a ! -s "$WR_STATE/fixed"
+    WR_SUDO=1 WR_ATTR_FAIL="$WR_OUT/noattr" wr_run
+    assert_eq 0 "$WR_RC" "refused attribute with sudo exits 0"
+    assert_file_contains "$WR_HOME/report" "ADD   $WR_OUT/noattr" \
+        "refused attribute falls back to an added exclusion"
+    assert_file_contains "$WR_STATE/calls" "sudo addexclusion -p $WR_OUT/noattr" \
+        "refused attribute falls back to sudo tmutil addexclusion -p"
+    WR_SUDO=1 wr_run --uninstall
+    assert_eq 0 "$WR_RC" "uninstall after the fallback exits 0"
+    assert_file_contains "$WR_STATE/calls" "sudo removeexclusion -p $WR_OUT/noattr" \
+        "uninstall removes the fallback fixed-path exclusion"
+    assert_true "fallback exclusion is gone after uninstall" test ! -s "$WR_STATE/fixed"
 fi
 
 # ---- Summary ----

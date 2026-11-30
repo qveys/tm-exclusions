@@ -121,12 +121,12 @@ Status checks run `tmutil isexcluded` directly for all paths; it answers `[Exclu
 
 The mutation route follows the **write permission**, not the location (`path_needs_privilege()`):
 
-- A path under `$HOME`, or a path outside it that the user can write (`[[ -w path ]]`, for example `/opt/homebrew/Cellar` on Apple Silicon), takes plain **`tmutil addexclusion`** / `removeexclusion`: an extended attribute on the item, no sudo.
+- A path under `$HOME`, or a path outside it that the user can write (`[[ -w path ]]`, for example `/opt/homebrew/Cellar` on Apple Silicon), takes plain **`tmutil addexclusion`** / `removeexclusion`: an extended attribute on the item, no sudo. If the attribute cannot be set on such a path outside `$HOME` (ACL, SIP), `tm_add_exclusion()` falls back to the fixed-path route below.
 - A path outside `$HOME` that the user cannot write (for example `/private/var/folders`, `/Library/Developer/CoreSimulator`) uses **`sudo tmutil … -p`** (privileged fixed-path exclusions). `-w` is always true for root, so root keeps this route for every path outside `$HOME`. A path that no longer exists (`--uninstall --force`) keeps it too.
 
-When stdin is not a TTY and there is no **passwordless sudo** cache (`sudo -n` fails), required privileged mutations are **reported as errors** with exit 1 and a clear log/report line so CI and automated smoke tests do not block on a sudo password.
+When stdin is not a TTY and there is no **passwordless sudo** cache (`sudo -n` fails), required privileged mutations are **reported as privilege-blocked** (`Blocked (privileges)`, apart from `Errors`) with exit 1 and a clear log/report line so CI and automated smoke tests do not block on a sudo password.
 
-`--uninstall` on a user-writable path outside `$HOME` removes the attribute without sudo, then reads the status again. If the path is still excluded, a fixed-path exclusion set by an older version (which routed every path outside `$HOME` through `sudo … -p`) is left: it is removed with `sudo tmutil removeexclusion -p`, or reported as privilege-blocked when sudo cannot run.
+`--uninstall` on a user-writable path outside `$HOME` removes the attribute without sudo, then reads the status again. If the path is still excluded and its parent is not, a fixed-path exclusion is left (set by an older version, which routed every path outside `$HOME` through `sudo … -p`, or by the fallback above): it is removed with `sudo tmutil removeexclusion -p`, or reported as privilege-blocked when sudo cannot run. If the parent is excluded, the status is inherited (`tmutil isexcluded` answers `[Excluded]` for everything below an excluded directory) and says nothing about this path, so sudo is not called. A fixed-path exclusion hidden under an excluded parent is therefore found by the next `--uninstall`, once the parent is no longer excluded.
 
 ### tmutil Wrappers
 
