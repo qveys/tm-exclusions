@@ -1753,10 +1753,16 @@ cannot_privileged_tmutil() {
     return 0
 }
 
-# Dynamic pattern matches: drop obvious false positives (legacy 2.x parity)
+# Bundle payloads can look like caches. Uninstall still needs to reach them.
+pattern_in_app_bundle() {
+    [[ "$MODE" != uninstall && "$1" = *.app/* ]]
+}
+
+# Return 2 for a bundle match, which has its own report and trace reason.
 pattern_match_allowed() {
     local pat="$1"
     local dir="$2"
+    if pattern_in_app_bundle "$dir"; then return 2; fi
     local parent
     parent="$(dirname "$dir")"
 
@@ -2758,8 +2764,8 @@ scan_root_reachable() {
     [[ "${#slashes}" -le 5 ]]
 }
 
-# Patterns whose matches pattern_match_allowed() can reject (a guard on the
-# parent or the path). A match of such a pattern may be dropped, so its
+# Patterns with their own guard in pattern_match_allowed(). A match of such a
+# pattern can be dropped while a descendant remains eligible, so its
 # subtree must keep being traversed (layer 3 never prunes below it).
 # Keep in sync with the case labels of pattern_match_allowed() — a test checks.
 pattern_is_guarded() {
@@ -3078,12 +3084,17 @@ EOF
     LC_ALL=C sort -t$'\t' -k2 -k1,1n "$all_results" > "$sorted_results"
     rm -f "$all_results"
 
-    # Same for the discovered matches: read every status once, in parallel,
-    # before the decision loop (the list is already sorted and stable).
-    local status_list
+    # Read statuses in parallel before processing the sorted matches. Bundle
+    # matches only need a SKIP entry, so leave them out of the status calls.
+    local status_list line matched_pattern
     if [[ "${HAS_TMUTIL}" -eq 1 ]] && ensure_tmp_dir; then
         status_list="${TMP_DIR}/status_dynamic"
-        cut -f2- "$sorted_results" > "$status_list" 2>/dev/null || : > "$status_list"
+        while IFS= read -r line; do
+            found_dir="${line#*$'\t'}"
+            if ! pattern_in_app_bundle "$found_dir"; then
+                printf '%s\n' "$found_dir"
+            fi
+        done < "$sorted_results" > "$status_list" || : > "$status_list"
         status_prefetch_file "$status_list"
         rm -f "$status_list"
     fi
@@ -3095,7 +3106,6 @@ EOF
         candidate_count=$((candidate_count))
         UI_TOTAL=$candidate_count
     fi
-    local line matched_pattern
     while IFS= read -r line; do
         [[ -z "$line" ]] && continue
         pattern_index="${line%%$'\t'*}"
@@ -3116,12 +3126,18 @@ EOF
         fi
 
         matched_pattern="${scan_patterns[pattern_index]}"
-        if ! pattern_match_allowed "$matched_pattern" "$found_dir"; then
+        if pattern_match_allowed "$matched_pattern" "$found_dir"; then
+            set_rule_context pattern "$matched_pattern"
+        elif [[ "$?" -eq 2 ]]; then
+            set_rule_context pattern "$matched_pattern"
+            TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
+            add_report_line "SKIP  $found_dir ($MSG_SKIP_APP_BUNDLE)"
+            trace_event SKIP "$found_dir ($MSG_SKIP_APP_BUNDLE)"
+            continue
+        else
             trace_event SKIP "$found_dir (guard: $matched_pattern)"
             continue
         fi
-
-        set_rule_context pattern "$matched_pattern"
 
         # Skip if a config-level prune zone covers this path.
         if is_pruned "$found_dir"; then

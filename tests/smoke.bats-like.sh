@@ -2417,5 +2417,54 @@ assert_file_contains "$BATCH_HOME/system-err" \
     "Skipping (non-interactive / no sudo cache) for system path: $system_cache" \
     "grouping keeps system-path skips individually visible"
 
+# ---- Pattern matches in application bundles ----
+echo "--- Application bundle matches ---"
+APP_HOME="$TEST_HOME/app-home"
+APP_PATH="$APP_HOME/Tool Box.app/Contents/Resources/node_modules"
+PROJECT_PATH="$APP_HOME/project/node_modules"
+mkdir -p "$APP_PATH" "$PROJECT_PATH" "$APP_HOME/bin"
+printf 'pattern|node_modules|dependencies\n' > "$APP_HOME/rules"
+cat > "$APP_HOME/bin/tmutil" <<'STUB'
+#!/bin/sh
+printf '%s %s\n' "$1" "$2" >> "$HOME/tmutil.calls"
+if [ "$1" = isexcluded ]; then
+    case "$2" in
+        *.app/*) printf '[Excluded] %s\n' "$2" ;;
+        *) printf '[Included] %s\n' "$2" ;;
+    esac
+fi
+STUB
+chmod +x "$APP_HOME/bin/tmutil"
+APP_ENV=(env HOME="$APP_HOME" PATH="$APP_HOME/bin:$PATH"
+    TM_EXCLUSIONS_DEFAULT_CONF="$APP_HOME/rules" TM_EXCLUSIONS_REPORT="$APP_HOME/report")
+
+for mode in apply --dry-run --report-only; do
+    flags=(--trace)
+    case "$mode" in
+        apply) result="ADD  " ;;
+        --dry-run) flags+=("$mode"); result=WOULD ;;
+        --report-only) flags+=("$mode"); result="NEED " ;;
+    esac
+    : > "$APP_HOME/tmutil.calls"
+    assert_success_output "$APP_HOME/output" "bundle scan in $mode exits 0" \
+        "${APP_ENV[@]}" bash "$TM_EXCLUSIONS" "${flags[@]}"
+    assert_file_contains "$APP_HOME/report" "SKIP  $APP_PATH (inside an application bundle)" \
+        "$mode reports the bundle match as skipped"
+    assert_file_contains "$APP_HOME/output" "SKIP    $APP_PATH (inside an application bundle)" \
+        "$mode traces the bundle skip reason"
+    assert_eq 0 "$(grep -cF -- "$APP_PATH" "$APP_HOME/tmutil.calls" || true)" \
+        "$mode makes no tmutil calls for the bundle match"
+    assert_file_contains "$APP_HOME/report" "$result $PROJECT_PATH" \
+        "$mode still processes the project match"
+done
+
+: > "$APP_HOME/tmutil.calls"
+assert_success_output "$APP_HOME/output" "uninstall with a bundle match exits 0" \
+    "${APP_ENV[@]}" bash "$TM_EXCLUSIONS" --uninstall
+assert_file_contains "$APP_HOME/report" "REMOVE $APP_PATH" \
+    "uninstall removes the previous bundle exclusion"
+assert_file_contains "$APP_HOME/tmutil.calls" "removeexclusion $APP_PATH" \
+    "uninstall calls tmutil for the bundle match"
+
 # ---- Summary ----
 test_summary
