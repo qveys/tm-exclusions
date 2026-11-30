@@ -1854,7 +1854,9 @@ pattern_in_app_bundle() {
     while [[ -n "$d" && "$d" != / ]]; do
         case "$d" in
             *.[aA][pP][pP])
-                [[ -f "$d/Contents/Info.plist" ]] && return 0 ;;
+                # The same bundle must hold the path and the plist: a nested
+                # *.app without a plist does not borrow its parent's.
+                [[ "$1" = "$d/Contents/"* && -f "$d/Contents/Info.plist" ]] && return 0 ;;
         esac
         d="${d%/*}"
     done

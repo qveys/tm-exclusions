@@ -2676,6 +2676,12 @@ UPPER_PATH="$APP_HOME/Up.APP/Contents/Resources/node_modules"
 DOMAIN_PATH="$APP_HOME/cal.app/node_modules"
 DOT_APP_PATH="$APP_HOME/.app/node_modules"
 NO_PLIST_PATH="$APP_HOME/foo.app/Contents/Resources/node_modules"
+# A nested *.app with no plist, outside the outer bundle's Contents, is not a bundle.
+FAKE_PATH="$APP_HOME/Outer.app/Fake.app/Contents/node_modules"
+# A nested app inside Outer.app/Contents is part of the outer bundle.
+NESTED_PATH="$APP_HOME/Outer.app/Contents/Inner.app/Contents/node_modules"
+mkdir -p "$FAKE_PATH" "$NESTED_PATH"
+: > "$APP_HOME/Outer.app/Contents/Info.plist"
 mkdir -p "$APP_PATH" "$PROJECT_PATH" "$UPPER_PATH" "$DOMAIN_PATH" "$DOT_APP_PATH" \
     "$NO_PLIST_PATH" "$APP_HOME/bin"
 : > "$APP_HOME/Tool Box.app/Contents/Info.plist"
@@ -2715,14 +2721,16 @@ for mode in apply --dry-run --report-only; do
         "$mode still processes the project match"
     assert_file_contains "$APP_HOME/report" "SKIP  $UPPER_PATH (inside an application bundle)" \
         "$mode matches the .app extension without regard to case"
-    for not_bundle in "$DOMAIN_PATH" "$DOT_APP_PATH" "$NO_PLIST_PATH"; do
+    for not_bundle in "$DOMAIN_PATH" "$DOT_APP_PATH" "$NO_PLIST_PATH" "$FAKE_PATH"; do
         assert_file_contains "$APP_HOME/report" "$result $not_bundle" \
             "$mode still processes a *.app folder that is not a bundle: $not_bundle"
     done
-    assert_file_contains "$APP_HOME/report" 'Paths checked: 6' \
+    assert_file_contains "$APP_HOME/report" "SKIP  $NESTED_PATH (inside an application bundle)" \
+        "$mode skips a nested app inside the outer bundle's Contents"
+    assert_file_contains "$APP_HOME/report" 'Paths checked: 8' \
         "$mode counts every bundle skip as a checked path"
-    assert_file_contains "$APP_HOME/report" 'Skipped: 2' \
-        "$mode counts only the two bundle skips as skipped"
+    assert_file_contains "$APP_HOME/report" 'Skipped: 3' \
+        "$mode counts only the three bundle skips as skipped"
 done
 
 assert_success_output "$APP_HOME/output" "bundle scan with --verbose exits 0" \
