@@ -32,7 +32,8 @@ mkdir -p "$B_HOME/.config/tm_exclusions" "$B_BIN"
 B_PHYS="$(cd -P "$B_HOME" && pwd)"
 : > "$B_HOME/.config/tm_exclusions/custom.conf"
 
-# tmutil stub: records mutations; paths named *already* are reported excluded.
+# tmutil stub: records mutations; paths named *already* are reported excluded;
+# adding an exclusion to a path named *addfail* fails.
 cat > "$B_BIN/tmutil" <<STUB
 #!/bin/sh
 printf '%s\\n' "\$1" >> "$B_ALL"
@@ -42,7 +43,10 @@ case "\$1" in
             *already*) printf '[Excluded] %s\n' "\$2" ;;
             *) printf '[Included] %s\n' "\$2" ;;
         esac ;;
-    addexclusion|removeexclusion) printf '%s %s\n' "\$1" "\$2" >> "$B_CALLS" ;;
+    addexclusion|removeexclusion)
+        printf '%s %s\n' "\$1" "\$2" >> "$B_CALLS"
+        # Paths named *addfail* cannot be excluded (tmutil error).
+        case "\$2" in *addfail*) exit 1 ;; esac ;;
 esac
 exit 0
 STUB
@@ -158,8 +162,8 @@ assert_file_lacks_regex "$OUT" 'Would exclude:' "apply run uses the real 'Newly 
 assert_file_contains "$OUT" "Newly excluded: 2" "banner counts newly excluded paths"
 assert_file_contains "$OUT" "Already excluded: 1" "banner counts already-excluded paths"
 assert_file_contains "$OUT" "Missing paths: 1" "banner counts missing paths"
-assert_file_contains "$OUT" "Space excluded: 2.0M" "space excluded = 1023K + 1024K = 2047K -> 2.0M"
-assert_file_contains "$OUT" "Disk usage total: 4.9M" "disk usage total covers touched paths (1023+1024+3000K)"
+assert_file_contains "$OUT" "New this run: 2.0M" "space excluded = 1023K + 1024K = 2047K -> 2.0M"
+assert_file_contains "$OUT" "Excluded on disk (total): 4.9M" "disk usage total covers touched paths (1023+1024+3000K)"
 assert_file_contains "$OUT" "Report saved to: $B_HOME/report.txt" "banner shows the report path"
 assert_file_contains "$OUT" "Verify an exclusion with: tmutil isexcluded $(printf '%q' "$B_HOME/c/sz1023")" \
     "banner tip is a real command on the first excluded path"
@@ -174,8 +178,8 @@ assert_true "control: an apply run does log mutation commands (the dry-run check
 assert_eq 0 "$(grep -Evc '^(addexclusion|removeexclusion|isexcluded)$' "$B_ALL" || true)" \
     "apply: tmutil is never invoked with a verb other than addexclusion/removeexclusion/isexcluded"
 # Same figures in the saved report as in the banner.
-assert_file_contains "$B_HOME/report.txt" "Space excluded: 2.0M" "report carries the same space excluded"
-assert_file_contains "$B_HOME/report.txt" "Disk usage total: 4.9M" "report carries the same disk usage total"
+assert_file_contains "$B_HOME/report.txt" "New this run: 2.0M" "report carries the same space excluded"
+assert_file_contains "$B_HOME/report.txt" "Excluded on disk (total): 4.9M" "report carries the same disk usage total"
 assert_file_contains "$B_HOME/report.txt" "Newly excluded: 2" "report carries the same excluded counter"
 # du runs at most once per processed path (no re-measure for the banner).
 assert_eq 3 "$(wc -l < "$B_DU_CALLS" | tr -d ' ')" "du ran once per existing path (3), never again for the banner"
@@ -188,7 +192,7 @@ OUT="$TEST_HOME/out-dry"
 assert_file_contains "$OUT" "Simulated run" "dry-run banner says the run is simulated"
 assert_file_contains "$OUT" "[DRY-RUN]" "dry-run banner carries the DRY-RUN marker"
 assert_file_contains "$OUT" "Space that would be excluded (simulated): 2.0M" "dry-run space is labelled simulated"
-assert_file_lacks_regex "$OUT" 'Space excluded:' "dry-run never claims space was excluded"
+assert_file_lacks_regex "$OUT" 'New this run:' "dry-run never claims space was excluded"
 assert_file_contains "$OUT" "Would exclude: 2" "dry-run counter uses the 'would' label"
 assert_eq 0 "$(wc -l < "$B_CALLS" | tr -d ' ')" "dry-run called no tmutil mutation"
 assert_eq 0 "$(grep -Evc '^isexcluded$' "$B_ALL" || true)" \
@@ -234,13 +238,15 @@ assert_file_lacks_regex "$TEST_HOME/cli-quiet" '📊' "CLI --quiet shows no bann
 # (that line lives in the saved report file only).
 assert_exit_code 0 "CLI --quiet --dry-run stdout capture exits 0" \
     cli_stdout "$TEST_HOME/cli-quiet-out" --quiet --dry-run
-assert_file_lacks_regex "$TEST_HOME/cli-quiet-out" 'Space (excluded|that would be excluded)' \
+assert_file_lacks_regex "$TEST_HOME/cli-quiet-out" '(New this run|Space that would be excluded)' \
     "--quiet stdout has no new space line"
 assert_file_contains "$B_HOME/cli-report-q.txt" "Space that would be excluded (simulated): 2.0M" \
     "--quiet still saves the space line in the report file"
 assert_eq "$(grep -v '^Space that would be excluded' "$B_HOME/cli-report-q.txt")" \
     "$(tail -n +2 "$TEST_HOME/cli-quiet-out")" \
     "--quiet stdout is exactly the saved report minus the space line"
+assert_true "--quiet stdout keeps the excluded-on-disk figure" \
+    grep -q 'Excluded on disk (total):' "$TEST_HOME/cli-quiet-out"
 assert_true "--quiet stdout still prints the report counters" \
     grep -q 'Missing paths: 0' "$TEST_HOME/cli-quiet-out"
 : > "$B_ALL"
@@ -256,11 +262,11 @@ echo "--- Zero exclusions ---"
 banner_run "$TEST_HOME/out-zero" apply 0 0 en c/sz3000-already c/missing-two
 OUT="$TEST_HOME/out-zero"
 assert_file_contains "$OUT" "Newly excluded: 0" "zero exclusions: counter is 0"
-assert_file_contains "$OUT" "Space excluded: 0K" "zero exclusions: space is 0K, not blank"
+assert_file_contains "$OUT" "New this run: 0K" "zero exclusions: space is 0K, not blank"
 assert_file_contains "$OUT" "tmutil isexcluded $(printf '%q' "$B_HOME/c/sz3000-already")" \
     "zero exclusions: tip falls back to the first processed path"
 banner_run "$TEST_HOME/out-none" apply 0 0 en
-assert_file_contains "$TEST_HOME/out-none" "Space excluded: 0K" "no path at all: space is 0K"
+assert_file_contains "$TEST_HOME/out-none" "New this run: 0K" "no path at all: space is 0K"
 assert_file_contains "$TEST_HOME/out-none" 'tmutil isexcluded "/path/to/folder"' \
     "no path: tip shows an unambiguous example without <placeholder>"
 assert_file_lacks_regex "$TEST_HOME/out-none" 'isexcluded <' "no path: no chevrons in the tip"
@@ -273,31 +279,82 @@ mkdir_paths c/unk-tree c/unk-two
 banner_run "$TEST_HOME/out-partial" apply 0 0 en c/sz1024 c/unk-tree
 OUT="$TEST_HOME/out-partial"
 assert_file_contains "$OUT" "Newly excluded: 2" "unreadable size does not change the counter"
-assert_file_contains "$OUT" "Space excluded: ≥ 1.0M (partial, unmeasured paths: 1)" \
+assert_file_contains "$OUT" "New this run: ≥ 1.0M (partial, unmeasured paths: 1)" \
     "partial total is a lower bound with the unmeasured count"
-assert_file_lacks_regex "$OUT" 'Space excluded: 1\.0M$' "partial total is not presented as exact"
-assert_file_contains "$B_HOME/report.txt" "Space excluded: ≥ 1.0M (partial, unmeasured paths: 1)" \
+assert_file_lacks_regex "$OUT" 'New this run: 1\.0M$' "partial total is not presented as exact"
+assert_file_contains "$B_HOME/report.txt" "New this run: ≥ 1.0M (partial, unmeasured paths: 1)" \
     "report shows the same partial total"
 banner_run "$TEST_HOME/out-unknown" apply 0 0 en c/unk-tree c/unk-two
-assert_file_contains "$TEST_HOME/out-unknown" "Space excluded: unknown (sizes could not be read)" \
+assert_file_contains "$TEST_HOME/out-unknown" "New this run: unknown (sizes could not be read)" \
     "no readable size at all: unknown, not 0K"
-assert_file_lacks_regex "$TEST_HOME/out-unknown" 'Space excluded: 0K' "all-unknown is never shown as 0K"
+assert_file_lacks_regex "$TEST_HOME/out-unknown" 'New this run: 0K' "all-unknown is never shown as 0K"
 
 echo ""
 echo "--- Nested exclusions counted once; names with spaces / newline ---"
 mkdir_paths "c/sz100" "c/sz100/sz50" "c/with space/sz10"
 banner_run "$TEST_HOME/out-nested" apply 0 0 en c/sz100/sz50 c/sz100 "c/with space/sz10"
 assert_file_contains "$TEST_HOME/out-nested" "Newly excluded: 3" "nested paths are all counted as excluded"
-assert_file_contains "$TEST_HOME/out-nested" "Space excluded: 110K" \
+assert_file_contains "$TEST_HOME/out-nested" "New this run: 110K" \
     "child under an excluded parent is not double counted; name with a space is measured"
 NL_REL="c/new"$'\n'"line"
 mkdir -p "$B_HOME/$NL_REL"
 banner_run "$TEST_HOME/out-newline" apply 0 0 en c/sz1024 "$NL_REL"
-assert_file_contains "$TEST_HOME/out-newline" "Space excluded: ≥ 1.0M (partial, unmeasured paths: 1)" \
+assert_file_contains "$TEST_HOME/out-newline" "New this run: ≥ 1.0M (partial, unmeasured paths: 1)" \
     "a newline in a name is flagged as unmeasured rather than dropped from the total"
 assert_eq 0 "$(grep -c 'c/new' "$B_DU_CALLS" || true)" \
     "a newline name never reaches du (no parasitic du calls on its fragments)"
 assert_eq 1 "$(grep -Fxc "$B_PHYS/c/sz1024" "$B_DU_CALLS")" "the other path was still measured exactly once"
+
+echo ""
+echo "--- Disk size per status: excluded on disk, new this run, blocked or failed ---"
+# Paths named *blocked* are made to need sudo (cannot_privileged_tmutil is
+# overridden after the script is loaded); *addfail* fail in tmutil.
+mkdir_paths c/sz100 c/sz200-already c/sz7000-blocked c/sz900-addfail
+# shellcheck disable=SC2016
+SIZE_PRELUDE='cannot_privileged_tmutil() { case "$1" in *blocked*) return 0 ;; esac; return 1; }'
+B_PRELUDE="$SIZE_PRELUDE" banner_run "$TEST_HOME/out-status" apply 0 0 en \
+    c/sz200-already c/sz100 c/sz7000-blocked c/sz900-addfail
+OUT="$TEST_HOME/out-status"
+assert_file_contains "$OUT" "Newly excluded: 1" "status split: one path newly excluded"
+assert_file_contains "$OUT" "Errors: 1" "status split: the failed add is an error"
+assert_file_contains "$OUT" "Blocked (privileges): 1" "status split: the privilege-blocked path is blocked"
+assert_eq "Excluded on disk (total): 300K
+New this run: 100K
+Under blocked or failed rules (upper bound): 7.7M" \
+    "$(grep -E '^ +(Excluded on disk|New this run|Under blocked)' "$OUT" | sed 's/^ *//')" \
+    "banner: excluded on disk = already 200K + new 100K; new = 100K; blocked/failed = 7000K + 900K, in that order"
+assert_file_lacks_regex "$OUT" 'Disk usage total' "banner: the old 'Disk usage total' line is gone"
+assert_eq "Excluded on disk (total): 300K
+New this run: 100K
+Under blocked or failed rules (upper bound): 7.7M" \
+    "$(grep -E '^(Excluded on disk|New this run|Under blocked)' "$B_HOME/report.txt")" \
+    "report carries the same three figures"
+assert_file_contains "$B_HOME/report.txt" "Total (sum of du -sk, KiB): 8200" \
+    "the detailed section still lists every path whatever its status"
+
+B_PRELUDE="$SIZE_PRELUDE" banner_run "$TEST_HOME/out-status-dry" apply 1 0 en \
+    c/sz200-already c/sz100 c/sz7000-blocked c/sz900-addfail
+OUT="$TEST_HOME/out-status-dry"
+assert_file_contains "$OUT" "Excluded on disk (total): 200K" "dry-run: excluded on disk is only what is already excluded"
+assert_file_contains "$OUT" "Space that would be excluded (simulated): 7.8M" "dry-run: new = what would be added, labelled simulated"
+assert_file_lacks_regex "$OUT" 'Under blocked or failed' "dry-run: no rule is blocked or failed, so no such line"
+banner_run "$TEST_HOME/out-status-audit" report-only 0 0 en c/sz200-already c/sz100
+OUT="$TEST_HOME/out-status-audit"
+assert_file_contains "$OUT" "Excluded on disk (total): 200K" "audit: excluded on disk is only what is already excluded"
+assert_file_contains "$OUT" "Space needing exclusion: 100K" "audit: new keeps its 'needing exclusion' label"
+banner_run "$TEST_HOME/out-status-none" apply 0 0 en c/sz200-already
+assert_file_lacks_regex "$TEST_HOME/out-status-none" 'Under blocked or failed' "no blocked or failed path: the upper-bound line is hidden"
+assert_file_contains "$TEST_HOME/out-status-none" "Excluded on disk (total): 200K" "only already excluded: excluded on disk is its size"
+assert_file_contains "$TEST_HOME/out-status-none" "New this run: 0K" "only already excluded: nothing new"
+B_PRELUDE="$SIZE_PRELUDE" banner_run "$TEST_HOME/out-status-fr" apply 0 0 fr \
+    c/sz200-already c/sz100 c/sz7000-blocked c/sz900-addfail
+OUT="$TEST_HOME/out-status-fr"
+assert_file_contains "$OUT" "Exclu sur le disque (total) : 300K" "French excluded on disk"
+assert_file_contains "$OUT" "Nouveau dans ce run : 100K" "French new this run"
+assert_file_contains "$OUT" "Sous règles bloquées ou en échec (borne haute) : 7.7M" "French blocked or failed upper bound"
+B_PRELUDE="$SIZE_PRELUDE" banner_run "$TEST_HOME/out-status-un" uninstall 0 0 en c/sz200-already c/sz7000-blocked
+assert_file_lacks_regex "$TEST_HOME/out-status-un" 'Excluded on disk|Under blocked or failed|New this run' \
+    "uninstall: none of the three size figures applies"
 
 echo ""
 echo "--- Audit mode (--report-only) and French locale ---"
@@ -320,7 +377,7 @@ assert_file_contains "$OUT" "Vérifier une exclusion avec : tmutil isexcluded $(
 echo ""
 echo "--- Uninstall: no space-excluded figure ---"
 banner_run "$TEST_HOME/out-uninstall" uninstall 0 0 en c/sz3000-already
-assert_file_lacks_regex "$TEST_HOME/out-uninstall" 'Space excluded:' "uninstall does not report space excluded"
+assert_file_lacks_regex "$TEST_HOME/out-uninstall" 'New this run:' "uninstall does not report space excluded"
 
 echo ""
 echo "--- TM_EXCLUSIONS_SKIP_DU=1: no size figure ---"
@@ -328,30 +385,30 @@ echo "--- TM_EXCLUSIONS_SKIP_DU=1: no size figure ---"
     export TM_EXCLUSIONS_SKIP_DU=1
     banner_run "$TEST_HOME/out-nodu" apply 0 0 en c/sz1024
 )
-assert_file_lacks_regex "$TEST_HOME/out-nodu" 'Space excluded:' "SKIP_DU hides the space figure"
+assert_file_lacks_regex "$TEST_HOME/out-nodu" 'New this run:' "SKIP_DU hides the space figure"
 assert_file_contains "$TEST_HOME/out-nodu" "tmutil isexcluded" "SKIP_DU still shows the rest of the banner"
 
 echo ""
 echo "--- Lower bound is never rounded up ---"
 mkdir_paths c/sz2047
 banner_run "$TEST_HOME/out-lb" apply 0 0 en c/sz2047 c/unk-tree
-assert_file_contains "$TEST_HOME/out-lb" "Space excluded: ≥ 1.9M (partial, unmeasured paths: 1)" \
+assert_file_contains "$TEST_HOME/out-lb" "New this run: ≥ 1.9M (partial, unmeasured paths: 1)" \
     "2047K measured + 1 unreadable: bound is 1.9M, not 2.0M"
-assert_file_lacks_regex "$TEST_HOME/out-lb" 'Space excluded: ≥ 2\.0M' "bound does not exceed the 2047K actually measured"
+assert_file_lacks_regex "$TEST_HOME/out-lb" 'New this run: ≥ 2\.0M' "bound does not exceed the 2047K actually measured"
 banner_run "$TEST_HOME/out-exact" apply 0 0 en c/sz2047
-assert_file_contains "$TEST_HOME/out-exact" "Space excluded: 2.0M" "an exact (complete) total keeps normal rounding"
+assert_file_contains "$TEST_HOME/out-exact" "New this run: 2.0M" "an exact (complete) total keeps normal rounding"
 
 echo ""
 echo "--- du exits non-zero with a partial size (GNU/BSD unreadable children) ---"
 mkdir_paths c/sz32-part c/sz64-part
 banner_run "$TEST_HOME/out-part-only" apply 0 0 en c/sz32-part
-assert_file_contains "$TEST_HOME/out-part-only" "Space excluded: unknown (sizes could not be read)" \
+assert_file_contains "$TEST_HOME/out-part-only" "New this run: unknown (sizes could not be read)" \
     "a partial du size alone is unmeasured, not shown as 32K"
-assert_file_lacks_regex "$TEST_HOME/out-part-only" 'Space excluded: 32K' "partial size is never presented as the exact total"
+assert_file_lacks_regex "$TEST_HOME/out-part-only" 'New this run: 32K' "partial size is never presented as the exact total"
 banner_run "$TEST_HOME/out-part-mix" apply 0 0 en c/sz1024 c/sz32-part c/sz64-part
-assert_file_contains "$TEST_HOME/out-part-mix" "Space excluded: ≥ 1.0M (partial, unmeasured paths: 2)" \
+assert_file_contains "$TEST_HOME/out-part-mix" "New this run: ≥ 1.0M (partial, unmeasured paths: 2)" \
     "partial measurements are counted unmeasured and not added to the total"
-assert_file_contains "$B_HOME/report.txt" "Space excluded: ≥ 1.0M (partial, unmeasured paths: 2)" \
+assert_file_contains "$B_HOME/report.txt" "New this run: ≥ 1.0M (partial, unmeasured paths: 2)" \
     "report shows the same partial figure"
 assert_eq 1 "$(grep -Fxc "$B_PHYS/c/sz32-part" "$B_DU_CALLS")" "partial path measured once (cached with its partial flag)"
 
@@ -360,9 +417,9 @@ echo "--- Tab in a path name: size cache stays consistent ---"
 TAB_REL="c/sz42"$'\t'"tab"
 mkdir -p "$B_HOME/$TAB_REL"
 banner_run "$TEST_HOME/out-tab" apply 0 0 en "$TAB_REL"
-assert_file_contains "$TEST_HOME/out-tab" "Space excluded: 42K" "a tab in the name does not turn the size into unknown"
+assert_file_contains "$TEST_HOME/out-tab" "New this run: 42K" "a tab in the name does not turn the size into unknown"
 assert_file_lacks_regex "$TEST_HOME/out-tab" 'unknown' "tab path: no unknown figure"
-assert_file_contains "$TEST_HOME/out-tab" "Disk usage total: 42K" "tab path: disk usage total uses the cached size"
+assert_file_contains "$TEST_HOME/out-tab" "Excluded on disk (total): 42K" "tab path: disk usage total uses the cached size"
 assert_eq 1 "$(grep -Fxc "$B_PHYS/$TAB_REL" "$B_DU_CALLS")" "tab path measured by du exactly once"
 
 echo ""
@@ -397,20 +454,22 @@ ln -s "$B_HOME/c/emptytarget" "$B_HOME/$NLT_LINK"
 banner_run "$TEST_HOME/out-nl-link" apply 0 0 en "$NLT_LINK"
 OUT="$TEST_HOME/out-nl-link"
 assert_file_lacks_regex "$OUT" '92K' "link 'sz92<LF>' does not show the neighbour's 92K"
-assert_file_contains "$OUT" "Space excluded: unknown (sizes could not be read)" "link 'sz92<LF>' is counted unmeasured"
+assert_file_contains "$OUT" "New this run: unknown (sizes could not be read)" "link 'sz92<LF>' is counted unmeasured"
 assert_eq 0 "$(grep -c 'c/sz92' "$B_DU_CALLS" || true)" "du is never called on the neighbour 'sz92' for the link"
 assert_eq 0 "$(wc -l < "$B_DU_CALLS" | tr -d ' ')" "no du call at all for a trailing-newline name"
-assert_file_lacks_regex "$B_HOME/report.txt" 'Disk usage total:|Total \(sum of du' \
+assert_file_lacks_regex "$B_HOME/report.txt" 'Total \(sum of du' \
     "report has no disk-usage figure borrowed from the neighbour"
+assert_file_contains "$B_HOME/report.txt" "Excluded on disk (total): unknown (sizes could not be read)" \
+    "report shows the unmeasured name as unknown, never a size borrowed from the neighbour"
 NLT_DIR="c/sz93"$'\n'
 mkdir -p "$B_HOME/$NLT_DIR"
 banner_run "$TEST_HOME/out-nl-dir" apply 0 0 en "$NLT_DIR"
 assert_file_lacks_regex "$TEST_HOME/out-nl-dir" '93K' "real dir 'sz93<LF>' does not show the neighbour's 93K"
-assert_file_contains "$TEST_HOME/out-nl-dir" "Space excluded: unknown (sizes could not be read)" "real dir 'sz93<LF>' is counted unmeasured"
+assert_file_contains "$TEST_HOME/out-nl-dir" "New this run: unknown (sizes could not be read)" "real dir 'sz93<LF>' is counted unmeasured"
 assert_eq 0 "$(wc -l < "$B_DU_CALLS" | tr -d ' ')" "no du call for the trailing-newline real dir"
 # Both spellings processed: the neighbour is measured once, the newline name is unmeasured, no key confusion.
 banner_run "$TEST_HOME/out-nl-both" apply 0 0 en c/sz92 "$NLT_LINK"
-assert_file_contains "$TEST_HOME/out-nl-both" "Space excluded: ≥ 92K (partial, unmeasured paths: 1)" \
+assert_file_contains "$TEST_HOME/out-nl-both" "New this run: ≥ 92K (partial, unmeasured paths: 1)" \
     "neighbour counted once, the newline-named link counted unmeasured"
 assert_eq 1 "$(grep -Fxc "$B_PHYS/c/sz92" "$B_DU_CALLS")" "neighbour measured exactly once (no cache key confusion)"
 
@@ -914,6 +973,30 @@ WF_FRAG="$(TMPDIR="$TEST_HOME" "$BASH" -c "$WF_SCRIPT" _ "$B_FUNCS" "$TEST_HOME"
 assert_eq "0 0 3 1" "$WF_FRAG" "write fails mid-line, later paths follow: all 3 paths unmeasured, no total (never 140K)"
 WF_BAD="$(TMPDIR="$TEST_HOME" "$BASH" -c "$WF_SCRIPT" _ "$B_FUNCS" "$TEST_HOME" nodir 2>&1 | tail -n 1)" || true
 assert_eq "0 0 2 1" "$WF_BAD" "journal on an unwritable path: both paths unmeasured, no total"
+
+echo ""
+echo "--- Journal kinds: N (new), A (already), B (blocked/failed) stay separate ---"
+# shellcheck disable=SC2016
+JK_SCRIPT='
+    source "$1"
+    d="$2/jk"; mkdir -p "$d/a/child" "$d/n" "$d/b" "$d/b2"
+    trk() { PATH_SIZE_NP="$1"; PATH_SIZE_KB="$2"; SIZE_UNSAFE_NOW=0; excl_track_path "$1" "$3"; }
+    trk "$d/a" 500 A
+    trk "$d/a/child" 100 N
+    trk "$d/n" 40 N
+    trk "$d/b" 7000 B
+    trk "$d/b2" "" B
+    for k in N A B AN NAB; do excl_space_compute "$k"; echo "$k $EXCL_TOTAL_KB $EXCL_MEASURED $EXCL_UNKNOWN"; done
+    excl_space_compute; echo "default $EXCL_TOTAL_KB $EXCL_MEASURED $EXCL_UNKNOWN"
+    echo "first=${EXCL_FIRST_PATH#"$d"/}"'
+JK_OUT="$(TMPDIR="$TEST_HOME" "$BASH" -c "$JK_SCRIPT" _ "$B_FUNCS" "$TEST_HOME" 2>&1)" || true
+assert_eq "N 140 2 0
+A 500 1 0
+B 7000 1 1
+AN 540 2 0
+NAB 7540 3 1
+default 140 2 0
+first=a/child" "$JK_OUT" "kinds are journaled separately; a selector merges them with nesting (child under an already-excluded parent counts once); only kind N sets the tip path"
 
 echo ""
 echo "--- Documented limits and unsupported bytes ---"

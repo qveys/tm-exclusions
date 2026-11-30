@@ -1234,9 +1234,19 @@ assert_file_contains "${SZ_OUT}" \
 assert_file_lacks_regex "${SZ_OUT}" \
     '2097194' \
     "deleted-mid-run path is excluded from the cumulative total (#77 review)"
+# Dry-run: nothing is excluded yet, so "Excluded on disk" is empty; the sizes
+# of the paths that would be excluded go to the simulated line (the locked path
+# is unmeasured, so it is a lower bound; the vanishing path is gone when it
+# would be recorded and is not counted).
 assert_file_contains "${SZ_OUT}" \
-    "Disk usage total: 1.0G" \
-    "cumulative formatted total is reported at end of run (#45)"
+    "Excluded on disk (total): 0K" \
+    "dry-run: nothing excluded yet, so the excluded-on-disk total is 0K (#45)"
+assert_file_contains "${SZ_OUT}" \
+    "Space that would be excluded (simulated): ≥ 1.0G (partial, unmeasured paths: 1)" \
+    "dry-run: simulated size of the paths that would be excluded, as a lower bound (#45)"
+assert_file_lacks_regex "${SZ_OUT}" \
+    'Disk usage total:' \
+    "the old misleading 'Disk usage total' line is gone"
 
 # Cost: one du invocation per distinct existing path — the duplicate big rule
 # and the missing path must not add any walk (#45 review, bloquant).
@@ -1358,6 +1368,20 @@ PATH="${SZ_TM_BIN}:${PATH}"
 # In-process report of precomputed sizes: the smoke-wide SKIP_DU must not hide
 # the very lines asserted below.
 unset TM_EXCLUSIONS_SKIP_DU
+# Both paths were already excluded: the per-status figure comes from the journal
+# written while each path was processed, not from a later walk of the tree.
+# shellcheck disable=SC2034
+SIZE_UNSAFE_NOW=0
+# shellcheck disable=SC2034
+PATH_SIZE_NP="${SZ_ALPHA}"
+# shellcheck disable=SC2034
+PATH_SIZE_KB=100
+excl_track_path "${SZ_ALPHA}" A
+# shellcheck disable=SC2034
+PATH_SIZE_NP="${SZ_BETA}"
+# shellcheck disable=SC2034
+PATH_SIZE_KB=50
+excl_track_path "${SZ_BETA}" A
 TM_EXCLUSIONS_REPORT="${SZ_REPORT}" generate_report > "${SZ_SUMMARY}" 2>&1 || true
 export TM_EXCLUSIONS_SKIP_DU=1
 PATH="${SZ_OLD_PATH}"
@@ -1365,11 +1389,11 @@ assert_true "tree mutation point ran after the total (hostname stub invoked, bet
     test -f "${SZ_HOST_RAN}" -a ! -e "${SZ_BETA}"
 assert_file_contains "${SZ_REPORT}" "Total (sum of du -sk, KiB): 150" \
     "report total is computed before the tree changes (#77 run-3)"
-assert_file_contains "${SZ_REPORT}" "Disk usage total: 150K" \
-    "report carries the formatted cumulative total (#45)"
-assert_file_contains "${SZ_SUMMARY}" "Disk usage total: 150K" \
+assert_file_contains "${SZ_REPORT}" "Excluded on disk (total): 150K" \
+    "report carries the formatted excluded-on-disk total (#45)"
+assert_file_contains "${SZ_SUMMARY}" "Excluded on disk (total): 150K" \
     "interactive summary reuses the precomputed total — report == summary (#77 run-3)"
-assert_file_lacks_regex "${SZ_SUMMARY}" 'Disk usage total: 100K' \
+assert_file_lacks_regex "${SZ_SUMMARY}" 'Excluded on disk \(total\): 100K' \
     "summary never recomputes the total after the tree changes (#77 run-3)"
 rm -rf "${SZ_TM_BIN}"
 
