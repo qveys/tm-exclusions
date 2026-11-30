@@ -860,7 +860,7 @@ else
     printf '%b  FAIL%b ~/.bun.bak should not emit exclusions, got %d\n' "$RED" "$NC" "${BAK_BUN_APPLY}"
 fi
 
-BAK_BUN_PRUNE=$(printf '%s\n' "${BAK_OUT}" | grep -cE "Pruning \(skipping scan of\):.*\.bun\.bak(/|$)" || true)
+BAK_BUN_PRUNE=$(printf '%s\n' "${BAK_OUT}" | grep -cE "PRUNE  .*\.bun\.bak \(scan skipped, not an exclusion\)" || true)
 TESTS_RUN=$((TESTS_RUN + 1))
 if [[ "${BAK_BUN_PRUNE}" -ge 1 ]]; then
     TESTS_PASSED=$((TESTS_PASSED + 1))
@@ -1458,7 +1458,7 @@ assert_exit_code 0 \
         TM_EXCLUSIONS_EXTRA_CONF="${EXTRA_CONF}" \
         bash "$TM_EXCLUSIONS" --verbose --dry-run
 
-assert_output_contains "Pruning" \
+assert_output_contains "PRUNE  ${EXTRA_HOME}/FakeDropbox (scan skipped, not an exclusion)" \
     "TM_EXCLUSIONS_EXTRA_CONF prune rule is applied (prune message emitted)" \
     env HOME="${EXTRA_HOME}" \
         TM_EXCLUSIONS_DEFAULT_CONF="${EXTRA_DEFAULT}" \
@@ -2326,10 +2326,29 @@ assert_file_contains "$BATCH_HOME/report" \
     "saved report retains individual exclusions"
 assert_file_contains "$BATCH_HOME/report" "SKIP  $BATCH_HOME/missing-one (not found)" \
     "saved report retains missing static paths"
-assert_file_contains "$BATCH_HOME/report" "SKIP  $BATCH_HOME/.tool/pruned (" \
+assert_file_contains "$BATCH_HOME/report" "PRUNE  $BATCH_HOME/.tool/pruned (scan skipped, not an exclusion)" \
     "saved report retains one prune decision per zone (#13: nested matches are no longer visited)"
 assert_file_contains "$BATCH_HOME/report" "OK    $BATCH_HOME/already/cache" \
     "saved report retains already-excluded paths"
+assert_eq 2 "$(grep -c '^PRUNE ' "$BATCH_HOME/report")" \
+    "each reached prune zone has one PRUNE detail"
+assert_file_contains "$BATCH_HOME/report" 'Prune zones: 2' \
+    "saved report counts prune zones separately"
+assert_file_contains "$BATCH_HOME/default" 'Prune zones: 2' \
+    "console counts prune zones separately"
+assert_file_contains "$BATCH_HOME/report" 'Skipped: 2' \
+    "prune decisions do not increase Skipped"
+assert_file_contains "$BATCH_HOME/report" '── Prune zones ──' \
+    "prune decisions have their own category"
+# $0 is the awk record, not a shell variable.
+# shellcheck disable=SC2016
+assert_true "PRUNE details stay under their dedicated category" \
+    awk '/^── / {category=$0} /^PRUNE / {if (category != "── Prune zones ──") exit 1}' "$BATCH_HOME/report"
+assert_file_contains "$BATCH_HOME/report" \
+    "prune|$BATCH_HOME/.tool/pruned | skip archived build output" \
+    "prune detail retains the covering rule provenance"
+assert_file_lacks_regex "$BATCH_HOME/report" '^SKIP .*pruned|Pruning \(skipping scan of\):' \
+    "prune decisions no longer use SKIP or the colon-terminated label"
 sed '/^Date:/d' "$BATCH_HOME/report" > "$BATCH_HOME/report-reference"
 
 for BATCH_FLAG in -v --verbose; do
@@ -2341,7 +2360,7 @@ for BATCH_FLAG in -v --verbose; do
         "$BATCH_FLAG restores missing-path lines"
     assert_file_contains "$BATCH_HOME/verbose" "Already excluded: $BATCH_HOME/already/cache" \
         "$BATCH_FLAG restores already-excluded lines"
-    assert_file_contains "$BATCH_HOME/verbose" "Pruning (skipping scan of): $BATCH_HOME/.tool/pruned" \
+    assert_file_contains "$BATCH_HOME/verbose" "PRUNE  $BATCH_HOME/.tool/pruned (scan skipped, not an exclusion)" \
         "$BATCH_FLAG restores individual prune lines (one per zone, #13)"
     assert_file_lacks_regex "$BATCH_HOME/verbose" ' → ' "$BATCH_FLAG emits no grouped lines"
     sed '/^Date:/d' "$BATCH_HOME/report" > "$BATCH_HOME/report-current"
@@ -2351,7 +2370,7 @@ done
 
 batch_run "$BATCH_HOME/quiet" --quiet --dry-run
 assert_file_lacks_regex "$BATCH_HOME/quiet" \
-    '^  (Applying exclusion:|Path not found, skipping:|Pruning \(skipping scan of\):)| → ' \
+    '^  (Applying exclusion:|Path not found, skipping:|PRUNE  )| → ' \
     "quiet output suppresses both progress details and grouped lines"
 sed '/^Date:/d' "$BATCH_HOME/report" > "$BATCH_HOME/report-current"
 assert_true "quiet keeps the same full saved report" \
@@ -2369,6 +2388,13 @@ assert_file_contains "$BATCH_HOME/french" \
     "root summaries are localized in French"
 assert_file_contains "$BATCH_HOME/french" 'Chemins absents : 2 (chemins : -v)' \
     "missing-path summary is localized in French"
+assert_file_contains "$BATCH_HOME/french" "Zones d'élagage : 2" \
+    "prune counter is localized in French"
+assert_file_contains "$BATCH_HOME/report" "── Zones d'élagage ──" \
+    "prune category is localized in French"
+assert_file_contains "$BATCH_HOME/report" \
+    "PRUNE  $BATCH_HOME/.tool/pruned (scan ignoré, aucune exclusion)" \
+    "French PRUNE detail explains that no exclusion is applied"
 batch_run "$BATCH_HOME/audit" --report-only
 assert_file_contains "$BATCH_HOME/audit" \
     "$BATCH_HOME/Git/repo one → Paths not yet excluded (action needed): 2" \
@@ -2399,9 +2425,12 @@ assert_eq 1 "$BATCH_RC" "grouped status failures still exit nonzero"
 assert_file_contains "$BATCH_HOME/errors-err" \
     "Unable to determine Time Machine exclusion status: $BATCH_HOME/already/cache" \
     "grouping keeps actionable errors on stderr"
-# A sibling of the temporary HOME exercises system-path handling on every OS.
+# Siblings of the temporary HOME exercise the handling of paths outside $HOME on
+# every OS. The route follows the write permission (see path_needs_privilege):
+# a read-only directory needs `sudo tmutil … -p`, a writable one does not.
 system_cache="$TEST_HOME/system-cache"
 mkdir -p "$system_cache"
+chmod 555 "$system_cache"
 printf 'path|%s|system cache\n' "$system_cache" >> "$BATCH_HOME/rules"
 for mode in --dry-run --report-only; do
     batch_run "$BATCH_HOME/system-out" "$mode" </dev/null
@@ -2416,11 +2445,201 @@ assert_eq 1 "$BATCH_RC" "system writes without privileges still exit nonzero"
 assert_file_contains "$BATCH_HOME/system-err" \
     "Skipping (non-interactive / no sudo cache) for system path: $system_cache" \
     "grouping keeps system-path skips individually visible"
+assert_file_contains "$BATCH_HOME/report" "BLOCKED " \
+    "a read-only path outside \$HOME stays privilege-blocked"
 # A privilege block is counted as Blocked, not as an Error, yet still fails the run.
 assert_file_contains "$BATCH_HOME/report" 'Errors: 0' \
     "privilege block does not increase the Errors count"
 assert_file_contains "$BATCH_HOME/report" 'Blocked (privileges): 1' \
     "privilege block increases the Blocked count"
+chmod 755 "$system_cache"
+
+# ---- User-writable paths outside $HOME: attribute exclusion, no sudo ----
+echo ""
+echo "--- User-writable paths outside \$HOME ---"
+# The stub records every tmutil call and keeps an exclusion state in files:
+# "<path>" in $WR_STATE/attr for the extended attribute, in $WR_STATE/fixed for
+# a fixed-path (-p) exclusion. The -p calls fail unless WR_ROOT=1, which only
+# the sudo stub sets — as the real tmutil does without root. Like the real
+# tmutil, isexcluded answers [Excluded] below an excluded directory. Setting the
+# attribute fails on the path named by WR_ATTR_FAIL.
+WR_HOME="$TEST_HOME/wr-home"
+WR_BIN="$TEST_HOME/wr-bin"
+WR_STATE="$TEST_HOME/wr-state"
+WR_OUT="$TEST_HOME/wr-outside"
+mkdir -p "$WR_HOME/.config/tm_exclusions" "$WR_BIN" "$WR_STATE" \
+    "$WR_OUT/writable" "$WR_OUT/readonly" "$WR_OUT/legacy" \
+    "$WR_OUT/tree/child" "$WR_OUT/noattr"
+: > "$WR_HOME/.config/tm_exclusions/custom.conf"
+: > "$WR_STATE/attr"; : > "$WR_STATE/fixed"; : > "$WR_STATE/calls"
+cat > "$WR_BIN/tmutil" <<'STUB'
+#!/bin/sh
+printf '%s%s\n' "${WR_ROOT:+sudo }" "$*" >> "$WR_STATE/calls"
+drop() { grep -vxF -- "$2" "$1" > "$1.tmp"; mv "$1.tmp" "$1"; }
+case "$1" in
+    isexcluded)
+        state='[Included]'
+        p="$2"
+        while :; do
+            if grep -qxF -- "$p" "$WR_STATE/attr" || grep -qxF -- "$p" "$WR_STATE/fixed"; then
+                state='[Excluded]'
+                break
+            fi
+            [ "$p" != / ] || break
+            p="$(dirname "$p")"
+        done
+        printf '%s %s\n' "$state" "$2" ;;
+    addexclusion)
+        if [ "$2" = -p ]; then
+            [ "${WR_ROOT:-0}" = 1 ] || exit 1
+            printf '%s\n' "$3" >> "$WR_STATE/fixed"
+        else
+            [ "$2" != "${WR_ATTR_FAIL:-}" ] || exit 1
+            printf '%s\n' "$2" >> "$WR_STATE/attr"
+        fi ;;
+    removeexclusion)
+        if [ "$2" = -p ]; then
+            [ "${WR_ROOT:-0}" = 1 ] || exit 1
+            drop "$WR_STATE/fixed" "$3"
+        else
+            drop "$WR_STATE/attr" "$2"
+        fi ;;
+esac
+exit 0
+STUB
+# WR_SUDO=1: passwordless sudo is available. Default: sudo needs a password.
+# WR_SUDO and WR_ATTR_FAIL are set as a prefix of one wr_run call.
+cat > "$WR_BIN/sudo" <<'STUB'
+#!/bin/sh
+printf 'sudo %s\n' "$*" >> "$WR_STATE/sudo-calls"
+[ "${WR_SUDO:-0}" = 1 ] || exit 1
+case "$1" in
+    -n|-v) exit 0 ;;
+    tmutil) shift; WR_ROOT=1 exec tmutil "$@" ;;
+    *) exit 1 ;;
+esac
+STUB
+chmod +x "$WR_BIN/"*
+printf 'path|%s|writable outside home\n' "$WR_OUT/writable" > "$WR_HOME/rules"
+WR_ENV=(env HOME="$WR_HOME" PATH="$WR_BIN:$PATH" WR_STATE="$WR_STATE"
+    TM_EXCLUSIONS_DEFAULT_CONF="$WR_HOME/rules"
+    TM_EXCLUSIONS_REPORT="$WR_HOME/report" TM_EXCLUSIONS_SKIP_DU=1)
+wr_run() {
+    WR_RC=0
+    "${WR_ENV[@]}" bash "$TM_EXCLUSIONS" "$@" < /dev/null \
+        > "$WR_HOME/out" 2> "$WR_HOME/err" || WR_RC=$?
+}
+
+# Root can write everywhere, so `-w` cannot route there: root keeps the
+# fixed-path route (see path_needs_privilege) and these cases do not apply.
+if [[ "${EUID}" -eq 0 ]]; then
+    test_skip root "user-writable routing outside \$HOME: every path is writable for root"
+else
+    wr_run
+    assert_eq 0 "$WR_RC" "writable path outside \$HOME is excluded without privileges (exit 0)"
+    assert_file_contains "$WR_HOME/report" "ADD   $WR_OUT/writable" \
+        "writable path outside \$HOME is reported as added"
+    assert_file_contains "$WR_STATE/calls" "addexclusion $WR_OUT/writable" \
+        "writable path outside \$HOME uses plain tmutil addexclusion"
+    assert_file_lacks_regex "$WR_STATE/calls" 'addexclusion -p' \
+        "writable path outside \$HOME never uses the fixed-path flag"
+    assert_true "writable path outside \$HOME never invokes sudo" \
+        test ! -e "$WR_STATE/sudo-calls"
+
+    wr_run
+    assert_eq 0 "$WR_RC" "second run on an attribute exclusion exits 0"
+    assert_file_contains "$WR_HOME/report" "OK    $WR_OUT/writable (already excluded)" \
+        "attribute exclusion outside \$HOME is recognized as already excluded"
+
+    wr_run --uninstall
+    assert_eq 0 "$WR_RC" "uninstall of an attribute exclusion outside \$HOME exits 0"
+    assert_file_contains "$WR_HOME/report" "REMOVE $WR_OUT/writable" \
+        "uninstall removes the attribute exclusion outside \$HOME"
+    assert_file_contains "$WR_STATE/calls" "removeexclusion $WR_OUT/writable" \
+        "uninstall uses plain tmutil removeexclusion on a writable path"
+    assert_true "uninstall of an attribute exclusion never invokes sudo" \
+        test ! -e "$WR_STATE/sudo-calls"
+    assert_true "attribute exclusion is gone after uninstall" test ! -s "$WR_STATE/attr"
+
+    # Legacy: a fixed-path exclusion set with `sudo … -p` by an older version on
+    # a path the user can write. Both kinds read as [Excluded].
+    printf 'path|%s|legacy fixed-path exclusion\n' "$WR_OUT/legacy" > "$WR_HOME/rules"
+    printf '%s\n' "$WR_OUT/legacy" > "$WR_STATE/fixed"
+    wr_run
+    assert_file_contains "$WR_HOME/report" "OK    $WR_OUT/legacy (already excluded)" \
+        "fixed-path exclusion is recognized as already excluded"
+    wr_run --uninstall
+    assert_eq 1 "$WR_RC" "legacy fixed-path removal without sudo exits nonzero"
+    assert_file_contains "$WR_HOME/report" "BLOCKED " \
+        "legacy fixed-path removal without sudo is privilege-blocked, not silently kept"
+    assert_file_contains "$WR_STATE/fixed" "$WR_OUT/legacy" \
+        "legacy fixed-path exclusion is untouched without sudo"
+    rm -f "$WR_STATE/sudo-calls"
+    WR_SUDO=1 wr_run --uninstall
+    assert_eq 0 "$WR_RC" "legacy fixed-path removal with sudo exits 0"
+    assert_file_contains "$WR_HOME/report" "REMOVE $WR_OUT/legacy" \
+        "uninstall still removes a legacy fixed-path exclusion"
+    assert_file_contains "$WR_STATE/calls" "sudo removeexclusion -p $WR_OUT/legacy" \
+        "legacy fixed-path exclusion is removed with sudo tmutil removeexclusion -p"
+    assert_true "legacy fixed-path exclusion is gone after uninstall" test ! -s "$WR_STATE/fixed"
+
+    # A path the user cannot write keeps the privileged route in both modes.
+    chmod 555 "$WR_OUT/readonly"
+    printf 'path|%s|read-only outside home\n' "$WR_OUT/readonly" > "$WR_HOME/rules"
+    : > "$WR_STATE/calls"
+    WR_SUDO=1 wr_run
+    assert_eq 0 "$WR_RC" "read-only path outside \$HOME is excluded when sudo is available"
+    assert_file_contains "$WR_STATE/calls" "sudo addexclusion -p $WR_OUT/readonly" \
+        "read-only path outside \$HOME still uses sudo tmutil addexclusion -p"
+    WR_SUDO=1 wr_run --uninstall
+    assert_eq 0 "$WR_RC" "read-only path outside \$HOME is removed when sudo is available"
+    assert_file_contains "$WR_STATE/calls" "sudo removeexclusion -p $WR_OUT/readonly" \
+        "read-only path outside \$HOME still uses sudo tmutil removeexclusion -p"
+    chmod 755 "$WR_OUT/readonly"
+
+    # Inherited status: only the parent carries the attribute, and the child
+    # rule comes first. The child still reads [Excluded] after its own attribute
+    # removal; that says nothing about a fixed-path exclusion, so no sudo.
+    printf 'path|%s|child of an excluded directory\npath|%s|excluded directory\n' \
+        "$WR_OUT/tree/child" "$WR_OUT/tree" > "$WR_HOME/rules"
+    printf '%s\n' "$WR_OUT/tree" > "$WR_STATE/attr"
+    : > "$WR_STATE/fixed"; : > "$WR_STATE/calls"; rm -f "$WR_STATE/sudo-calls"
+    wr_run --uninstall
+    assert_eq 0 "$WR_RC" "uninstall of a child below an excluded parent exits 0"
+    assert_true "inherited exclusion status never invokes sudo" \
+        test ! -e "$WR_STATE/sudo-calls"
+    assert_file_lacks_regex "$WR_HOME/report" '^BLOCKED ' \
+        "inherited exclusion status is not privilege-blocked"
+    assert_file_contains "$WR_HOME/report" 'Blocked (privileges): 0' \
+        "inherited exclusion status leaves the Blocked count at 0"
+    assert_file_contains "$WR_HOME/report" "REMOVE $WR_OUT/tree " \
+        "the excluded parent itself is removed"
+    assert_true "parent attribute is gone after uninstall" test ! -s "$WR_STATE/attr"
+
+    # The attribute cannot be set on a path that `-w` reports writable (ACL,
+    # SIP): the fixed-path route is the fallback, privilege-blocked without sudo.
+    printf 'path|%s|writable but attribute refused\n' "$WR_OUT/noattr" > "$WR_HOME/rules"
+    : > "$WR_STATE/calls"
+    WR_ATTR_FAIL="$WR_OUT/noattr" wr_run
+    assert_eq 1 "$WR_RC" "refused attribute without sudo exits nonzero"
+    assert_file_contains "$WR_HOME/report" "BLOCKED " \
+        "refused attribute without sudo is privilege-blocked"
+    assert_file_contains "$WR_HOME/report" 'Errors: 0' \
+        "refused attribute without sudo is not counted as an error"
+    assert_true "refused attribute without sudo sets no exclusion" \
+        test ! -s "$WR_STATE/attr" -a ! -s "$WR_STATE/fixed"
+    WR_SUDO=1 WR_ATTR_FAIL="$WR_OUT/noattr" wr_run
+    assert_eq 0 "$WR_RC" "refused attribute with sudo exits 0"
+    assert_file_contains "$WR_HOME/report" "ADD   $WR_OUT/noattr" \
+        "refused attribute falls back to an added exclusion"
+    assert_file_contains "$WR_STATE/calls" "sudo addexclusion -p $WR_OUT/noattr" \
+        "refused attribute falls back to sudo tmutil addexclusion -p"
+    WR_SUDO=1 wr_run --uninstall
+    assert_eq 0 "$WR_RC" "uninstall after the fallback exits 0"
+    assert_file_contains "$WR_STATE/calls" "sudo removeexclusion -p $WR_OUT/noattr" \
+        "uninstall removes the fallback fixed-path exclusion"
+    assert_true "fallback exclusion is gone after uninstall" test ! -s "$WR_STATE/fixed"
+fi
 
 # ---- Pattern matches in application bundles ----
 echo "--- Application bundle matches ---"

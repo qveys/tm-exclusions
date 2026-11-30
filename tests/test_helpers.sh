@@ -20,6 +20,7 @@ TM_EXCLUSIONS="${SCRIPT_DIR}/tm_exclusions.sh"
 TESTS_RUN=0
 TESTS_PASSED=0
 TESTS_FAILED=0
+TESTS_SKIPPED=0
 
 # Colors (if terminal supports them)
 if [[ -t 1 ]]; then
@@ -117,6 +118,15 @@ require_functions() {
     done
 }
 
+# Record a block of assertions that cannot run in this environment (for example
+# permission checks as root). The line is printed where the block would run and
+# the count appears in the summary, so a skip is never silent.
+# Usage: test_skip <reason> <description>
+test_skip() {
+    TESTS_SKIPPED=$((TESTS_SKIPPED + 1))
+    printf "${YELLOW}  SKIP${NC} (%s) %s\n" "$1" "$2"
+}
+
 # Print test summary and exit with appropriate code. A suite that ran no
 # assertion proves nothing, so it fails.
 test_summary() {
@@ -124,6 +134,9 @@ test_summary() {
     echo "========================================"
     printf "Tests run: %d  Passed: ${GREEN}%d${NC}  Failed: ${RED}%d${NC}\n" \
         "$TESTS_RUN" "$TESTS_PASSED" "$TESTS_FAILED"
+    if [[ "${TESTS_SKIPPED}" -gt 0 ]]; then
+        printf "Skipped blocks: ${YELLOW}%d${NC} (see the SKIP lines above)\n" "$TESTS_SKIPPED"
+    fi
     echo "========================================"
 
     if [[ "${TESTS_RUN}" -eq 0 ]]; then

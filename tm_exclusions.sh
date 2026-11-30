@@ -50,6 +50,7 @@ TOTAL_CHECKED=0
 TOTAL_EXCLUDED=0
 TOTAL_ALREADY=0
 TOTAL_SKIPPED=0
+TOTAL_PRUNED=0
 TOTAL_ERRORS=0
 TOTAL_REMOVED=0
 TOTAL_BLOCKED=0
@@ -457,6 +458,7 @@ ui_summary() {
     printf '  %s%s %s%s\n' "$UI_GREEN" "$1" "$TOTAL_EXCLUDED" "$UI_RESET"
     printf '  %s %s\n' "$MSG_REPORT_ALREADY" "$TOTAL_ALREADY"
     printf '\n  %s%s %s%s\n' "$UI_DIM" "$MSG_REPORT_SKIPPED" "$TOTAL_SKIPPED" "$UI_RESET"
+    printf '  %s %s\n' "$MSG_REPORT_PRUNED" "$TOTAL_PRUNED"
     printf '  %s %s\n' "$MSG_REPORT_NOT_FOUND" "$TOTAL_NOT_FOUND"
     printf '  %s %s\n' "$MSG_REPORT_ERRORS" "$TOTAL_ERRORS"
     printf '  %s %s\n' "$MSG_REPORT_BLOCKED" "$TOTAL_BLOCKED"
@@ -1715,26 +1717,42 @@ on_signal() {
     kill -s "$sig" "$$"
 }
 
+# True when a Time Machine mutation on this path needs `sudo tmutil … -p` (a
+# fixed-path exclusion). The route follows the write permission, not the
+# location: a path under $HOME, or one outside it that the user can write
+# (/opt/homebrew/Cellar on Apple Silicon), takes the extended-attribute
+# exclusion of plain `tmutil addexclusion`, with no sudo. `-w` is always true
+# for root, so it tells nothing there: root keeps the fixed-path route outside
+# $HOME. A path that no longer exists is not writable either, which keeps
+# `--uninstall --force` on the fixed-path removal (an attribute needs the item).
+path_needs_privilege() {
+    local path="$1"
+    path_under_home "$path" && return 1
+    [[ "${EUID}" -ne 0 && -w "$path" ]] && return 1
+    return 0
+}
+
 # Refresh sudo timestamp once before privileged tmutil calls (TTY may prompt)
 sudo_prepare_for_path() {
     local path="$1"
-    if path_under_home "$path"; then
+    if ! path_needs_privilege "$path"; then
         return 0
     fi
     if [[ "${HAS_TMUTIL}" -eq 0 ]]; then
         return 0
     fi
+    sudo_refresh
+}
+
+# Start the keepalive and refresh the sudo timestamp (TTY may prompt).
+sudo_refresh() {
     sudo_keepalive_start
     sudo -v 2>/dev/null || true
 }
 
-# Paths outside $HOME need sudo + tmutil -p; skip when non-interactive and no cached sudo (CI / smoke).
-privileged_tmutil_ok() {
-    local path="$1"
-    path_under_home "$path" && return 0
-    if [[ "${HAS_TMUTIL}" -eq 0 ]]; then
-        return 0
-    fi
+# True when sudo can run without blocking: cached/passwordless credentials, or a
+# TTY to prompt on. False in non-interactive runs without them (CI / smoke).
+sudo_usable() {
     if sudo -n true 2>/dev/null; then
         return 0
     fi
@@ -1744,11 +1762,21 @@ privileged_tmutil_ok() {
     return 1
 }
 
+# Privileged paths need sudo + tmutil -p; skip when non-interactive and no cached sudo (CI / smoke).
+privileged_tmutil_ok() {
+    local path="$1"
+    path_needs_privilege "$path" || return 0
+    if [[ "${HAS_TMUTIL}" -eq 0 ]]; then
+        return 0
+    fi
+    sudo_usable
+}
+
 # True when we would need sudo+tmutil for this path but cannot (non-interactive smoke/CI).
 cannot_privileged_tmutil() {
     local path="$1"
     [[ "${HAS_TMUTIL}" -eq 1 ]] || return 1
-    path_under_home "$path" && return 1
+    path_needs_privilege "$path" || return 1
     privileged_tmutil_ok "$path" && return 1
     return 0
 }
@@ -2029,6 +2057,20 @@ status_prefetch_reset() {
     return 0
 }
 
+# Read one status from tmutil, never from STATUS_CACHE: 0 = excluded,
+# 1 = included, 2 = unknown. `tmutil isexcluded` answers [Excluded] for both
+# kinds of exclusion (the extended attribute on the item and the fixed-path
+# entry set with `-p`), so callers need no per-kind lookup.
+tm_read_status() {
+    local path="$1" result=""
+    result="$(tmutil isexcluded "$path" 2>/dev/null)" || return 2
+    case "$result" in
+        "[Excluded]"[[:blank:]]*) return 0 ;;
+        "[Included]"[[:blank:]]*) return 1 ;;
+        *) return 2 ;;
+    esac
+}
+
 tm_is_excluded() {
     local path="$1" cached=""
     if [[ -n "${STATUS_CACHE:-}" && -s "${STATUS_CACHE}" ]]; then
@@ -2040,51 +2082,81 @@ tm_is_excluded() {
         esac
     fi
     if [[ "${HAS_TMUTIL}" -eq 1 ]]; then
-        local result=""
-        result="$(tmutil isexcluded "$path" 2>/dev/null)" || return 2
-        case "$result" in
-            "[Excluded]"[[:blank:]]*) return 0 ;;
-            "[Included]"[[:blank:]]*) return 1 ;;
-            *) return 2 ;;
-        esac
+        tm_read_status "$path"
     else
         # Simulation: never excluded
         return 1
     fi
 }
 
-# Leave stderr in process_path's add_stderr and preserve stdout and status.
+# True when an ancestor of the path is excluded. `tmutil isexcluded` answers
+# [Excluded] for every item below an excluded directory, so one read of the
+# parent covers the whole chain.
+tm_parent_excluded() {
+    local path="${1%/}" parent=""
+    parent="$(dirname "$path")"
+    [[ -n "$parent" && "$parent" != "$path" ]] || return 1
+    tm_read_status "$parent"
+}
+
+# Returns 0 when the exclusion is added, 1 on failure, 3 when the addition
+# needs sudo and sudo cannot run without blocking. Each tmutil call leaves its
+# stderr in process_path's add_stderr (stdout and status are preserved); when
+# the fixed-path fallback runs, its message replaces the first call's.
 tm_add_exclusion() {
     local path="$1"
-    if [[ "${HAS_TMUTIL}" -eq 0 ]]; then
+    add_stderr=""
+    if [[ "${HAS_TMUTIL}" -eq 1 ]]; then
+        if ! path_needs_privilege "$path"; then
+            trace_event TMUTIL "addexclusion $path"
+            { add_stderr="$(tmutil addexclusion "$path" 2>&1 >&3)"; } 3>&1 && return 0
+            path_under_home "$path" && return 1
+            # Writable by `-w`, yet the attribute cannot be set (ACL, SIP, an
+            # admin-group quirk): fall back to the fixed-path route.
+            sudo_usable || return 3
+            sudo_refresh
+        else
+            if ! privileged_tmutil_ok "$path"; then
+                return 3
+            fi
+            sudo_prepare_for_path "$path"
+        fi
+        trace_event TMUTIL "sudo addexclusion -p $path"
+        { add_stderr="$(sudo tmutil addexclusion -p "$path" 2>&1 >&3)"; } 3>&1
+    else
         trace_event TMUTIL "addexclusion $path (simulated)"
         return 0
     fi
-
-    local -a tmutil_cmd
-    if path_under_home "$path"; then
-        trace_event TMUTIL "addexclusion $path"
-        tmutil_cmd=(tmutil addexclusion)
-    else
-        if ! privileged_tmutil_ok "$path"; then
-            return 1
-        fi
-        sudo_prepare_for_path "$path"
-        trace_event TMUTIL "sudo addexclusion -p $path"
-        tmutil_cmd=(sudo tmutil addexclusion -p)
-    fi
-    { add_stderr="$("${tmutil_cmd[@]}" "$path" 2>&1 >&3)"; } 3>&1
 }
 
+# Returns 0 when the exclusion is removed, 1 on failure, 3 when the removal
+# needs sudo and sudo cannot run without blocking.
 tm_remove_exclusion() {
-    local path="$1"
+    local path="$1" rc=0
     if [[ "${HAS_TMUTIL}" -eq 1 ]]; then
         if path_under_home "$path"; then
             trace_event TMUTIL "removeexclusion $path"
             tmutil removeexclusion "$path" 2>/dev/null
+        elif ! path_needs_privilege "$path"; then
+            # User-writable path outside $HOME: drop the attribute without sudo.
+            trace_event TMUTIL "removeexclusion $path"
+            tmutil removeexclusion "$path" 2>/dev/null || rc=$?
+            # Still excluded with no excluded ancestor: a fixed-path exclusion
+            # set with `sudo … -p` (by a version that routed every path outside
+            # $HOME there, or by the fallback of tm_add_exclusion) is left, and
+            # only the privileged removal clears it. Below an excluded ancestor
+            # the status is inherited and says nothing about this path: no sudo.
+            if tm_read_status "$path" && ! tm_parent_excluded "$path"; then
+                sudo_usable || return 3
+                sudo_refresh
+                trace_event TMUTIL "sudo removeexclusion -p $path"
+                sudo tmutil removeexclusion -p "$path" 2>/dev/null
+                return $?
+            fi
+            return "$rc"
         else
             if ! privileged_tmutil_ok "$path"; then
-                return 1
+                return 3
             fi
             sudo_prepare_for_path "$path"
             trace_event TMUTIL "sudo removeexclusion -p $path"
@@ -2235,6 +2307,8 @@ ${entry_target}"
                 # Keep literal names for find -path; directory separators at
                 # the end do not change the zone, including the root itself.
                 while [[ "$entry_target" == ?*/ ]]; do entry_target="${entry_target%/}"; done
+                CONF_RULES="${CONF_RULES}prune|${entry_target}|${RULE_CATEGORY}|${RULE_CONTEXT}
+"
                 if [[ -z "${CONF_PRUNES}" ]]; then
                     CONF_PRUNES="${entry_target}"
                 else
@@ -2609,7 +2683,7 @@ EOF
 
 # One decision path for static rules, dynamic matches and discovered paths.
 process_path() {
-    local path="$1" status size_col="" add_stderr=""
+    local path="$1" status size_col="" tm_rc=0 add_stderr=""
     TOTAL_CHECKED=$((TOTAL_CHECKED + 1))
     if keep_blocks "$path"; then
         TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
@@ -2665,14 +2739,21 @@ process_path() {
         elif cannot_privileged_tmutil "$path"; then
             record_blocked "$MSG_SKIP_PRIVILEGED $path"
             trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
-        elif tm_remove_exclusion "$path"; then
-            TOTAL_REMOVED=$((TOTAL_REMOVED + 1))
-            log_path_result remove "$path" "  $MSG_REMOVING $(path_suffix "$size_col" "$path")"
-            add_report_line "REMOVE $path"
-            trace_event REMOVE "$path"
         else
-            record_error "$MSG_REMOVE_FAILED $path"
-            trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
+            if tm_remove_exclusion "$path"; then tm_rc=0; else tm_rc=$?; fi
+            if [[ "$tm_rc" -eq 0 ]]; then
+                TOTAL_REMOVED=$((TOTAL_REMOVED + 1))
+                log_path_result remove "$path" "  $MSG_REMOVING $(path_suffix "$size_col" "$path")"
+                add_report_line "REMOVE $path"
+                trace_event REMOVE "$path"
+            elif [[ "$tm_rc" -eq 3 ]]; then
+                # A leftover fixed-path exclusion on a user-writable path.
+                record_blocked "$MSG_SKIP_PRIVILEGED $path"
+                trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
+            else
+                record_error "$MSG_REMOVE_FAILED $path"
+                trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
+            fi
         fi
     elif [[ "$status" -eq 0 ]]; then
         TOTAL_ALREADY=$((TOTAL_ALREADY + 1))
@@ -2694,25 +2775,33 @@ process_path() {
     elif cannot_privileged_tmutil "$path"; then
         record_blocked "$MSG_SKIP_PRIVILEGED $path"
         trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
-    elif tm_add_exclusion "$path"; then
-        TOTAL_EXCLUDED=$((TOTAL_EXCLUDED + 1))
-        excl_track_path "$path"
-        log_path_result apply "$path" "  $MSG_APPLYING $(path_suffix "$size_col" "$path")"
-        add_report_line "ADD   $path"
-        trace_event ADD "$path"
     else
-        # One printable line: control bytes (CR, LF, ESC, tab...) become a
-        # space, runs collapse, and a long diagnostic is cut. High bytes stay,
-        # so UTF-8 text survives.
-        add_stderr="$(printf '%s' "$add_stderr" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
-        add_stderr="${add_stderr# }"
-        add_stderr="${add_stderr% }"
-        if [[ "${#add_stderr}" -gt 200 ]]; then
-            add_stderr="${add_stderr:0:200}..."
+        if tm_add_exclusion "$path"; then tm_rc=0; else tm_rc=$?; fi
+        if [[ "$tm_rc" -eq 0 ]]; then
+            TOTAL_EXCLUDED=$((TOTAL_EXCLUDED + 1))
+            excl_track_path "$path"
+            log_path_result apply "$path" "  $MSG_APPLYING $(path_suffix "$size_col" "$path")"
+            add_report_line "ADD   $path"
+            trace_event ADD "$path"
+        elif [[ "$tm_rc" -eq 3 ]]; then
+            # The attribute could not be set on a user-writable path and the
+            # fixed-path fallback needs sudo.
+            record_blocked "$MSG_SKIP_PRIVILEGED $path"
+            trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
+        else
+            # One printable line: control bytes (CR, LF, ESC, tab...) become a
+            # space, runs collapse, and a long diagnostic is cut. High bytes
+            # stay, so UTF-8 text survives.
+            add_stderr="$(printf '%s' "$add_stderr" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
+            add_stderr="${add_stderr# }"
+            add_stderr="${add_stderr% }"
+            if [[ "${#add_stderr}" -gt 200 ]]; then
+                add_stderr="${add_stderr:0:200}..."
+            fi
+            local failure="$MSG_ADD_FAILED $path${add_stderr:+ ($add_stderr)}"
+            record_error "$failure"
+            trace_event ERROR "$failure"
         fi
-        local failure="$MSG_ADD_FAILED $path${add_stderr:+ ($add_stderr)}"
-        record_error "$failure"
-        trace_event ERROR "$failure"
     fi
 }
 
@@ -2742,6 +2831,27 @@ is_pruned() {
 ${CONF_PRUNES}
 EOF
     return 1
+}
+
+# Prune decisions are scan results, separate from skipped exclusion checks.
+# Look up the covering explicit rule (also for the full-traversal fallback).
+# Auto-derived .bak/.old zones have no explicit config provenance.
+record_prune() {
+    local path="$1" type target category context
+    RULE_CONTEXT=""
+    RULE_CATEGORY="$MSG_CATEGORY_PRUNE"
+    while IFS='|' read -r type target category context; do
+        if [[ "$type" = prune ]] && path_under "$path" "$target"; then
+            RULE_CONTEXT="$context"
+            break
+        fi
+    done <<EOF
+${CONF_RULES}
+EOF
+    TOTAL_PRUNED=$((TOTAL_PRUNED + 1))
+    log_path_result prune "$path" "  PRUNE  $path ($MSG_PRUNE_SKIP)"
+    add_report_line "PRUNE  $path ($MSG_PRUNE_SKIP)"
+    trace_event PRUNE "$path"
 }
 
 # Returns 0 if $1 is the same as $2 or a descendant of $2.
@@ -3146,10 +3256,7 @@ EOF
         fi
 
         if [[ "$pattern_index" = "$prune_marker" ]]; then
-            set_rule_context prune "$found_dir"
-            log_path_result prune "$found_dir" "  ${MSG_PRUNE_SKIP} ${found_dir}"
-            add_report_line "SKIP  $found_dir ($MSG_PRUNE_SKIP)"
-            trace_event PRUNE "$found_dir"
+            record_prune "$found_dir"
             continue
         fi
 
@@ -3170,9 +3277,7 @@ EOF
 
         # Skip if a config-level prune zone covers this path.
         if is_pruned "$found_dir"; then
-            log_path_result prune "$found_dir" "  ${MSG_PRUNE_SKIP} ${found_dir}"
-            add_report_line "SKIP  $found_dir ($MSG_PRUNE_SKIP)"
-            trace_event PRUNE "$found_dir"
+            record_prune "$found_dir"
             continue
         fi
 
@@ -3951,6 +4056,7 @@ ${MSG_REPORT_CHECKED} ${TOTAL_CHECKED}
 ${excluded_label} ${TOTAL_EXCLUDED}
 ${MSG_REPORT_ALREADY} ${TOTAL_ALREADY}
 ${MSG_REPORT_SKIPPED} ${TOTAL_SKIPPED}
+${MSG_REPORT_PRUNED} ${TOTAL_PRUNED}
 ${MSG_REPORT_ERRORS} ${TOTAL_ERRORS}
 ${MSG_REPORT_BLOCKED} ${TOTAL_BLOCKED}
 ${MSG_REPORT_NOT_FOUND} ${TOTAL_NOT_FOUND}${size_total_line}"

@@ -107,7 +107,10 @@ Pipes, redirected output, `TERM=dumb` and `NO_COLOR=1` use the same compact
 output without decorations or progress updates; `--verbose` restores the full
 plain report in these runs. `--quiet` keeps its existing behavior: no status
 lines, but the full report on stdout. Saved reports retain every exclusion,
-prune decision and missing path, regardless of verbosity. Saved reports and
+prune decision and missing path, regardless of verbosity. Prune decisions use
+`PRUNE  <path> (scan skipped, not an exclusion)` under their own **Prune zones**
+category. The report and console count them as **Prune zones:** separately from
+**Skipped:**; pruning does not create a Time Machine exclusion. Saved reports and
 debug logs always remain plain text. No extra dependencies are required.
 
 ## 🖥️ Two-pane tmux interface (`--tmux`)
@@ -121,7 +124,7 @@ the run ends.
 
 Each trace line reads `[ 12s] TOKEN detail`: the elapsed seconds, a report token
 (`ADD`, `OK`, `SKIP`, `NEED`, `WOULD`, `REMOVE`, `WOULD_REMOVE`, `KEEP`,
-`BLOCKED`, `ERROR`), a scan event (`SCAN`, `STAGE`, `MATCH`, `PRUNE`, `TMUTIL`)
+`PRUNE`, `BLOCKED`, `ERROR`), a scan event (`SCAN`, `STAGE`, `MATCH`, `TMUTIL`)
 and the event detail. `--trace` adds one `WALK` line per directory the scan
 visits, in order, with the same path-based prune layers as the work scan: each
 prune boundary the walk reaches (a prune zone or a known static exclusion) is
@@ -171,7 +174,7 @@ tm-exclusions --tmux --dry-run
 |---|---|---|
 | 📦 | **Built-in rules** | 100+ active rules across the built-in categories, plus opt-in examples (Node.js, Python, Rust, Java, Xcode, AI/LLM, Docker, Homebrew, …) |
 | 🔍 | **Dynamic scan** | Recursively finds `node_modules`, `.venv`, `__pycache__`, tool-specific build caches |
-| 🔒 | **Dual tmutil strategy** | User paths via `tmutil addexclusion`; system paths via `sudo tmutil ... -p` |
+| 🔒 | **Dual tmutil strategy** | User-writable paths via `tmutil addexclusion` (no sudo, also outside `$HOME`); other system paths via `sudo tmutil ... -p` |
 | 🌍 | **Multilingual** | French / English (auto-detected from `$LANG`) |
 | 📊 | **Rich report** | Saved report with counters/details (+ optional inventory and desktop copy) |
 | 📏 | **Per-path sizes** | Formatted `du -sk` size next to each path with `--verbose` (`-` if missing/unreadable), plus a cumulative total |
@@ -217,7 +220,7 @@ tm-exclusions --lang en      # 🇬🇧 Force English
 
 ## 🏗️ How It Works
 
-Config files are loaded, merged, then applied via a dual `tmutil` strategy (user paths under `$HOME`, fixed-path for system paths). Dynamic scan uses a single `find "$HOME" -maxdepth 6 -type d \( -name <p1> -o -name <p2> … \)` pass covering every configured pattern at once, and the traversal is pruned in three layers (configured `prune` zones, known static `path` exclusions, and the inside of already-matched directories) so those trees are never walked; results are identical to a full traversal. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full flowchart and details.
+Config files are loaded, merged, then applied via a dual `tmutil` strategy (attribute exclusion for paths the user can write, under `$HOME` or not; fixed-path with sudo for the other system paths). Dynamic scan uses a single `find "$HOME" -maxdepth 6 -type d \( -name <p1> -o -name <p2> … \)` pass covering every configured pattern at once, and the traversal is pruned in three layers (configured `prune` zones, known static `path` exclusions, and the inside of already-matched directories) so those trees are never walked; results are identical to a full traversal. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full flowchart and details.
 
 > 💡 Most exclusions won't appear in System Settings → Time Machine. They're still active — verify with `tmutil isexcluded ~/Library/Caches`
 
@@ -549,7 +552,7 @@ launchctl load ~/Library/LaunchAgents/com.tm-exclusions.weekly.plist
 |---|---|
 | 🍎 macOS | Any version with Time Machine |
 | 🐚 Bash | 3.2+ (macOS stock) |
-| 🔑 sudo | Optional — for system path exclusions |
+| 🔑 sudo | Optional — only for system paths the user cannot write |
 
 ---
 
@@ -572,6 +575,7 @@ launchctl load ~/Library/LaunchAgents/com.tm-exclusions.weekly.plist
 
 ## 🔎 Current behavior notes
 
+- Paths outside `$HOME` that the user can write (for example `/opt/homebrew/Cellar` and `/opt/homebrew/Caskroom`) are excluded like user paths, with `tmutil addexclusion` and no sudo. Only paths the user cannot write (for example `/private/var/folders`) need `sudo tmutil addexclusion -p`. If the attribute cannot be set on such a path (ACL, SIP), the run falls back to `sudo tmutil addexclusion -p`, privilege-blocked without sudo. `--uninstall` follows the same rule, and still removes a fixed-path exclusion that an older version set with sudo on a now user-writable path (with sudo; privilege-blocked without it). A path that is only excluded through an excluded parent directory never needs sudo.
 - Status checks, including dry-run and report-only, read system paths with unprivileged `tmutil isexcluded`. In non-interactive runs without cached/passwordless sudo (`sudo -n`), each required system-path change is recorded as a privilege-blocked entry in the report and counted under `Blocked (privileges)` (separately from `Errors`), so the run exits non-zero (see [Results and exit codes](#results-and-exit-codes)). No blocking prompt is ever shown. Privileged exclusions such as `/private/var/folders` use `sudo tmutil addexclusion -p` when credentials are available.
 - Report disk-usage uses `du -sk` and ignores permission-denied children, so partially-readable trees like `/private/var/folders` cannot abort a run under `set -euo pipefail`.
 - Verbose runs show a right-aligned, human-readable size (e.g. `1.0G`) next to each processed path; missing or unreadable paths show `-` without failing, and the summary/report gain a cumulative `Disk usage total:` line. Each path is measured once (`du -sk`) and the report reuses that measurement, so trees are never walked twice. `--quiet` adds no per-path lines; `TM_EXCLUSIONS_SKIP_DU=1` disables the size column as well.

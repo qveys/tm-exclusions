@@ -87,7 +87,7 @@ The scan used to filter after discovery: `find` walked every directory under `$H
 
 Paths containing newlines are pruned before discovery output reaches the line-based classifier.
 
-- **Layer 1** prints each zone root once before pruning it; the scan reports one `Pruning (skipping scan of):` entry per zone root (and the grouped `Pruned:` counter counts zones). Before #13 it reported one entry per nested match, which the traversal no longer visits. The zone is still never excluded from Time Machine.
+- **Layer 1** prints each zone root once before pruning it; the scan reports one `PRUNE  <path> (scan skipped, not an exclusion)` entry per zone root (and the `Prune zones:` counter counts zones). Before #13 it reported one entry per nested match, which the traversal no longer visits. The zone is still never excluded from Time Machine.
 - **Layer 2** reuses the kept-file seed of the prefix-prune (#23): a static path seeded there already covers all of its descendants, so descending adds nothing. Static paths protected by (or protecting) a `keep` are not seeded and not pruned.
 - **Layer 3** applies to patterns without their own match guard. Every descendant of a skipped bundle match is also inside the bundle, so pruning below that match is safe. Guarded patterns (`target`, `worktrees`, `site-packages`, `.gradle`, `venv`, `virtualenv`, `Pods`, `.output`, listed in `pattern_is_guarded()`; a test keeps both lists in sync) may be dropped after discovery while leaving eligible descendants, so their subtrees keep being traversed. With any `keep` rule configured the layer is off: a `keep` decides per match whether a directory is excluded, so nothing can be assumed covered.
 - `--uninstall` bypasses the kept-prefix filter on purpose (every nested exclusion added by older versions must be removed individually), so only layer 1 applies there.
@@ -101,7 +101,15 @@ Reproducible before/after numbers: `scripts/measure-scan.sh` builds a fake tree 
 
 The config loader strips trailing slashes from prune zones and preserves the filesystem root. Prune entries prevent the scanner from processing found directories under certain trees. For example, `prune|~/Library` prevents the tool from applying exclusions to `node_modules` directories inside `~/Library`, which are better handled by static path rules.
 
-Prune does NOT apply a Time Machine exclusion. It only keeps the dynamic scan out of the zone: `find` does not descend into it (layer 1 above), and `is_pruned` remains as a post-filter for anything that still reaches it. Each zone root emits one `MSG_PRUNE_SKIP` log message; paths pruned by prefix are dropped silently.
+Prune does NOT apply a Time Machine exclusion. It only keeps the dynamic scan out of the zone: `find` does not descend into it (layer 1 above), and `is_pruned` remains as a post-filter for anything that still reaches it. Each reached zone root emits one `PRUNE  <path> (scan skipped, not an exclusion)`
+report detail and verbose console line (`MSG_PRUNE_SKIP` localizes the explanation,
+without a trailing colon). `record_prune()` places these decisions under the localized
+**Prune zones** category, increments `TOTAL_PRUNED`, and preserves explicit prune rule
+provenance. Auto-derived zones have no explicit rule context. The report header and
+console show **Prune zones:** separately from **Skipped:** (`TOTAL_SKIPPED` stays
+unchanged). When `TM_EXCLUSIONS_NO_SCAN_PRUNE=1` restores full traversal, each discovered
+match rejected by the prune post-filter emits the same detail and increments the same
+counter; its context comes from the covering prune rule, rather than the matched pattern.
 
 Package-manager reinstalls often leave a sibling of a catalogued cache (e.g. `~/.bun.bak` next to `~/.bun`). Those trees are not covered by the live-path prune (`~/.bun` does not match `~/.bun.bak`), so the default catalog ships explicit prune zones for `.bak` / `.old` siblings of `.bun`, `.npm`, `.yarn`, `.pnpm-store`, and `.cargo` ([#25](https://github.com/qveys/tm-exclusions/issues/25)). This stops the `dist` / `node_modules` scan from emitting one exclusion per nested package without excluding the backup directory from Time Machine.
 
@@ -117,7 +125,16 @@ Static, dynamic and discovered paths share `process_path()`. For each path:
 
 This makes the tool **idempotent**: running it multiple times produces the same result.
 
-Status checks run `tmutil isexcluded` directly for all paths. Mutations **outside `$HOME`** (for example `/Applications`) use **`sudo tmutil … -p`** (privileged sticky exclusions). When stdin is not a TTY and there is no **passwordless sudo** cache (`sudo -n` fails), required system mutations are **reported as errors** with exit 1 and a clear log/report line so CI and automated smoke tests do not block on a sudo password.
+Status checks run `tmutil isexcluded` directly for all paths; it answers `[Excluded]` for both kinds of exclusion below.
+
+The mutation route follows the **write permission**, not the location (`path_needs_privilege()`):
+
+- A path under `$HOME`, or a path outside it that the user can write (`[[ -w path ]]`, for example `/opt/homebrew/Cellar` on Apple Silicon), takes plain **`tmutil addexclusion`** / `removeexclusion`: an extended attribute on the item, no sudo. If the attribute cannot be set on such a path outside `$HOME` (ACL, SIP), `tm_add_exclusion()` falls back to the fixed-path route below.
+- A path outside `$HOME` that the user cannot write (for example `/private/var/folders`, `/Library/Developer/CoreSimulator`) uses **`sudo tmutil … -p`** (privileged fixed-path exclusions). `-w` is always true for root, so root keeps this route for every path outside `$HOME`. A path that no longer exists (`--uninstall --force`) keeps it too.
+
+When stdin is not a TTY and there is no **passwordless sudo** cache (`sudo -n` fails), required privileged mutations are **reported as privilege-blocked** (`Blocked (privileges)`, apart from `Errors`) with exit 1 and a clear log/report line so CI and automated smoke tests do not block on a sudo password.
+
+`--uninstall` on a user-writable path outside `$HOME` removes the attribute without sudo, then reads the status again. If the path is still excluded and its parent is not, a fixed-path exclusion is left (set by an older version, which routed every path outside `$HOME` through `sudo … -p`, or by the fallback above): it is removed with `sudo tmutil removeexclusion -p`, or reported as privilege-blocked when sudo cannot run. If the parent is excluded, the status is inherited (`tmutil isexcluded` answers `[Excluded]` for everything below an excluded directory) and says nothing about this path, so sudo is not called. A fixed-path exclusion hidden under an excluded parent is therefore found by the next `--uninstall`, once the parent is no longer excluded.
 
 ### tmutil Wrappers
 
@@ -125,7 +142,7 @@ All `tmutil` interaction goes through wrapper functions (`tm_is_excluded`, `tm_a
 
 Status reads are batched: before each decision pass (static rules, discovered matches, extra paths), `status_prefetch_file` reads every candidate path with `TM_EXCLUSIONS_STATUS_JOBS` (default 4) concurrent `tmutil isexcluded` processes and records the answers in `STATUS_CACHE`. `tm_is_excluded` then reads that table instead of paying one XPC round trip per path (0.07-0.15 s each, around a thousand paths per run). Writes stay sequential and in order, and the cache is dropped after each pass so the verification and migration phases read the real status.
 
-A background **sudo credential refresh** loop may start when a privileged path is processed, mirroring long interactive runs.
+A background **sudo credential refresh** loop may start when a privileged path (outside `$HOME` and not user-writable) is processed, mirroring long interactive runs.
 
 `tm_add_exclusion` captures stderr from both direct and sudo calls. On failure,
 `process_path` puts that text on one line in the report, stderr log and trace.
@@ -283,8 +300,8 @@ detach at the closing prompt and a successful run on private tmux sockets.
 never writes to stdout, so a trace line cannot disturb the progress line of the
 top pane. Each line is `[ <elapsed>s] <TOKEN> <detail>` — the tokens are the
 saved-report vocabulary (`ADD`, `OK`, `SKIP`, `NEED`, `WOULD`, `REMOVE`,
-`WOULD_REMOVE`, `KEEP`, `BLOCKED`, `ERROR`) plus the scan events (`SCAN` start
-and end, `STAGE`, `MATCH`, `PRUNE`, `TMUTIL`). They are deliberately not
+`WOULD_REMOVE`, `KEEP`, `PRUNE`, `BLOCKED`, `ERROR`) plus the scan events (`SCAN` start
+and end, `STAGE`, `MATCH`, `TMUTIL`). They are deliberately not
 translated: the report and the debug log are machine-readable plain text.
 
 Events are emitted where the decision is made, not when the batch is flushed:
@@ -475,11 +492,12 @@ saved report's `Details:` block under `── Category ──` subheadings, cate
 first appearance and lines in processing order. Dynamic matches take the category of the
 `pattern` rule that found them, so one scan can touch several categories; the ordering
 of the scan itself (global path sort) is unchanged, only the output is grouped. Discovered
-paths and retired exclusions use the default category.
+paths and retired exclusions use the default category. Prune decisions always use the
+localized **Prune zones** category, independent of the source section or pattern category.
 
 ### Rule provenance and failures
 
-`CONF_RULES` preserves expanded path targets or pattern/keep targets with config file,
+`CONF_RULES` preserves expanded path/prune targets or pattern/keep targets with config file,
 line, original rule and reason. `set_rule_context()` selects the first matching rule's
 provenance before processing. Identical duplicate rules therefore use the first source.
 The report adds this context to action lines; discovered paths use a discovery label.
