@@ -2399,9 +2399,12 @@ assert_eq 1 "$BATCH_RC" "grouped status failures still exit nonzero"
 assert_file_contains "$BATCH_HOME/errors-err" \
     "Unable to determine Time Machine exclusion status: $BATCH_HOME/already/cache" \
     "grouping keeps actionable errors on stderr"
-# A sibling of the temporary HOME exercises system-path handling on every OS.
+# Siblings of the temporary HOME exercise the handling of paths outside $HOME on
+# every OS. The route follows the write permission (see path_needs_privilege):
+# a read-only directory needs `sudo tmutil … -p`, a writable one does not.
 system_cache="$TEST_HOME/system-cache"
 mkdir -p "$system_cache"
+chmod 555 "$system_cache"
 printf 'path|%s|system cache\n' "$system_cache" >> "$BATCH_HOME/rules"
 for mode in --dry-run --report-only; do
     batch_run "$BATCH_HOME/system-out" "$mode" </dev/null
@@ -2416,6 +2419,143 @@ assert_eq 1 "$BATCH_RC" "system writes without privileges still exit nonzero"
 assert_file_contains "$BATCH_HOME/system-err" \
     "Skipping (non-interactive / no sudo cache) for system path: $system_cache" \
     "grouping keeps system-path skips individually visible"
+assert_file_contains "$BATCH_HOME/report" "BLOCKED " \
+    "a read-only path outside \$HOME stays privilege-blocked"
+chmod 755 "$system_cache"
+
+# ---- User-writable paths outside $HOME: attribute exclusion, no sudo ----
+echo ""
+echo "--- User-writable paths outside \$HOME ---"
+# The stub records every tmutil call and keeps an exclusion state in files:
+# "<path>" in $WR_STATE/attr for the extended attribute, in $WR_STATE/fixed for
+# a fixed-path (-p) exclusion. The -p calls fail unless WR_ROOT=1, which only
+# the sudo stub sets — as the real tmutil does without root.
+WR_HOME="$TEST_HOME/wr-home"
+WR_BIN="$TEST_HOME/wr-bin"
+WR_STATE="$TEST_HOME/wr-state"
+WR_OUT="$TEST_HOME/wr-outside"
+mkdir -p "$WR_HOME/.config/tm_exclusions" "$WR_BIN" "$WR_STATE" \
+    "$WR_OUT/writable" "$WR_OUT/readonly" "$WR_OUT/legacy"
+: > "$WR_HOME/.config/tm_exclusions/custom.conf"
+: > "$WR_STATE/attr"; : > "$WR_STATE/fixed"; : > "$WR_STATE/calls"
+cat > "$WR_BIN/tmutil" <<'STUB'
+#!/bin/sh
+printf '%s%s\n' "${WR_ROOT:+sudo }" "$*" >> "$WR_STATE/calls"
+drop() { grep -vxF -- "$2" "$1" > "$1.tmp"; mv "$1.tmp" "$1"; }
+case "$1" in
+    isexcluded)
+        if grep -qxF -- "$2" "$WR_STATE/attr" || grep -qxF -- "$2" "$WR_STATE/fixed"; then
+            printf '[Excluded] %s\n' "$2"
+        else
+            printf '[Included] %s\n' "$2"
+        fi ;;
+    addexclusion)
+        if [ "$2" = -p ]; then
+            [ "${WR_ROOT:-0}" = 1 ] || exit 1
+            printf '%s\n' "$3" >> "$WR_STATE/fixed"
+        else
+            printf '%s\n' "$2" >> "$WR_STATE/attr"
+        fi ;;
+    removeexclusion)
+        if [ "$2" = -p ]; then
+            [ "${WR_ROOT:-0}" = 1 ] || exit 1
+            drop "$WR_STATE/fixed" "$3"
+        else
+            drop "$WR_STATE/attr" "$2"
+        fi ;;
+esac
+exit 0
+STUB
+# WR_SUDO=1: passwordless sudo is available. Default: sudo needs a password.
+cat > "$WR_BIN/sudo" <<'STUB'
+#!/bin/sh
+printf 'sudo %s\n' "$*" >> "$WR_STATE/sudo-calls"
+[ "${WR_SUDO:-0}" = 1 ] || exit 1
+case "$1" in
+    -n|-v) exit 0 ;;
+    tmutil) shift; WR_ROOT=1 exec tmutil "$@" ;;
+    *) exit 1 ;;
+esac
+STUB
+chmod +x "$WR_BIN/"*
+printf 'path|%s|writable outside home\n' "$WR_OUT/writable" > "$WR_HOME/rules"
+WR_ENV=(env HOME="$WR_HOME" PATH="$WR_BIN:$PATH" WR_STATE="$WR_STATE"
+    TM_EXCLUSIONS_DEFAULT_CONF="$WR_HOME/rules"
+    TM_EXCLUSIONS_REPORT="$WR_HOME/report" TM_EXCLUSIONS_SKIP_DU=1)
+wr_run() {
+    WR_RC=0
+    "${WR_ENV[@]}" bash "$TM_EXCLUSIONS" "$@" < /dev/null \
+        > "$WR_HOME/out" 2> "$WR_HOME/err" || WR_RC=$?
+}
+
+# Root can write everywhere, so `-w` cannot route there: root keeps the
+# fixed-path route (see path_needs_privilege) and these cases do not apply.
+if [[ "${EUID}" -eq 0 ]]; then
+    echo "  SKIP user-writable routing: running as root, every path is writable"
+else
+    wr_run
+    assert_eq 0 "$WR_RC" "writable path outside \$HOME is excluded without privileges (exit 0)"
+    assert_file_contains "$WR_HOME/report" "ADD   $WR_OUT/writable" \
+        "writable path outside \$HOME is reported as added"
+    assert_file_contains "$WR_STATE/calls" "addexclusion $WR_OUT/writable" \
+        "writable path outside \$HOME uses plain tmutil addexclusion"
+    assert_file_lacks_regex "$WR_STATE/calls" 'addexclusion -p' \
+        "writable path outside \$HOME never uses the fixed-path flag"
+    assert_true "writable path outside \$HOME never invokes sudo" \
+        test ! -e "$WR_STATE/sudo-calls"
+
+    wr_run
+    assert_eq 0 "$WR_RC" "second run on an attribute exclusion exits 0"
+    assert_file_contains "$WR_HOME/report" "OK    $WR_OUT/writable (already excluded)" \
+        "attribute exclusion outside \$HOME is recognized as already excluded"
+
+    wr_run --uninstall
+    assert_eq 0 "$WR_RC" "uninstall of an attribute exclusion outside \$HOME exits 0"
+    assert_file_contains "$WR_HOME/report" "REMOVE $WR_OUT/writable" \
+        "uninstall removes the attribute exclusion outside \$HOME"
+    assert_file_contains "$WR_STATE/calls" "removeexclusion $WR_OUT/writable" \
+        "uninstall uses plain tmutil removeexclusion on a writable path"
+    assert_true "uninstall of an attribute exclusion never invokes sudo" \
+        test ! -e "$WR_STATE/sudo-calls"
+    assert_true "attribute exclusion is gone after uninstall" test ! -s "$WR_STATE/attr"
+
+    # Legacy: a fixed-path exclusion set with `sudo … -p` by an older version on
+    # a path the user can write. Both kinds read as [Excluded].
+    printf 'path|%s|legacy fixed-path exclusion\n' "$WR_OUT/legacy" > "$WR_HOME/rules"
+    printf '%s\n' "$WR_OUT/legacy" > "$WR_STATE/fixed"
+    wr_run
+    assert_file_contains "$WR_HOME/report" "OK    $WR_OUT/legacy (already excluded)" \
+        "fixed-path exclusion is recognized as already excluded"
+    wr_run --uninstall
+    assert_eq 1 "$WR_RC" "legacy fixed-path removal without sudo exits nonzero"
+    assert_file_contains "$WR_HOME/report" "BLOCKED " \
+        "legacy fixed-path removal without sudo is privilege-blocked, not silently kept"
+    assert_file_contains "$WR_STATE/fixed" "$WR_OUT/legacy" \
+        "legacy fixed-path exclusion is untouched without sudo"
+    rm -f "$WR_STATE/sudo-calls"
+    WR_ENV=("${WR_ENV[@]}" WR_SUDO=1)
+    wr_run --uninstall
+    assert_eq 0 "$WR_RC" "legacy fixed-path removal with sudo exits 0"
+    assert_file_contains "$WR_HOME/report" "REMOVE $WR_OUT/legacy" \
+        "uninstall still removes a legacy fixed-path exclusion"
+    assert_file_contains "$WR_STATE/calls" "sudo removeexclusion -p $WR_OUT/legacy" \
+        "legacy fixed-path exclusion is removed with sudo tmutil removeexclusion -p"
+    assert_true "legacy fixed-path exclusion is gone after uninstall" test ! -s "$WR_STATE/fixed"
+
+    # A path the user cannot write keeps the privileged route in both modes.
+    chmod 555 "$WR_OUT/readonly"
+    printf 'path|%s|read-only outside home\n' "$WR_OUT/readonly" > "$WR_HOME/rules"
+    : > "$WR_STATE/calls"
+    wr_run
+    assert_eq 0 "$WR_RC" "read-only path outside \$HOME is excluded when sudo is available"
+    assert_file_contains "$WR_STATE/calls" "sudo addexclusion -p $WR_OUT/readonly" \
+        "read-only path outside \$HOME still uses sudo tmutil addexclusion -p"
+    wr_run --uninstall
+    assert_eq 0 "$WR_RC" "read-only path outside \$HOME is removed when sudo is available"
+    assert_file_contains "$WR_STATE/calls" "sudo removeexclusion -p $WR_OUT/readonly" \
+        "read-only path outside \$HOME still uses sudo tmutil removeexclusion -p"
+    chmod 755 "$WR_OUT/readonly"
+fi
 
 # ---- Summary ----
 test_summary

@@ -133,7 +133,7 @@
           <li><strong>Configuration fusionnée</strong>&nbsp;: catalogue fourni avec l’outil, puis règles personnelles, puis fichier additionnel facultatif. Les préférences suivent la règle «&nbsp;la dernière valeur l’emporte&nbsp;», les règles s’additionnent, et une protection l’emporte toujours.</li>
           <li><strong>Cinq types de règles</strong>&nbsp;: <code>path</code> (chemin précis), <code>pattern</code> (nom de dossier recherché dans le dossier personnel), <code>prune</code> (zone dont les résultats de scan sont ignorés), <code>keep</code> (protection) et <code>setting</code> (préférence).</li>
           <li><strong>Scan en deux phases</strong>&nbsp;: collecte de toutes les correspondances, puis tri et traitement, pour un résultat déterministe et un affichage regroupé.</li>
-          <li><strong>Double stratégie d’exclusion</strong>&nbsp;: exclusion attachée au dossier pour les chemins utilisateur, exclusion par chemin fixe avec élévation de privilèges pour les chemins système.</li>
+          <li><strong>Double stratégie d’exclusion</strong>&nbsp;: exclusion attachée au dossier pour les chemins inscriptibles par l’utilisateur (y compris hors du dossier personnel), exclusion par chemin fixe avec élévation de privilèges pour les autres chemins système.</li>
         </ul>
       </div>
     </section>
@@ -205,7 +205,7 @@
           <li>Le scan dynamique est volontairement limité à une profondeur de 6 dossiers&nbsp;; les zones ignorées filtrent les résultats mais ne raccourcissent pas le parcours.</li>
           <li>Les tailles affichées sont des estimations d’occupation disque, pas une garantie d’économie de sauvegarde (liens physiques, clones APFS).</li>
           <li>Une protection ajoutée après coup ne supprime pas une exclusion existante&nbsp;: le conflit est signalé et doit être levé manuellement.</li>
-          <li>Les chemins système exigent des droits administrateur&nbsp;; sans eux, ils sont comptés comme bloqués et l’exécution se termine en erreur.</li>
+          <li>Les chemins système non inscriptibles par l’utilisateur exigent des droits administrateur&nbsp;; sans eux, ils sont comptés comme bloqués et l’exécution se termine en erreur.</li>
           <li>La plupart des exclusions n’apparaissent pas dans les Réglages Système&nbsp;; on les vérifie en ligne de commande.</li>
           <li>La découverte d’images disque est désactivée par défaut et plafonnée à 50 éléments par exécution.</li>
         </ul>

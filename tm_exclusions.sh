@@ -1715,10 +1715,25 @@ on_signal() {
     kill -s "$sig" "$$"
 }
 
+# True when a Time Machine mutation on this path needs `sudo tmutil … -p` (a
+# fixed-path exclusion). The route follows the write permission, not the
+# location: a path under $HOME, or one outside it that the user can write
+# (/opt/homebrew/Cellar on Apple Silicon), takes the extended-attribute
+# exclusion of plain `tmutil addexclusion`, with no sudo. `-w` is always true
+# for root, so it tells nothing there: root keeps the fixed-path route outside
+# $HOME. A path that no longer exists is not writable either, which keeps
+# `--uninstall --force` on the fixed-path removal (an attribute needs the item).
+path_needs_privilege() {
+    local path="$1"
+    path_under_home "$path" && return 1
+    [[ "${EUID}" -ne 0 && -w "$path" ]] && return 1
+    return 0
+}
+
 # Refresh sudo timestamp once before privileged tmutil calls (TTY may prompt)
 sudo_prepare_for_path() {
     local path="$1"
-    if path_under_home "$path"; then
+    if ! path_needs_privilege "$path"; then
         return 0
     fi
     if [[ "${HAS_TMUTIL}" -eq 0 ]]; then
@@ -1728,13 +1743,9 @@ sudo_prepare_for_path() {
     sudo -v 2>/dev/null || true
 }
 
-# Paths outside $HOME need sudo + tmutil -p; skip when non-interactive and no cached sudo (CI / smoke).
-privileged_tmutil_ok() {
-    local path="$1"
-    path_under_home "$path" && return 0
-    if [[ "${HAS_TMUTIL}" -eq 0 ]]; then
-        return 0
-    fi
+# True when sudo can run without blocking: cached/passwordless credentials, or a
+# TTY to prompt on. False in non-interactive runs without them (CI / smoke).
+sudo_usable() {
     if sudo -n true 2>/dev/null; then
         return 0
     fi
@@ -1744,11 +1755,21 @@ privileged_tmutil_ok() {
     return 1
 }
 
+# Privileged paths need sudo + tmutil -p; skip when non-interactive and no cached sudo (CI / smoke).
+privileged_tmutil_ok() {
+    local path="$1"
+    path_needs_privilege "$path" || return 0
+    if [[ "${HAS_TMUTIL}" -eq 0 ]]; then
+        return 0
+    fi
+    sudo_usable
+}
+
 # True when we would need sudo+tmutil for this path but cannot (non-interactive smoke/CI).
 cannot_privileged_tmutil() {
     local path="$1"
     [[ "${HAS_TMUTIL}" -eq 1 ]] || return 1
-    path_under_home "$path" && return 1
+    path_needs_privilege "$path" || return 1
     privileged_tmutil_ok "$path" && return 1
     return 0
 }
@@ -2007,6 +2028,20 @@ status_prefetch_reset() {
     return 0
 }
 
+# Read one status from tmutil, never from STATUS_CACHE: 0 = excluded,
+# 1 = included, 2 = unknown. `tmutil isexcluded` answers [Excluded] for both
+# kinds of exclusion (the extended attribute on the item and the fixed-path
+# entry set with `-p`), so callers need no per-kind lookup.
+tm_read_status() {
+    local path="$1" result=""
+    result="$(tmutil isexcluded "$path" 2>/dev/null)" || return 2
+    case "$result" in
+        "[Excluded]"[[:blank:]]*) return 0 ;;
+        "[Included]"[[:blank:]]*) return 1 ;;
+        *) return 2 ;;
+    esac
+}
+
 tm_is_excluded() {
     local path="$1" cached=""
     if [[ -n "${STATUS_CACHE:-}" && -s "${STATUS_CACHE}" ]]; then
@@ -2018,13 +2053,7 @@ tm_is_excluded() {
         esac
     fi
     if [[ "${HAS_TMUTIL}" -eq 1 ]]; then
-        local result=""
-        result="$(tmutil isexcluded "$path" 2>/dev/null)" || return 2
-        case "$result" in
-            "[Excluded]"[[:blank:]]*) return 0 ;;
-            "[Included]"[[:blank:]]*) return 1 ;;
-            *) return 2 ;;
-        esac
+        tm_read_status "$path"
     else
         # Simulation: never excluded
         return 1
@@ -2034,7 +2063,7 @@ tm_is_excluded() {
 tm_add_exclusion() {
     local path="$1"
     if [[ "${HAS_TMUTIL}" -eq 1 ]]; then
-        if path_under_home "$path"; then
+        if ! path_needs_privilege "$path"; then
             trace_event TMUTIL "addexclusion $path"
             tmutil addexclusion "$path" 2>/dev/null
         else
@@ -2051,15 +2080,33 @@ tm_add_exclusion() {
     fi
 }
 
+# Returns 0 when the exclusion is removed, 1 on failure, 3 when the removal
+# needs sudo and sudo cannot run without blocking.
 tm_remove_exclusion() {
-    local path="$1"
+    local path="$1" rc=0
     if [[ "${HAS_TMUTIL}" -eq 1 ]]; then
         if path_under_home "$path"; then
             trace_event TMUTIL "removeexclusion $path"
             tmutil removeexclusion "$path" 2>/dev/null
+        elif ! path_needs_privilege "$path"; then
+            # User-writable path outside $HOME: drop the attribute without sudo.
+            trace_event TMUTIL "removeexclusion $path"
+            tmutil removeexclusion "$path" 2>/dev/null || rc=$?
+            # Still excluded: a fixed-path exclusion set with `sudo … -p` (by a
+            # version that routed every path outside $HOME there) is left, and
+            # only the privileged removal clears it.
+            if tm_read_status "$path"; then
+                sudo_usable || return 3
+                sudo_keepalive_start
+                sudo -v 2>/dev/null || true
+                trace_event TMUTIL "sudo removeexclusion -p $path"
+                sudo tmutil removeexclusion -p "$path" 2>/dev/null
+                return $?
+            fi
+            return "$rc"
         else
             if ! privileged_tmutil_ok "$path"; then
-                return 1
+                return 3
             fi
             sudo_prepare_for_path "$path"
             trace_event TMUTIL "sudo removeexclusion -p $path"
@@ -2585,7 +2632,7 @@ EOF
 
 # One decision path for static rules, dynamic matches and discovered paths.
 process_path() {
-    local path="$1" status size_col=""
+    local path="$1" status size_col="" remove_rc=0
     TOTAL_CHECKED=$((TOTAL_CHECKED + 1))
     if keep_blocks "$path"; then
         TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
@@ -2641,14 +2688,21 @@ process_path() {
         elif cannot_privileged_tmutil "$path"; then
             record_blocked "$MSG_SKIP_PRIVILEGED $path"
             trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
-        elif tm_remove_exclusion "$path"; then
-            TOTAL_REMOVED=$((TOTAL_REMOVED + 1))
-            log_path_result remove "$path" "  $MSG_REMOVING $(path_suffix "$size_col" "$path")"
-            add_report_line "REMOVE $path"
-            trace_event REMOVE "$path"
         else
-            record_error "$MSG_REMOVE_FAILED $path"
-            trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
+            if tm_remove_exclusion "$path"; then remove_rc=0; else remove_rc=$?; fi
+            if [[ "$remove_rc" -eq 0 ]]; then
+                TOTAL_REMOVED=$((TOTAL_REMOVED + 1))
+                log_path_result remove "$path" "  $MSG_REMOVING $(path_suffix "$size_col" "$path")"
+                add_report_line "REMOVE $path"
+                trace_event REMOVE "$path"
+            elif [[ "$remove_rc" -eq 3 ]]; then
+                # A leftover fixed-path exclusion on a user-writable path.
+                record_blocked "$MSG_SKIP_PRIVILEGED $path"
+                trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
+            else
+                record_error "$MSG_REMOVE_FAILED $path"
+                trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
+            fi
         fi
     elif [[ "$status" -eq 0 ]]; then
         TOTAL_ALREADY=$((TOTAL_ALREADY + 1))
