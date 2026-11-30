@@ -2745,6 +2745,32 @@ assert_file_contains "$ONLY_HOME/report" "SKIP  $ONLY_HOME/A.app/Contents/Resour
 assert_eq 0 "$(grep -c '══' "$ONLY_HOME/output" || true)" \
     "no category header is printed when no line sits under it"
 
+# A bundle skip is neither "excluded on disk" nor "blocked": its 2 MiB stays out
+# of every disk-usage figure, which only count the project match.
+SIZE_HOME="$TEST_HOME/app-size-home"
+mkdir -p "$SIZE_HOME/A.app/Contents/Resources/node_modules" "$SIZE_HOME/p/node_modules" "$SIZE_HOME/bin"
+: > "$SIZE_HOME/A.app/Contents/Info.plist"
+head -c 2097152 /dev/zero > "$SIZE_HOME/A.app/Contents/Resources/node_modules/big"
+head -c 8192 /dev/zero > "$SIZE_HOME/p/node_modules/small"
+printf 'pattern|node_modules|dependencies\n' > "$SIZE_HOME/rules"
+cat > "$SIZE_HOME/bin/tmutil" <<'STUB'
+#!/bin/sh
+if [ "$1" = isexcluded ]; then printf '[Included] %s\n' "$2"; fi
+STUB
+chmod +x "$SIZE_HOME/bin/tmutil"
+assert_success_output "$SIZE_HOME/output" "bundle skip with disk usage enabled exits 0" \
+    env -u TM_EXCLUSIONS_SKIP_DU HOME="$SIZE_HOME" PATH="$SIZE_HOME/bin:$PATH" \
+        TM_EXCLUSIONS_DEFAULT_CONF="$SIZE_HOME/rules" TM_EXCLUSIONS_REPORT="$SIZE_HOME/report" \
+        bash "$TM_EXCLUSIONS"
+assert_file_contains "$SIZE_HOME/report" "ADD   $SIZE_HOME/p/node_modules" \
+    "the project match is measured and added"
+assert_file_contains "$SIZE_HOME/report" "SKIP  $SIZE_HOME/A.app/Contents/Resources/node_modules (inside an application bundle)" \
+    "the bundle match is skipped with disk usage enabled"
+assert_file_lacks_regex "$SIZE_HOME/report" '(Excluded on disk \(total\)|New this run): [0-9.]+[MG]' \
+    "a bundle skip adds nothing to the excluded sizes"
+assert_file_lacks_regex "$SIZE_HOME/report" 'Under blocked or failed rules' \
+    "a bundle skip is not counted as blocked"
+
 : > "$APP_HOME/tmutil.calls"
 assert_success_output "$APP_HOME/output" "uninstall with a bundle match exits 0" \
     "${APP_ENV[@]}" bash "$TM_EXCLUSIONS" --uninstall
