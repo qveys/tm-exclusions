@@ -336,7 +336,9 @@ Verbose runs prefix every per-path status line with a formatted disk size
 existing path, records the KiB value in `DU_SIZES`, and returns a string that
 `path_suffix()` right-aligns in a fixed 8-cell column before the path. Missing
 or unreadable paths (including `du` failures) display `-` and never fail the
-run. The measurement is reused by the report, so a tree is never walked twice.
+run. A partial size (`du` exited non-zero after printing a total, recorded with
+`!`) is formatted with `format_size_kb … floor`, so the column shows the same
+lower bound as the Disk usage section and the counters (#164). The measurement is reused by the report, so a tree is never walked twice.
 `--quiet` keeps `log_info()` silent, so no per-path line (size included) is
 printed; `TM_EXCLUSIONS_SKIP_DU=1` disables the column entirely. The interactive
 summary (`ui_summary()`) and the report counters gain the per-status size lines

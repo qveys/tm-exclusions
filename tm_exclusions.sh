@@ -1239,10 +1239,14 @@ path_size_column() {
             du_size_record "$np" "$szk"
         fi
         PATH_SIZE_KB="$szk"
+        # A partial size ("!") is a lower bound: truncate it like the Disk
+        # usage section and the counters do, never round it up (#164).
+        local mode=""
+        case "$szk" in *!) mode="floor" ;; esac
         szk="${szk%!}"
         case "$szk" in
             ''|*[!0-9]*) PATH_SIZE_COL="-" ;;
-            *) PATH_SIZE_COL="$(format_size_kb "$szk")" ;;
+            *) PATH_SIZE_COL="$(format_size_kb "$szk" "$mode")" ;;
         esac
     else
         PATH_SIZE_COL="-"
