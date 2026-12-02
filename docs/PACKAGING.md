@@ -16,6 +16,8 @@ Default layout (see `Makefile`):
 
 Locale files are resolved by `resolve_locales_dir()`: **`TM_EXCLUSIONS_LOCALES_DIR`** when set (ignored under `EUID` 0, so `sudo -E` cannot redirect a `source`d path); else `<script_dir>/locales/` (repo checkout), `<script_dir>/../share/tm-exclusions/locales/` (next to the binary), then the `/usr/local`, `/opt/homebrew` and `/usr` share roots. There is no embedded fallback: a missing locale file is a fatal error.
 
+The displayed version (`--version`, report header) is `VERSION` plus build info from `git describe` only when a `.git` file or directory sits next to the resolved script, for example `1.4.1+5 (9171049, dirty)`. The `make install` and Homebrew layouts have no `.git` there, so they print the plain `VERSION`, and so does a machine without `git`. `make version`, `make release` and `make tag` read the `readonly VERSION="X.Y.Z"` line, which stays plain.
+
 ## Homebrew
 
 ### From this repository (development)

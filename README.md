@@ -290,6 +290,10 @@ Other:
   --help           Show help
 ```
 
+From a git checkout, `--version` and the report header also show the build:
+`tm-exclusions 1.4.1+5 (9171049, dirty)` (commits since the release tag, short
+commit, uncommitted changes). An installed copy prints the plain version.
+
 `--report-only` and `--uninstall` are mutually exclusive. `--force` requires
 `--uninstall`. Invalid combinations exit with status 1 before scanning.
 

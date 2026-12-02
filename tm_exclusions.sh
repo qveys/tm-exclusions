@@ -4152,7 +4152,7 @@ ${space_label} ${SPACE_EXCL_DISP}"
     report="${MSG_REPORT_TITLE}
 Host: $(hostname 2>/dev/null || echo unknown)
 User: $(id -un 2>/dev/null || echo unknown)
-${PROGRAM_NAME} ${VERSION}
+${PROGRAM_NAME} $(display_version)
 Date: $(date '+%Y-%m-%d %H:%M:%S')
 Mode: ${MODE}${dry_run_note}
 
@@ -4284,8 +4284,45 @@ show_help() {
     echo "${MSG_HELP_TYPES}"
 }
 
+# Version shown to the user. VERSION stays the plain release number (make
+# version and the release tooling parse it); a git checkout or worktree of the
+# script appends build info, e.g. "1.4.1+5 (9171049, dirty)". Without a .git
+# next to the resolved script (make install, Homebrew) or without git, the
+# plain VERSION is printed. One git call at most, cached for the run.
+DISPLAY_VERSION=""
+display_version() {
+    if [[ -z "$DISPLAY_VERSION" ]]; then
+        DISPLAY_VERSION="$VERSION"
+        local script_dir desc count sha dirty=""
+        script_dir="$(resolve_script_dir)" || script_dir=""
+        if [[ -n "$script_dir" && -e "$script_dir/.git" ]] && command -v git >/dev/null 2>&1; then
+            desc="$(unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+                git -C "$script_dir" describe --tags --long --always --dirty --abbrev=7 2>/dev/null)" || desc=""
+            if [[ "$desc" == *-dirty ]]; then
+                dirty=", dirty"
+                desc="${desc%-dirty}"
+            fi
+            if [[ "$desc" =~ -([0-9]+)-g([0-9a-f]+)$ ]]; then
+                count="${BASH_REMATCH[1]}"
+                sha="${BASH_REMATCH[2]}"
+            elif [[ "$desc" =~ ^[0-9a-f]+$ ]]; then
+                count=0
+                sha="$desc"
+            fi
+            if [[ -n "$sha" ]]; then
+                if [[ "$count" -gt 0 ]]; then
+                    DISPLAY_VERSION="${VERSION}+${count} (${sha}${dirty})"
+                else
+                    DISPLAY_VERSION="${VERSION} (${sha}${dirty})"
+                fi
+            fi
+        fi
+    fi
+    printf '%s\n' "$DISPLAY_VERSION"
+}
+
 show_version() {
-    echo "${PROGRAM_NAME} ${VERSION}"
+    echo "${PROGRAM_NAME} $(display_version)"
 }
 
 # ---------------------------------------------------------------------------
