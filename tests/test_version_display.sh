@@ -121,7 +121,10 @@ for dir in /usr/bin /bin /usr/sbin /sbin; do
     for tool in "$dir"/*; do
         name="${tool##*/}"
         case "$name" in git | git-*) continue ;; esac
-        [[ -e "$NOGIT_BIN/$name" ]] || ln -s "$tool" "$NOGIT_BIN/$name"
+        # -L too: a dangling system symlink (e.g. on merged-/usr Linux, where
+        # /bin and /usr/bin list the same names) fails -e, and a second ln -s
+        # on the same name would then abort the suite.
+        [[ -e "$NOGIT_BIN/$name" || -L "$NOGIT_BIN/$name" ]] || ln -s "$tool" "$NOGIT_BIN/$name"
     done
 done
 assert_true "no git in the test PATH" not env PATH="$NOGIT_BIN" sh -c 'command -v git >/dev/null 2>&1'
