@@ -140,6 +140,8 @@ test: ## Run all test suites
 	@bash tests/test_home_edge_cases.sh
 	@echo "Running uninstall edge case tests..."
 	@bash tests/test_uninstall_edges.sh
+	@echo "Running version display tests..."
+	@bash tests/test_version_display.sh
 
 test-summary: ## Run all test suites quietly; print totals and only the failures (nonzero on failure)
 	@bash scripts/test-summary.sh

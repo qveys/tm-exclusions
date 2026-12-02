@@ -291,6 +291,12 @@ Other:
   --help           Show help
 ```
 
+From a git checkout of this repository, `--version` and the report header also
+show the build: `tm-exclusions 1.4.1+5 (9171049, dirty)` (commits since the
+`v1.4.1` tag, short commit, uncommitted changes). Without that tag in the
+clone, the commit is marked `untagged`: `tm-exclusions 1.4.1 (9171049, untagged)`.
+An installed copy prints the plain version.
+
 `--report-only` and `--uninstall` are mutually exclusive. `--force` requires
 `--uninstall`. Invalid combinations exit with status 1 before scanning.
 

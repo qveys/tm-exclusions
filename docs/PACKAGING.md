@@ -14,7 +14,9 @@ Default layout (see `Makefile`):
 
 `tm_exclusions.sh` resolves the default rules via `resolve_default_conf()`: optional **`TM_EXCLUSIONS_DEFAULT_CONF`** override first; else `config/default.conf` (repo), `../share/tm-exclusions/default.conf` (next to the binary), then `/usr/local/share/tm-exclusions/default.conf`, `/opt/homebrew/share/tm-exclusions/default.conf`, and `/usr/share/tm-exclusions/default.conf`.
 
-Locale files are resolved by `resolve_locales_dir()`: **`TM_EXCLUSIONS_LOCALES_DIR`** when set (ignored under `EUID` 0, so `sudo -E` cannot redirect a `source`d path); else `<script_dir>/locales/` (repo checkout), `<script_dir>/../share/tm-exclusions/locales/` (next to the binary), then the `/usr/local`, `/opt/homebrew` and `/usr` share roots. There is no embedded fallback: a missing locale file is a fatal error.
+Locale files are resolved by `resolve_locales_dir()`: **`TM_EXCLUSIONS_LOCALES_DIR`** when set (ignored under `EUID` 0, so `sudo -E` cannot redirect a `source`d path); else `<script_dir>/locales/` (repo checkout; `<script_dir>` is the directory of the resolved script, file symlinks followed), `<script_dir>/../share/tm-exclusions/locales/` (next to the binary), then the `/usr/local`, `/opt/homebrew` and `/usr` share roots. There is no embedded fallback: a missing locale file is a fatal error.
+
+The displayed version (`--version`, report header) is `VERSION` plus build info from `git describe --match v<VERSION>` only when the resolved script (file symlinks followed) sits in a checkout of this repository: a `.git` file or directory, `locales/en.sh` and `config/default.conf` next to it. Examples: `1.4.1+5 (9171049, dirty)` (commits since the `v1.4.1` tag), `1.4.1 (9171049, untagged)` when that tag is not reachable. The `make install` and Homebrew layouts have no `.git` next to the resolved script (the Homebrew `bin/` link resolves to the keg in the Cellar), so they print the plain `VERSION`, and so does a machine without `git` or a failed `git describe`. `make version`, `make release` and `make tag` read the `readonly VERSION="X.Y.Z"` line, which stays plain.
 
 ## Homebrew
 
