@@ -118,6 +118,7 @@ declare_i18n_en() {
     MSG_PATH_NOT_FOUND="Path not found, skipping:"
     MSG_PRUNE_SKIP="scan skipped, not an exclusion"
     MSG_SKIP_APP_BUNDLE="inside an application bundle"
+    MSG_DRY_RUN_SUDO="(sudo)"
     MSG_SKIP_PRIVILEGED="Skipping (non-interactive / no sudo cache) for system path:"
     MSG_RETIRED_EXCLUSION="Dropping retired exclusion:"
     MSG_INVALID_KEEP="Invalid keep rule: use an absolute path, ~ or \$HOME."

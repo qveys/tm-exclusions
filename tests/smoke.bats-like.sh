@@ -2462,12 +2462,9 @@ system_cache="$TEST_HOME/system-cache"
 mkdir -p "$system_cache"
 chmod 555 "$system_cache"
 printf 'path|%s|system cache\n' "$system_cache" >> "$BATCH_HOME/rules"
-for mode in --dry-run --report-only; do
-    batch_run "$BATCH_HOME/system-out" "$mode" </dev/null
-    case "$mode" in --dry-run) result=WOULD ;; --report-only) result="NEED " ;; esac
-    assert_file_contains "$BATCH_HOME/report" "$result $system_cache" "system path is inspected in $mode"
-    assert_true "$mode never invokes sudo" test ! -e "$BATCH_HOME/sudo-called"
-done
+batch_run "$BATCH_HOME/system-out" --report-only </dev/null
+assert_file_contains "$BATCH_HOME/report" "NEED  $system_cache" "system path is inspected in report-only"
+assert_true "report-only never invokes sudo" test ! -e "$BATCH_HOME/sudo-called"
 BATCH_RC=0
 "${BATCH_ENV[@]}" bash "$TM_EXCLUSIONS" \
     < /dev/null > "$BATCH_HOME/system-out" 2> "$BATCH_HOME/system-err" || BATCH_RC=$?
@@ -2576,7 +2573,6 @@ case "$1" in
 esac
 STUB
 chmod +x "$WR_BIN/"*
-printf 'path|%s|writable outside home\n' "$WR_OUT/writable" > "$WR_HOME/rules"
 WR_ENV=(env HOME="$WR_HOME" PATH="$WR_BIN:$PATH" WR_STATE="$WR_STATE"
     TM_EXCLUSIONS_DEFAULT_CONF="$WR_HOME/rules"
     TM_EXCLUSIONS_REPORT="$WR_HOME/report" TM_EXCLUSIONS_SKIP_DU=1)
@@ -2585,6 +2581,37 @@ wr_run() {
     "${WR_ENV[@]}" bash "$TM_EXCLUSIONS" "$@" < /dev/null \
         > "$WR_HOME/out" 2> "$WR_HOME/err" || WR_RC=$?
 }
+
+# Use an existing root-owned path. All tmutil and sudo calls go to the stubs.
+printf 'path|/usr/bin|system directory\n' > "$WR_HOME/rules"
+for dry_run in --dry-run ""; do
+    wr_run ${dry_run:+"$dry_run"}
+    assert_eq 1 "$WR_RC" "system exclusion without sudo exits 1 (${dry_run:-apply})"
+    assert_file_contains "$WR_HOME/report" 'Blocked (privileges): 1' \
+        "system exclusion without sudo counts one block (${dry_run:-apply})"
+    assert_file_lacks_regex "$WR_HOME/report" '^WOULD /usr/bin' \
+        "blocked system exclusion is not planned (${dry_run:-apply})"
+done
+rm -f "$WR_STATE/sudo-calls"
+WR_SUDO=1 wr_run --dry-run --verbose
+assert_eq 0 "$WR_RC" "system exclusion dry run with sudo exits 0"
+assert_file_contains "$WR_HOME/report" 'WOULD /usr/bin (sudo)' "system exclusion plan marks sudo"
+assert_file_contains "$WR_HOME/out" '/usr/bin (sudo)' "system exclusion console marks sudo"
+
+printf '/usr/bin\n' > "$WR_STATE/fixed"
+wr_run --uninstall --dry-run
+assert_eq 1 "$WR_RC" "system removal dry run without sudo exits 1"
+assert_file_contains "$WR_HOME/report" 'Blocked (privileges): 1' "system removal plan counts one block"
+assert_file_lacks_regex "$WR_HOME/report" '^WOULD_REMOVE /usr/bin' "blocked system removal is not planned"
+WR_SUDO=1 wr_run --uninstall --dry-run --verbose
+assert_eq 0 "$WR_RC" "system removal dry run with sudo exits 0"
+assert_file_contains "$WR_HOME/report" 'WOULD_REMOVE /usr/bin (sudo)' "system removal plan marks sudo"
+assert_file_contains "$WR_HOME/out" '/usr/bin (sudo)' "system removal console marks sudo"
+assert_true "dry runs only probe sudo non-interactively" test -z "$(grep -vxF 'sudo -n true' "$WR_STATE/sudo-calls")"
+: > "$WR_STATE/fixed"
+: > "$WR_STATE/calls"
+rm -f "$WR_STATE/sudo-calls"
+printf 'path|%s|writable outside home\n' "$WR_OUT/writable" > "$WR_HOME/rules"
 
 # Root can write everywhere, so `-w` cannot route there: root keeps the
 # fixed-path route (see path_needs_privilege) and these cases do not apply.

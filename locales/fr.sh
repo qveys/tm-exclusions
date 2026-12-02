@@ -118,6 +118,7 @@ declare_i18n_fr() {
     MSG_PATH_NOT_FOUND="Chemin introuvable, ignoré :"
     MSG_PRUNE_SKIP="scan ignoré, aucune exclusion"
     MSG_SKIP_APP_BUNDLE="dans un paquet d’application"
+    MSG_DRY_RUN_SUDO="(sudo)"
     MSG_SKIP_PRIVILEGED="Ignoré (non interactif / pas de cache sudo) pour chemin système :"
     MSG_RETIRED_EXCLUSION="Suppression d'une exclusion retirée :"
     MSG_INVALID_KEEP="Règle keep invalide : utiliser un chemin absolu, ~ ou \$HOME."

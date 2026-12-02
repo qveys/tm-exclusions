@@ -336,8 +336,10 @@ B_PRELUDE="$SIZE_PRELUDE" banner_run "$TEST_HOME/out-status-dry" apply 1 0 en \
     c/sz200-already c/sz100 c/sz7000-blocked c/sz900-addfail
 OUT="$TEST_HOME/out-status-dry"
 assert_file_contains "$OUT" "Excluded on disk (total): 200K" "dry-run: excluded on disk is only what is already excluded"
-assert_file_contains "$OUT" "Space that would be excluded (simulated): 7.8M" "dry-run: new = what would be added, labelled simulated"
-assert_file_lacks_regex "$OUT" 'Under blocked or failed' "dry-run: no rule is blocked or failed, so no such line"
+assert_file_contains "$OUT" "Space that would be excluded (simulated): 1000K" \
+    "dry-run: the simulated total includes only the paths it would exclude"
+assert_file_contains "$OUT" "Under blocked or failed rules (upper bound): 6.8M" \
+    "dry-run: the privilege-blocked path contributes its size to the blocked total"
 banner_run "$TEST_HOME/out-status-audit" report-only 0 0 en c/sz200-already c/sz100
 OUT="$TEST_HOME/out-status-audit"
 assert_file_contains "$OUT" "Excluded on disk (total): 200K" "audit: excluded on disk is only what is already excluded"

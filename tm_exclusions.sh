@@ -2763,7 +2763,7 @@ cap_text() {
 
 # One decision path for static rules, dynamic matches and discovered paths.
 process_path() {
-    local path="$1" status size_col="" tm_rc=0 add_stderr=""
+    local path="$1" status size_col="" tm_rc=0 add_stderr="" sudo_suffix=""
     TOTAL_CHECKED=$((TOTAL_CHECKED + 1))
     if keep_blocks "$path"; then
         TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
@@ -2811,14 +2811,18 @@ process_path() {
             TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
             add_report_line "SKIP  $path (not excluded)"
             trace_event SKIP "$path (not excluded)"
-        elif [[ "$DRY_RUN" -eq 1 ]]; then
-            TOTAL_REMOVED=$((TOTAL_REMOVED + 1))
-            log_path_result remove "$path" "  $MSG_DRY_RUN_PREFIX $MSG_REMOVING $(path_suffix "$size_col" "$path")"
-            add_report_line "WOULD_REMOVE $path"
-            trace_event WOULD_REMOVE "$path"
         elif cannot_privileged_tmutil "$path"; then
+            if [[ "$DRY_RUN" -eq 1 ]]; then excl_track_path "$path" B; fi
             record_blocked "$MSG_SKIP_PRIVILEGED $path"
             trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
+        elif [[ "$DRY_RUN" -eq 1 ]]; then
+            if [[ "$HAS_TMUTIL" -eq 1 ]] && path_needs_privilege "$path"; then
+                sudo_suffix=" $MSG_DRY_RUN_SUDO"
+            fi
+            TOTAL_REMOVED=$((TOTAL_REMOVED + 1))
+            log_path_result remove "$path" "  $MSG_DRY_RUN_PREFIX $MSG_REMOVING $(path_suffix "$size_col" "$path")$sudo_suffix"
+            add_report_line "WOULD_REMOVE $path$sudo_suffix"
+            trace_event WOULD_REMOVE "$path"
         else
             if tm_remove_exclusion "$path"; then tm_rc=0; else tm_rc=$?; fi
             if [[ "$tm_rc" -eq 0 ]]; then
@@ -2847,16 +2851,19 @@ process_path() {
         log_path_result need "$path" "  $MSG_REPORT_NEED_EXCLUSION $(path_suffix "$size_col" "$path")"
         add_report_line "NEED  $path (not excluded)"
         trace_event NEED "$path"
-    elif [[ "$DRY_RUN" -eq 1 ]]; then
-        TOTAL_EXCLUDED=$((TOTAL_EXCLUDED + 1))
-        excl_track_path "$path"
-        log_path_result apply "$path" "  $MSG_DRY_RUN_PREFIX $MSG_APPLYING $(path_suffix "$size_col" "$path")"
-        add_report_line "WOULD $path"
-        trace_event WOULD "$path"
     elif cannot_privileged_tmutil "$path"; then
         excl_track_path "$path" B
         record_blocked "$MSG_SKIP_PRIVILEGED $path"
         trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
+    elif [[ "$DRY_RUN" -eq 1 ]]; then
+        if [[ "$HAS_TMUTIL" -eq 1 ]] && path_needs_privilege "$path"; then
+            sudo_suffix=" $MSG_DRY_RUN_SUDO"
+        fi
+        TOTAL_EXCLUDED=$((TOTAL_EXCLUDED + 1))
+        excl_track_path "$path"
+        log_path_result apply "$path" "  $MSG_DRY_RUN_PREFIX $MSG_APPLYING $(path_suffix "$size_col" "$path")$sudo_suffix"
+        add_report_line "WOULD $path$sudo_suffix"
+        trace_event WOULD "$path"
     else
         if tm_add_exclusion "$path"; then tm_rc=0; else tm_rc=$?; fi
         if [[ "$tm_rc" -eq 0 ]]; then
