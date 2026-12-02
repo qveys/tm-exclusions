@@ -63,7 +63,7 @@ The single consolidated `find` locates every directory matching any configured p
 **Phase 2: Sort and process**  
 The aggregated results are sorted lexically (`LC_ALL=C sort`) by the complete path after the first tab, then numerically by pattern ID for matches on the same path. This preserves embedded tabs and guarantees parents precede their children because an ancestor path is a strict string prefix of any descendant. Each candidate is then processed in order:
 
-1. Validate with `pattern_match_allowed`. Apply, dry-run, and report-only log matches inside real application bundles (`<name>.app/Contents/…` with a `Contents/Info.plist`, `.app` and `Contents` matched without regard to case; a folder only named `*.app` is not one) as `SKIP`, counted as checked and skipped, in the report and trace, without requesting their Time Machine status. Uninstall can still find and remove past exclusions. Other guards check the pattern's context. For example, **`target`** needs a Rust/Cargo, Maven, or Gradle project marker in its parent, and **`worktrees`** needs a typical Git or Cursor layout.
+1. Validate with `pattern_match_allowed`. Apply, dry-run, and report-only record each discovered pattern match inside an application bundle as `SKIP` in the report and trace. Each entry counts as checked and skipped. The guard checks for `Info.plist` inside the matched `Contents` directory and matches `.app` and `Contents` without regard to case. Bundle matches bypass Time Machine status checks. A `keep` rule disables layer 3 of scan pruning, so a parent match and its nested matches can each produce a `SKIP`. The guard uses the same bundle markers for installed apps and build output, including an Electron build at `dist/mac/My.app/Contents/Resources/node_modules`. Use an explicit `path|` rule to exclude such build output. Uninstall can still find and remove past exclusions. Other guards check the pattern's context. For example, **`target`** needs a Rust/Cargo, Maven, or Gradle project marker in its parent, and **`worktrees`** needs a typical Git or Cursor layout.
 2. Skip if the path falls under a config-level prune zone (`is_pruned` — logs `MSG_PRUNE_SKIP`).
 3. Skip silently if the path is already covered by a previously-kept path (`is_covered_by_kept`). This prevents redundant exclusions for descendants of an already-excluded parent (e.g., if `~/Git/proj/node_modules` is kept, then `~/Git/proj/node_modules/.pnpm/foo/node_modules` is automatically skipped).
 4. If the path passes all checks, record it in the kept-paths file and apply the exclusion.
@@ -109,7 +109,9 @@ provenance. Auto-derived zones have no explicit rule context. The report header 
 console show **Prune zones:** separately from **Skipped:** (`TOTAL_SKIPPED` stays
 unchanged). When `TM_EXCLUSIONS_NO_SCAN_PRUNE=1` restores full traversal, each discovered
 match rejected by the prune post-filter emits the same detail and increments the same
-counter; its context comes from the covering prune rule, rather than the matched pattern.
+counter. When loading config, the parser collects explicit prune rules in declaration
+order. The report uses the first rule that covers the path, so each decision scans only
+the prune rules.
 
 Package-manager reinstalls often leave a sibling of a catalogued cache (e.g. `~/.bun.bak` next to `~/.bun`). Those trees are not covered by the live-path prune (`~/.bun` does not match `~/.bun.bak`), so the default catalog ships explicit prune zones for `.bak` / `.old` siblings of `.bun`, `.npm`, `.yarn`, `.pnpm-store`, and `.cargo` ([#25](https://github.com/qveys/tm-exclusions/issues/25)). This stops the `dist` / `node_modules` scan from emitting one exclusion per nested package without excluding the backup directory from Time Machine.
 

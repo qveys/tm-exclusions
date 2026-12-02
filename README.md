@@ -291,6 +291,12 @@ Other:
   --help           Show help
 ```
 
+From a git checkout of this repository, `--version` and the report header also
+show the build: `tm-exclusions 1.4.1+5 (9171049, dirty)` (commits since the
+`v1.4.1` tag, short commit, uncommitted changes). Without that tag in the
+clone, the commit is marked `untagged`: `tm-exclusions 1.4.1 (9171049, untagged)`.
+An installed copy prints the plain version.
+
 `--report-only` and `--uninstall` are mutually exclusive. `--force` requires
 `--uninstall`. Invalid combinations exit with status 1 before scanning.
 
@@ -593,7 +599,7 @@ launchctl load ~/Library/LaunchAgents/com.tm-exclusions.weekly.plist
 - `--uninstall` removes exclusions matching current configured static rules, dynamic matches, and discovered extra paths. It also drops retired catalog paths that are still excluded (today: the former `$HOME/Library/Developer/CoreSimulator` parent, and `$HOME/.gradle`, which the `.gradle` pattern used to match as a whole).
 - Apply and `--dry-run` drop those same retired exclusions when `tmutil` still has them, then add the granular rules (CoreSimulator subdirs, `~/.gradle/caches` and `~/.gradle/wrapper`); `--dry-run` only reports the removal. A retired path you still exclude with your own `path` rule is not migrated (`--uninstall` still removes it, like any static rule), and a `keep` rule below a retired path never blocks its removal. Manual equivalent: `tmutil removeexclusion "$HOME/Library/Developer/CoreSimulator"` and `tmutil removeexclusion "$HOME/.gradle"`.
 - Dynamic scan depth is intentionally capped to `find -maxdepth 6`.
-- Apply, dry-run, and report-only show pattern matches inside real `.app` bundles (`Name.app/Contents/` with an `Info.plist`) as `SKIP`. The `.app` suffix and `Contents` directory name are matched without regard to case. A folder that is only named `*.app` is not a bundle and is processed normally. These directories are part of the installed app. Uninstall still finds them to remove exclusions added by earlier versions.
+- Apply, dry-run, and report-only show discovered pattern matches inside real `.app` bundles as `SKIP`. The guard matches the `.app` suffix and the `Contents` directory name without regard to case and checks for `Info.plist` inside that directory. A `keep` rule can let the scan discover both a parent match and nested matches, so each appears in the report. An Electron build inside a repository (for example `dist/mac/My.app/Contents/Resources/node_modules`) also qualifies as a bundle. The guard protects bundle contents for both build output and installed apps. Use an explicit `path|` rule to exclude build output. Uninstall still finds bundle matches to remove exclusions added by earlier versions.
 - Dynamic scanning preserves tabs in paths and skips paths containing newlines.
 - Default stdout shows grouped results and counters. `--verbose` adds per-path status lines; in plain output it also prints the full report. `--quiet` continues to print the full report without status lines and takes precedence over `--verbose`. The full report is always saved.
 - On non-macOS or without `tmutil`, behavior is simulated (useful for tests).

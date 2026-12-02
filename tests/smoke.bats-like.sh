@@ -2997,6 +2997,17 @@ assert_file_contains "$ONLY_HOME/report" "SKIP  $ONLY_HOME/A.app/Contents/Resour
 assert_eq 0 "$(grep -c '══' "$ONLY_HOME/output" || true)" \
     "no category header is printed when no line sits under it"
 
+# A lowercase `contents` directory with its own Info.plist is still a bundle.
+LOWER_HOME="$TEST_HOME/app-lower-home"
+mkdir -p "$LOWER_HOME/A.app/contents/node_modules"
+: > "$LOWER_HOME/A.app/contents/Info.plist"
+printf 'pattern|node_modules|dependencies\n' > "$LOWER_HOME/rules"
+assert_success_output "$LOWER_HOME/output" "a lowercase contents bundle exits 0" \
+    env HOME="$LOWER_HOME" TM_EXCLUSIONS_DEFAULT_CONF="$LOWER_HOME/rules" \
+        TM_EXCLUSIONS_REPORT="$LOWER_HOME/report" bash "$TM_EXCLUSIONS"
+assert_file_contains "$LOWER_HOME/report" "SKIP  $LOWER_HOME/A.app/contents/node_modules (inside an application bundle)" \
+    "a lowercase contents directory with Info.plist is still a bundle"
+
 # A bundle skip is neither "excluded on disk" nor "blocked": its 2 MiB stays out
 # of every disk-usage figure, which only count the project match.
 SIZE_HOME="$TEST_HOME/app-size-home"
@@ -3022,6 +3033,26 @@ assert_file_lacks_regex "$SIZE_HOME/report" '(Excluded on disk \(total\)|New thi
     "a bundle skip adds nothing to the excluded sizes"
 assert_file_lacks_regex "$SIZE_HOME/report" 'Under blocked or failed rules' \
     "a bundle skip is not counted as blocked"
+
+# A keep rule disables name-based traversal pruning. The report lists each
+# discovered bundle path, including the match protected by the keep rule.
+KEEPB_HOME="$TEST_HOME/app-keep-home"
+KEEPB_PATH="$KEEPB_HOME/B.app/Contents/Resources/node_modules"
+mkdir -p "$KEEPB_PATH/dep/node_modules" "$KEEPB_PATH/dep2/node_modules"
+: > "$KEEPB_HOME/B.app/Contents/Info.plist"
+printf 'pattern|node_modules|dependencies\nkeep|%s|protect\n' \
+    "$KEEPB_PATH/dep/node_modules" > "$KEEPB_HOME/rules"
+assert_success_output "$KEEPB_HOME/output" "bundle scan with a keep rule exits 0" \
+    env HOME="$KEEPB_HOME" TM_EXCLUSIONS_DEFAULT_CONF="$KEEPB_HOME/rules" \
+        TM_EXCLUSIONS_REPORT="$KEEPB_HOME/report" bash "$TM_EXCLUSIONS" --report-only
+for bundle_path in "$KEEPB_PATH" "$KEEPB_PATH/dep/node_modules" "$KEEPB_PATH/dep2/node_modules"; do
+    assert_file_contains "$KEEPB_HOME/report" "SKIP  $bundle_path (inside an application bundle)" \
+        "keep scan reports the individual bundle match: $bundle_path"
+done
+assert_true "keep scan counts three checked paths" \
+    grep -Fxq -- 'Paths checked: 3' "$KEEPB_HOME/report"
+assert_true "keep scan counts three bundle skips" \
+    grep -Fxq -- 'Skipped: 3' "$KEEPB_HOME/report"
 
 : > "$APP_HOME/tmutil.calls"
 assert_success_output "$APP_HOME/output" "uninstall with a bundle match exits 0" \
