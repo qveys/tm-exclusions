@@ -4,7 +4,7 @@
 #      parent: the parent check follows the link target, so no useless sudo
 #      is requested and the result is REMOVE, not BLOCKED.
 #   b. After `sudo tmutil removeexclusion -p` the status is re-read: a removal
-#      that leaves the path excluded reports ERROR, never REMOVE.
+#      that leaves a direct exclusion reports ERROR.
 #   c. An unreadable parent (status unknown) never triggers the privileged
 #      fallback: no wrong privilege block.
 #   d. A fixed-path exclusion on a child of an excluded parent needs two
@@ -44,9 +44,10 @@ mkdir -p "$UE_HOME/.config/tm_exclusions" "$UE_BIN" "$UE_STATE" \
 : > "$UE_STATE/calls"; : > "$UE_STATE/unknown"
 
 # Symlink-aware isexcluded (like the real tmutil, which follows links), with
-# two failure injections: paths under $UE_STATE/unknown answer garbage (status
+# failure injections: paths in $UE_STATE/unknown return an error (status
 # unknown), and UE_STUCK=1 makes `removeexclusion -p` succeed without removing
-# anything. The -p calls fail unless UE_ROOT=1, which only the sudo stub sets.
+# anything. UE_UNKNOWN_AFTER_SUDO=1 makes the status of the path unreadable
+# after the privileged call. The -p calls fail unless the sudo stub sets UE_ROOT.
 cat > "$UE_BIN/tmutil" <<'STUB'
 #!/bin/sh
 printf '%s%s\n' "${UE_ROOT:+sudo }" "$*" >> "$UE_STATE/calls"
@@ -64,14 +65,14 @@ case "$1" in
         state='[Included]'
         p="$(resolve "$2")"
         while :; do
+            if grep -qxF -- "$p" "$UE_STATE/unknown" 2>/dev/null; then
+                printf 'tmutil: cannot check %s\n' "$2"
+                exit 1
+            fi
             if grep -qxF -- "$p" "$UE_STATE/attr" 2>/dev/null \
                 || grep -qxF -- "$p" "$UE_STATE/fixed" 2>/dev/null; then
                 state='[Excluded]'
                 break
-            fi
-            if grep -qxF -- "$p" "$UE_STATE/unknown" 2>/dev/null; then
-                printf 'tmutil: cannot check %s\n' "$2"
-                exit 1
             fi
             [ "$p" != / ] || break
             p="$(dirname "$p")"
@@ -81,6 +82,9 @@ case "$1" in
         if [ "$2" = -p ]; then
             [ "${UE_ROOT:-0}" = 1 ] || exit 1
             [ "${UE_STUCK:-0}" = 1 ] || drop "$UE_STATE/fixed" "$3"
+            if [ "${UE_UNKNOWN_AFTER_SUDO:-0}" = 1 ]; then
+                printf '%s\n' "$3" >> "$UE_STATE/unknown"
+            fi
         else
             drop "$UE_STATE/attr" "$2"
         fi ;;
@@ -97,6 +101,13 @@ case "$1" in
     tmutil) shift; UE_ROOT=1 exec tmutil "$@" ;;
     *) exit 1 ;;
 esac
+STUB
+cat > "$UE_BIN/xattr" <<'STUB'
+#!/bin/sh
+[ -e "$1" ] || exit 1
+if grep -qxF -- "$1" "$UE_STATE/attr"; then
+    printf '%s\n' com.apple.metadata:com_apple_backup_excludeItem
+fi
 STUB
 chmod +x "$UE_BIN/"*
 export UE_STATE UE_SUDO UE_STUCK UE_ROOT
@@ -207,5 +218,58 @@ assert_file_contains "$UE_STATE/calls" "sudo removeexclusion -p $UE_OUT/t2/child
     "second run clears the fixed-path exclusion with sudo tmutil removeexclusion -p"
 assert_true "the child fixed-path exclusion is gone after the second run" \
     not test -s "$UE_STATE/fixed"
+
+# A successful privileged removal can leave the child excluded by inheritance.
+chmod 555 "$UE_OUT/t2/child"
+printf '%s\n' "$UE_OUT/t2" > "$UE_STATE/attr"
+printf '%s\n' "$UE_OUT/t2/child" > "$UE_STATE/fixed"
+printf 'path|%s|read-only child with fixed-path exclusion\n' \
+    "$UE_OUT/t2/child" > "$UE_HOME/rules"
+UE_SUDO=1 ue_run --uninstall
+chmod 755 "$UE_OUT/t2/child"
+assert_eq 0 "$UE_RC" "privileged removal succeeds when only inheritance remains"
+assert_file_contains "$UE_HOME/report" "REMOVE $UE_OUT/t2/child" \
+    "report confirms removal of the read-only child's own exclusion"
+assert_true "the read-only child's fixed-path exclusion is gone" \
+    not test -s "$UE_STATE/fixed"
+assert_true "the child's parent exclusion remains" \
+    grep -qxF -- "$UE_OUT/t2" "$UE_STATE/attr"
+chmod 555 "$UE_OUT/t2/child"
+printf '%s\n' "$UE_OUT/t2/child" >> "$UE_STATE/attr"
+UE_SUDO=1 ue_run --uninstall
+chmod 755 "$UE_OUT/t2/child"
+assert_eq 1 "$UE_RC" "privileged removal fails when the excluded child still has an attribute"
+assert_file_contains "$UE_HOME/report" "Error removing exclusion: $UE_OUT/t2/child" \
+    "an excluded parent cannot hide an attribute remaining on the child"
+
+# The lexical parent cannot mask an exclusion on the symlink's target.
+ln -s "$UE_OUT/legacy" "$UE_OUT/t2/alias"
+ln -s alias "$UE_OUT/t2/link"
+printf '%s\n' "$UE_OUT/legacy" > "$UE_STATE/fixed"
+printf 'path|%s|symlink with an excluded lexical parent\n' \
+    "$UE_OUT/t2/link" > "$UE_HOME/rules"
+UE_SUDO=1 ue_run --uninstall
+assert_eq 0 "$UE_RC" "uninstall succeeds for the directly excluded symlink target"
+assert_file_contains "$UE_HOME/report" "REMOVE $UE_OUT/t2/link" \
+    "report confirms removal through the symlink"
+assert_true "the symlink chain's target fixed-path exclusion is gone" \
+    not test -s "$UE_STATE/fixed"
+assert_true "the link's lexical parent exclusion remains" \
+    grep -qxF -- "$UE_OUT/t2" "$UE_STATE/attr"
+
+# A successful command with an unreadable status is an error on either route.
+printf 'path|%s|privileged removal with unreadable status\n' "$UE_OUT/stuck" > "$UE_HOME/rules"
+for mode in 755 555; do
+    chmod "$mode" "$UE_OUT/stuck"
+    printf '%s\n' "$UE_OUT/stuck" > "$UE_STATE/fixed"
+    : > "$UE_STATE/unknown"
+    UE_SUDO=1 UE_STUCK=1 UE_UNKNOWN_AFTER_SUDO=1 ue_run --uninstall
+    assert_eq 1 "$UE_RC" "unreadable status after sudo exits 1 (mode $mode)"
+    assert_file_contains "$UE_HOME/report" "Error removing exclusion: $UE_OUT/stuck" \
+        "unreadable status after sudo reports ERROR (mode $mode)"
+    assert_file_lacks_regex "$UE_HOME/report" "^REMOVE $UE_OUT/stuck" \
+        "unreadable status after sudo never reports REMOVE (mode $mode)"
+done
+chmod 755 "$UE_OUT/stuck"
 
 test_summary

@@ -2163,43 +2163,28 @@ tm_is_excluded() {
     fi
 }
 
-# True when an ancestor of the path is excluded (0), false when no ancestor
-# is (1), unknown when the parent status cannot be read (2). `tmutil
-# isexcluded` answers [Excluded] for every item below an excluded directory,
-# so one read of the parent covers the whole chain. A symlink inherits
-# through its target's ancestors, not its lexical parent (/tmp/link ->
-# /excluded/tree/file reads [Excluded] while /tmp is not), so the target's
-# parent is checked too when the lexical parent is not excluded.
+# True when an ancestor is excluded (0), false when none is (1), unknown
+# when its status cannot be read (2). The parent's status covers the chain.
 tm_parent_excluded() {
-    local path="${1%/}" parent="" rc=1 target="" link="" n=0
+    local path="${1%/}" parent
+    [[ -n "$path" ]] || return 1
     parent="$(dirname "$path")"
-    [[ -n "$parent" && "$parent" != "$path" ]] || return 1
-    if tm_read_status "$parent"; then
-        return 0
-    else
-        rc=$?
-    fi
-    target="$path"
+    [[ "$parent" != "$path" ]] || return 1
+    tm_read_status "$parent"
+}
+
+tm_link_target() {
+    local target="${1%/}" link n=0
     while [[ -L "$target" ]]; do
-        [[ "$n" -lt 40 ]] || return "$rc"
+        [[ "$n" -lt 40 ]] || return 1
         n=$((n + 1))
-        link="$(readlink "$target")" || return "$rc"
+        link="$(readlink "$target")" || return 1
         case "$link" in
             /*) target="$link" ;;
             *) target="$(dirname "$target")/$link" ;;
         esac
     done
-    if [[ "$target" != "$path" ]]; then
-        parent="$(dirname "$target")"
-        if [[ -n "$parent" && "$parent" != "$target" ]]; then
-            if tm_read_status "$parent"; then
-                return 0
-            else
-                rc=$?
-            fi
-        fi
-    fi
-    return "$rc"
+    printf '%s\n' "$target"
 }
 
 # Returns 0 when the exclusion is added, 1 on failure, 3 when the addition
@@ -2232,72 +2217,69 @@ tm_add_exclusion() {
     fi
 }
 
-# Returns 0 when the exclusion is removed, 1 on failure, 3 when the removal
-# needs sudo and sudo cannot run without blocking.
+# Verify a successful fixed-path removal. If the parent is excluded, tmutil
+# cannot verify the fixed-path entry independently of inheritance. Trust the
+# removal's exit status in that case, and check for a remaining sticky exclusion.
+tm_verify_fixed_removal() {
+    local path="$1" attrs
+    tm_read_status "$path"
+    case "$?" in
+        1) return 0 ;;
+        2) return 1 ;;
+    esac
+    tm_parent_excluded "$path" || return 1
+    attrs="$(xattr "$path" 2>/dev/null)" || return 1
+    case $'\n'"$attrs"$'\n' in
+        *$'\ncom.apple.metadata:com_apple_backup_excludeItem\n'*) return 1 ;;
+    esac
+    return 0
+}
+
+# Returns 0 when the exclusion is removed, 1 on failure, 3 when sudo is unavailable.
 tm_remove_exclusion() {
-    local path="$1" rc=0
-    if [[ "${HAS_TMUTIL}" -eq 1 ]]; then
-        if path_under_home "$path"; then
-            trace_event TMUTIL "removeexclusion $path"
-            tmutil removeexclusion "$path" 2>/dev/null
-        elif ! path_needs_privilege "$path"; then
-            # User-writable path outside $HOME: drop the attribute without sudo.
-            trace_event TMUTIL "removeexclusion $path"
-            tmutil removeexclusion "$path" 2>/dev/null || rc=$?
-            # Still excluded with no excluded ancestor: a fixed-path exclusion
-            # set with `sudo … -p` (by a version that routed every path outside
-            # $HOME there, or by the fallback of tm_add_exclusion) is left, and
-            # only the privileged removal clears it. Below an excluded ancestor
-            # the status is inherited and says nothing about this path: no sudo
-            # (this covers symlinks, resolved through their target's parent in
-            # tm_parent_excluded). An unreadable parent (status 2) may still
-            # mean inheritance, so it never triggers a privilege block either:
-            # the plain removal above is reported as-is.
-            if tm_read_status "$path"; then
-                tm_parent_excluded "$path"
-                case "$?" in
-                    0|2) return "$rc" ;;
-                esac
-                sudo_usable || return 3
-                sudo_refresh || return 3
-                trace_event TMUTIL "sudo removeexclusion -p $path"
-                if sudo tmutil removeexclusion -p "$path" 2>/dev/null; then
-                    rc=0
-                else
-                    rc=$?
-                fi
-                # The privileged removal can leave the path excluded (a plain
-                # attribute `sudo -p` does not clear, a failing tmutil, ...):
-                # re-read so the report never claims REMOVE for a path that is
-                # still excluded.
-                if tm_read_status "$path"; then
-                    return 1
-                fi
-                return "$rc"
-            fi
-            return "$rc"
-        else
-            if ! privileged_tmutil_ok "$path"; then
-                return 3
-            fi
-            sudo_prepare_for_path "$path" || return 3
-            trace_event TMUTIL "sudo removeexclusion -p $path"
-            if sudo tmutil removeexclusion -p "$path" 2>/dev/null; then
-                rc=0
-            else
-                rc=$?
-            fi
-            # See the fallback above: never report REMOVE for a path that is
-            # still excluded after the privileged removal.
-            if tm_read_status "$path"; then
-                return 1
-            fi
-            return "$rc"
-        fi
-    else
+    local path="$1" target rc=0 plain=0 target_status=1
+    if [[ "${HAS_TMUTIL}" -ne 1 ]]; then
         trace_event TMUTIL "removeexclusion $path (simulated)"
         return 0
     fi
+    if path_under_home "$path"; then
+        trace_event TMUTIL "removeexclusion $path"
+        tmutil removeexclusion "$path" 2>/dev/null
+        return $?
+    fi
+    if ! path_needs_privilege "$path"; then
+        plain=1
+        trace_event TMUTIL "removeexclusion $path"
+        tmutil removeexclusion "$path" 2>/dev/null || rc=$?
+    fi
+
+    # Check the target before using the lexical parent to infer inheritance.
+    # An excluded target is the path for the fixed-path decision and removal.
+    if [[ -L "${path%/}" && -e "$path" ]]; then
+        target="$(tm_link_target "$path")" || return 1
+        target_status=0
+        tm_read_status "$target" || target_status=$?
+        case "$target_status" in
+            0) path="$target" ;;
+            2) return 1 ;;
+        esac
+    fi
+    if [[ "$plain" -eq 1 ]]; then
+        if [[ "$target_status" -ne 0 ]] && ! tm_read_status "$path"; then
+            return "$rc"
+        fi
+        # An excluded or unreadable parent can account for the status. Only
+        # try the privileged fallback when the parent is known to be included.
+        tm_parent_excluded "$path"
+        case "$?" in
+            0|2) return "$rc" ;;
+        esac
+    fi
+    sudo_usable || return 3
+    sudo_refresh || return 3
+    trace_event TMUTIL "sudo removeexclusion -p $path"
+    sudo tmutil removeexclusion -p "$path" 2>/dev/null || return 1
+    tm_verify_fixed_removal "$path"
 }
 
 # ---------------------------------------------------------------------------
