@@ -308,6 +308,43 @@ chmod 644 "${MODE_DESK}"
     bash "$TM_EXCLUSIONS" --desktop-report --dry-run >/dev/null 2>&1) || true
 assert_eq "600" "$(file_mode "${MODE_DESK}")" "pre-existing 0644 Desktop copy is rewritten with mode 0600"
 
+# chmod stub: logs every call and fails for paths containing "chmod_fail".
+MODE_BIN="${MODE_HOME}/chmod-bin"
+MODE_CHMOD_LOG="${MODE_HOME}/chmod.log"
+mkdir -p "${MODE_BIN}"
+REAL_CHMOD="$(command -v chmod)"
+cat > "${MODE_BIN}/chmod" <<STUB
+#!/bin/bash
+printf '%s\\n' "\$*" >> "${MODE_CHMOD_LOG}"
+case "\$*" in *chmod_fail*) exit 1 ;; esac
+exec "${REAL_CHMOD}" "\$@"
+STUB
+"${REAL_CHMOD}" +x "${MODE_BIN}/chmod"
+
+# A non-regular target (/dev/null) is written as before: saved, no chmod.
+# The compact console report has no "Summary by rule" section; the full
+# report (dumped only when the save fails) has one.
+: > "${MODE_CHMOD_LOG}"
+MODE_DEVNULL_OUT="${MODE_HOME}/devnull.out"
+env -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" PATH="${MODE_BIN}:${PATH}" \
+    TM_EXCLUSIONS_REPORT=/dev/null bash "$TM_EXCLUSIONS" --lang en --dry-run > "${MODE_DEVNULL_OUT}" 2>&1 || true
+assert_file_contains "${MODE_DEVNULL_OUT}" "Report saved to: /dev/null" "TM_EXCLUSIONS_REPORT=/dev/null is reported as saved"
+assert_true "TM_EXCLUSIONS_REPORT=/dev/null does not warn about the save" \
+    not grep -qF "Could not save report" "${MODE_DEVNULL_OUT}"
+assert_true "TM_EXCLUSIONS_REPORT=/dev/null does not dump the report on stdout" \
+    not grep -qF "=== Summary by rule ===" "${MODE_DEVNULL_OUT}"
+assert_true "TM_EXCLUSIONS_REPORT=/dev/null: no chmod on /dev/null" \
+    not grep -qF "/dev/null" "${MODE_CHMOD_LOG}"
+
+# An existing report whose chmod fails keeps its content and is reported.
+MODE_FAIL_REPORT="${MODE_HOME}/chmod_fail_report.txt"
+printf 'OLD REPORT\n' > "${MODE_FAIL_REPORT}"
+MODE_FAIL_OUT="${MODE_HOME}/chmod_fail.out"
+env -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" PATH="${MODE_BIN}:${PATH}" \
+    TM_EXCLUSIONS_REPORT="${MODE_FAIL_REPORT}" bash "$TM_EXCLUSIONS" --lang en --dry-run > "${MODE_FAIL_OUT}" 2>&1 || true
+assert_eq "OLD REPORT" "$(cat "${MODE_FAIL_REPORT}")" "report whose chmod fails keeps its previous content"
+assert_file_contains "${MODE_FAIL_OUT}" "Could not save report to: ${MODE_FAIL_REPORT}" "report whose chmod fails is reported as not saved"
+
 # ---- Homebrew inventory: casks and formulae listed by name (#48) ----
 echo ""
 echo "--- Homebrew inventory (#48) ---"

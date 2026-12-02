@@ -3695,15 +3695,20 @@ resolve_report_out_path() {
 }
 
 # Write a report file readable by its owner only (#149). The report lists
-# installed apps, PATH directories and project paths. The file is created
-# under umask 077 and set to 0600 before the content goes in, so a new file
-# never holds the report with wider bits and an existing 0644 file is
-# tightened first. Any failure returns non-zero (caller records the error).
+# installed apps, PATH directories and project paths. An existing regular
+# file is set to 0600 before it is truncated (a failed chmod leaves it
+# untouched); a new file is created under umask 077. An existing non-regular
+# target (/dev/null, a FIFO) is written as is, without chmod. Any failure
+# returns non-zero (caller records the error).
 write_private_report() {
     local dest="$1" content="$2"
     mkdir -p "$(dirname "${dest}")" 2>/dev/null || return 1
-    (umask 077; : > "${dest}") 2>/dev/null || return 1
-    chmod 600 "${dest}" 2>/dev/null || return 1
+    if [[ -f "${dest}" ]]; then
+        chmod 600 "${dest}" 2>/dev/null || return 1
+    elif [[ ! -e "${dest}" ]]; then
+        (umask 077; : > "${dest}") 2>/dev/null || return 1
+        chmod 600 "${dest}" 2>/dev/null || return 1
+    fi
     printf '%s\n' "${content}" > "${dest}" 2>/dev/null
 }
 
