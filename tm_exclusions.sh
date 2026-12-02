@@ -63,6 +63,7 @@ CONF_PATTERNS=""
 CONF_PRUNES=""
 CONF_KEEPS=""
 CONF_RULES=""
+CONF_PRUNE_RULES=""
 RULE_CONTEXT=""
 # Category (#@<Name> section marker) of the rule being parsed or processed; empty
 # means the default category (rules before any marker, or `#@` with no name).
@@ -552,8 +553,7 @@ log_info() {
 # PRUNE, WALK, TMUTIL). Plain text, never translated — the report and the
 # debug log are machine-readable. Exception: the --tmux log pane
 # (DEBUG_LOG_STYLED=1) adds ANSI colour codes around the timestamp and token.
-# Silent when no debug sink is open; --trace without a sink writes to stderr so
-# an explicit request is never dropped.
+# Without a debug sink, only --trace writes to stderr.
 trace_log() {
     local elapsed="$SECONDS"
     if [[ "${DEBUG_LOG_FD}" -eq 1 && "${DEBUG_LOG_STYLED}" -eq 1 ]]; then
@@ -2443,8 +2443,10 @@ ${entry_target}"
                 # Keep literal names for find -path; directory separators at
                 # the end do not change the zone, including the root itself.
                 while [[ "$entry_target" == ?*/ ]]; do entry_target="${entry_target%/}"; done
-                CONF_RULES="${CONF_RULES}prune|${entry_target}|${RULE_CATEGORY}|${RULE_CONTEXT}
+                local prune_rule="prune|${entry_target}|${RULE_CATEGORY}|${RULE_CONTEXT}
 "
+                CONF_RULES="${CONF_RULES}${prune_rule}"
+                CONF_PRUNE_RULES="${CONF_PRUNE_RULES}${prune_rule}"
                 if [[ -z "${CONF_PRUNES}" ]]; then
                     CONF_PRUNES="${entry_target}"
                 else
@@ -2506,6 +2508,7 @@ load_config() {
     CONF_PRUNES=""
     CONF_KEEPS=""
     CONF_RULES=""
+    CONF_PRUNE_RULES=""
     CONF_SCAN_IMAGES=0
     CONF_REPORT_PATH=""
     CONF_DESKTOP_REPORT=0
@@ -2994,7 +2997,7 @@ EOF
 }
 
 # Prune decisions are scan results, separate from skipped exclusion checks.
-# Look up the covering explicit rule (also for the full-traversal fallback).
+# Look up the first covering rule in the explicit prune rules collected at load.
 # Auto-derived .bak/.old zones have no explicit config provenance.
 record_prune() {
     local path="$1" type target category context
@@ -3006,7 +3009,7 @@ record_prune() {
             break
         fi
     done <<EOF
-${CONF_RULES}
+${CONF_PRUNE_RULES}
 EOF
     TOTAL_PRUNED=$((TOTAL_PRUNED + 1))
     log_path_result prune "$path" "  PRUNE  $path ($MSG_PRUNE_SKIP)"
@@ -4557,6 +4560,12 @@ main() {
     trap 'on_signal INT' INT
     trap 'on_signal TERM' TERM
     trap 'on_signal HUP' HUP
+
+    # Reserve fd 2 before any scan redirections. Bash 3.2 can reuse a closed
+    # fd 2 for a scan work file, where a trace write corrupts the data (#160).
+    if ! : >&2; then
+        exec 2>/dev/null
+    fi
 
     # Decide interactivity here, in the main shell: the processing loops read
     # heredocs on stdin, so a `-t 0` test inside them is always false (#163).
