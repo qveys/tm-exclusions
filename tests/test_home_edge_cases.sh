@@ -65,12 +65,14 @@ assert_file_lacks_regex "$WORK/amp.out" 'R[$]HOME' \
 # relative path: it must never be looked up (or excluded) against the cwd.
 NL_HOME="$WORK/nl-home"
 NL_CWD="$WORK/nl-cwd"
+NL_CONF="$WORK/nl.conf"
+printf 'pattern|node_modules|cache\n' > "$NL_CONF"
 mkdir -p "$NL_HOME/proj/node_modules" "$NL_CWD/b/node_modules"
 mkdir -p "$NL_HOME/x
 b/node_modules"
 (
     cd "$NL_CWD"
-    HOME="$NL_HOME" run_tm "$WORK/nl.out" --lang en --dry-run --verbose
+    HOME="$NL_HOME" TM_EXCLUSIONS_DEFAULT_CONF="$NL_CONF" run_tm "$WORK/nl.out" --lang en --dry-run --verbose
     printf '%s' "$TM_RC" > "$WORK/nl.rc"
     cp "$TEST_CALLS" "$WORK/nl.calls"
 )
@@ -83,7 +85,7 @@ assert_file_lacks_regex "$WORK/nl.calls" '^isexcluded b/node_modules'     "tmuti
 # find -type d does not discover the symlink itself.
 mkdir -p "$NL_HOME/phantom/node_modules"$'\n'"suffix/node_modules"
 ln -s "$NL_HOME/proj/node_modules" "$NL_HOME/phantom/node_modules"
-HOME="$NL_HOME" run_tm "$WORK/nl_force.out" --lang en --dry-run
+HOME="$NL_HOME" TM_EXCLUSIONS_DEFAULT_CONF="$NL_CONF" run_tm "$WORK/nl_force.out" --lang en --dry-run
 assert_eq "0" "$TM_RC" "dry-run succeeds with a newline in a path"
 assert_file_lacks_regex "$TEST_CALLS" '/phantom/node_modules$' \
     "tmutil is never asked about the absolute prefix of a newline-split path"
