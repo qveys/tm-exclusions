@@ -2202,6 +2202,9 @@ tm_link_target() {
             /*) target="$link" ;;
             *) target="$(dirname "$target")/$link" ;;
         esac
+        while [[ "$target" != / && "$target" == */ ]]; do
+            target="${target%/}"
+        done
     done
     printf '%s\n' "$target"
 }

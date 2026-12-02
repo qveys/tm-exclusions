@@ -30,6 +30,7 @@ echo "========================================"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+WORK="$(CDPATH='' cd -P "$WORK" && pwd)"
 
 export TM_EXCLUSIONS_SKIP_DU=1 TM_EXCLUSIONS_SKIP_INVENTORY=1
 UE_HOME="$WORK/home"
@@ -52,6 +53,11 @@ cat > "$UE_BIN/tmutil" <<'STUB'
 #!/bin/sh
 printf '%s%s\n' "${UE_ROOT:+sudo }" "$*" >> "$UE_STATE/calls"
 resolve() {
+    # Let the filesystem resolve directory links, including targets ending in /.
+    if [ -d "$1" ]; then
+        CDPATH='' cd -P "$1" && pwd
+        return $?
+    fi
     p="$1"; n=0
     while [ -L "$p" ] && [ "$n" -lt 40 ]; do
         n=$((n + 1)); t="$(readlink "$p")" || break
@@ -140,6 +146,16 @@ assert_true "inherited symlink exclusion never invokes sudo" \
     not test -e "$UE_STATE/sudo-calls"
 assert_file_lacks_regex "$UE_STATE/calls" 'sudo' \
     "inherited symlink exclusion never reaches the privileged tmutil route"
+
+ln -s "$UE_OUT/tree/child" "$UE_OUT/alias"
+ln -s 'alias///' "$UE_OUT/slash-link"
+printf 'path|%s|symlink with trailing slashes in its target\n' "$UE_OUT/slash-link" > "$UE_HOME/rules"
+ue_run --uninstall
+assert_eq 0 "$UE_RC" "uninstall follows a symlink target ending in slashes"
+assert_file_contains "$UE_HOME/report" "REMOVE $UE_OUT/slash-link" \
+    "a trailing slash does not hide the target's inherited exclusion"
+assert_true "a trailing slash on an inherited symlink target never triggers sudo" \
+    not test -e "$UE_STATE/sudo-calls"
 
 # ---------------------------------------------------------------------------
 # b. Privileged removal that leaves the path excluded (issue #158 b)
