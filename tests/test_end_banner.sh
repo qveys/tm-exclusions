@@ -162,8 +162,8 @@ assert_file_lacks_regex "$OUT" 'Would exclude:' "apply run uses the real 'Newly 
 assert_file_contains "$OUT" "Newly excluded: 2" "banner counts newly excluded paths"
 assert_file_contains "$OUT" "Already excluded: 1" "banner counts already-excluded paths"
 assert_file_contains "$OUT" "Missing paths: 1" "banner counts missing paths"
-assert_file_contains "$OUT" "New this run: 2.0M" "space excluded = 1023K + 1024K = 2047K -> 2.0M"
-assert_file_contains "$OUT" "Excluded on disk (total): 4.9M" "disk usage total covers touched paths (1023+1024+3000K)"
+assert_file_contains "$OUT" "New this run: 2.0M" "New this run = 1023K + 1024K = 2047K -> 2.0M"
+assert_file_contains "$OUT" "Excluded on disk (total): 4.9M" "Excluded on disk (total) sums new and already excluded paths (1023+1024+3000K)"
 assert_file_contains "$OUT" "Report saved to: $B_HOME/report.txt" "banner shows the report path"
 assert_file_contains "$OUT" "Verify an exclusion with: tmutil isexcluded $(printf '%q' "$B_HOME/c/sz1023")" \
     "banner tip is a real command on the first excluded path"

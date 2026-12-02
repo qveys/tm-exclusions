@@ -2302,6 +2302,12 @@ case "$1" in
         [ "${BATCH_STATUS_FAIL:-0}" != 1 ] || exit 1
         case "$2" in
             */already/cache) printf '[Excluded] %s\n' "$2" ;;
+            */system-cache)
+                if [ "${BATCH_SYSTEM_EXCLUDED:-0}" = 1 ]; then
+                    printf '[Excluded] %s\n' "$2"
+                else
+                    printf '[Included] %s\n' "$2"
+                fi ;;
             *) printf '[Included] %s\n' "$2" ;;
         esac ;;
 esac
@@ -2476,6 +2482,32 @@ assert_file_contains "$BATCH_HOME/report" 'Errors: 0' \
     "privilege block does not increase the Errors count"
 assert_file_contains "$BATCH_HOME/report" 'Blocked (privileges): 1' \
     "privilege block increases the Blocked count"
+BATCH_RC=0
+"${BATCH_ENV[@]}" bash "$TM_EXCLUSIONS" --lang fr \
+    < /dev/null > "$BATCH_HOME/system-fr-out" 2> "$BATCH_HOME/system-fr-err" || BATCH_RC=$?
+assert_eq 1 "$BATCH_RC" "a privilege block exits 1 in French"
+assert_file_contains "$BATCH_HOME/report" 'Erreurs : 0' "a French report keeps Errors at zero"
+assert_file_contains "$BATCH_HOME/report" 'Bloqués (privilèges) : 1' "a French report counts the privilege block"
+
+size_lines='^(Excluded on disk \(total\)|New this run|Under blocked or failed rules \(upper bound\)):'
+BATCH_RC=0
+"${BATCH_ENV[@]}" TM_EXCLUSIONS_SKIP_DU=0 bash "$TM_EXCLUSIONS" --quiet \
+    < /dev/null > "$BATCH_HOME/system-quiet-out" 2> "$BATCH_HOME/system-quiet-err" || BATCH_RC=$?
+assert_eq 1 "$BATCH_RC" "quiet apply still exits 1 for a privilege block"
+assert_eq 'Excluded on disk (total)' \
+    "$(grep -E "$size_lines" "$BATCH_HOME/system-quiet-out" | cut -d: -f1)" \
+    "quiet stdout keeps only the excluded-on-disk size line"
+assert_eq 3 "$(grep -Ec "$size_lines" "$BATCH_HOME/report")" \
+    "quiet apply keeps all three size lines in the saved report"
+
+BATCH_RC=0
+"${BATCH_ENV[@]}" TM_EXCLUSIONS_SKIP_DU=0 BATCH_SYSTEM_EXCLUDED=1 bash "$TM_EXCLUSIONS" --uninstall --quiet \
+    < /dev/null > "$BATCH_HOME/system-uninstall-out" 2> "$BATCH_HOME/system-uninstall-err" || BATCH_RC=$?
+assert_eq 1 "$BATCH_RC" "a privilege block during uninstall exits 1"
+assert_file_contains "$BATCH_HOME/report" 'Errors: 0' "blocked uninstall keeps Errors at zero"
+assert_file_contains "$BATCH_HOME/report" 'Blocked (privileges): 1' "uninstall counts the privilege block"
+assert_file_lacks_regex "$BATCH_HOME/system-uninstall-out" "$size_lines" "quiet uninstall omits size lines on stdout"
+assert_file_lacks_regex "$BATCH_HOME/report" "$size_lines" "quiet uninstall omits size lines in the saved report"
 chmod 755 "$system_cache"
 
 # ---- User-writable paths outside $HOME: attribute exclusion, no sudo ----

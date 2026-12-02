@@ -110,6 +110,8 @@ assert_file_contains "$WORK/decisions.log" "WOULD   $T_HOME/Work/proj/node_modul
     "the match decision is traced"
 assert_file_contains "$WORK/decisions.log" "SCAN    end checked=" \
     "the scan end summary is traced"
+assert_true "the scan end summary includes the blocked count" \
+    grep -Eq 'SCAN    end checked=.* blocked=0$' "$WORK/decisions.log"
 assert_file_lacks_regex "$WORK/decisions.log" '^\[ *[0-9]+s\] WALK ' \
     "no traversal line without --trace"
 assert_file_lacks_regex "$WORK/decisions.out" '^\[ *[0-9]+s\]' \
