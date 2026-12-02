@@ -122,7 +122,7 @@ TMUX_SUP_PID=""
 resolve_script_path() {
     local path="${BASH_SOURCE[0]}" target source_dir hops=0
     while [[ -L "$path" && "$hops" -lt 40 ]]; do
-        target="$(readlink "$path")" || break
+        target="$(readlink -- "$path")" || break
         case "$target" in
             /*) path="$target" ;;
             *) path="$(dirname -- "$path")/$target" ;;
@@ -4333,8 +4333,10 @@ display_version() {
     if [[ -n "$script_dir" && -e "$script_dir/.git" \
         && -f "$script_dir/locales/en.sh" && -f "$script_dir/config/default.conf" ]] \
         && command -v git >/dev/null 2>&1; then
+        # The ceiling stops git at the script directory: an empty .git there
+        # must not make it fall back to an enclosing, unrelated repository.
         desc="$(unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-            git -C "$script_dir" describe --tags --long --always --dirty --abbrev=7 \
+            GIT_CEILING_DIRECTORIES="${script_dir%/*}" git -C "$script_dir" describe --tags --long --always --dirty --abbrev=7 \
                 --match "v${VERSION}" 2>/dev/null)" || desc=""
         if [[ "$desc" == *-dirty ]]; then
             dirty=", dirty"
