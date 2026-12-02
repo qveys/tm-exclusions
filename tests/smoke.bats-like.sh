@@ -2586,11 +2586,24 @@ esac
 exit 0
 STUB
 # WR_SUDO=1: passwordless sudo is available. Default: sudo needs a password.
+# WR_SUDO=prompt / deny: no cached credentials; `sudo -v` stands for the
+# terminal prompt (logged in sudo-prompts), answered or refused. An answered
+# prompt caches the credentials for the rest of the run.
 # WR_SUDO and WR_ATTR_FAIL are set as a prefix of one wr_run call.
 cat > "$WR_BIN/sudo" <<'STUB'
 #!/bin/sh
 printf 'sudo %s\n' "$*" >> "$WR_STATE/sudo-calls"
-[ "${WR_SUDO:-0}" = 1 ] || exit 1
+case "${WR_SUDO:-0}" in
+    1) ;;
+    prompt|deny)
+        if [ ! -e "$WR_STATE/sudo-cached" ]; then
+            [ "$1" = -v ] || exit 1
+            printf 'prompt\n' >> "$WR_STATE/sudo-prompts"
+            [ "$WR_SUDO" = prompt ] || exit 1
+            : > "$WR_STATE/sudo-cached"
+        fi ;;
+    *) exit 1 ;;
+esac
 case "$1" in
     -n|-v) exit 0 ;;
     tmutil) shift; WR_ROOT=1 exec tmutil "$@" ;;
@@ -2605,6 +2618,25 @@ wr_run() {
     WR_RC=0
     "${WR_ENV[@]}" bash "$TM_EXCLUSIONS" "$@" < /dev/null \
         > "$WR_HOME/out" 2> "$WR_HOME/err" || WR_RC=$?
+}
+# Same run with stdin on a pseudo-terminal, as in an interactive shell. The
+# processing loops read heredocs, so only the startup check can see it (#163).
+# Sets WR_TTY=0 when no `script` variant can allocate one.
+wr_tty_run() {
+    WR_RC=0
+    WR_TTY=1
+    if script -qec true /dev/null >/dev/null 2>&1; then
+        "${WR_ENV[@]}" script -qec "$(printf '%q ' bash "$TM_EXCLUSIONS" "$@")" /dev/null \
+            < /dev/null > "$WR_HOME/out" 2> "$WR_HOME/err" || WR_RC=$?
+    elif script -q /dev/null true < /dev/null >/dev/null 2>&1; then
+        "${WR_ENV[@]}" script -q /dev/null bash "$TM_EXCLUSIONS" "$@" \
+            < /dev/null > "$WR_HOME/out" 2> "$WR_HOME/err" || WR_RC=$?
+    else
+        WR_TTY=0
+    fi
+}
+wr_sudo_reset() {
+    rm -f "$WR_STATE/sudo-calls" "$WR_STATE/sudo-prompts" "$WR_STATE/sudo-cached"
 }
 
 # Use an existing root-owned path. All tmutil and sudo calls go to the stubs.
@@ -2633,6 +2665,51 @@ assert_eq 0 "$WR_RC" "system removal dry run with sudo exits 0"
 assert_file_contains "$WR_HOME/report" 'WOULD_REMOVE /usr/bin (sudo)' "system removal plan marks sudo"
 assert_file_contains "$WR_HOME/out" '/usr/bin (sudo)' "system removal console marks sudo"
 assert_true "dry runs only probe sudo non-interactively" test -z "$(grep -vxF 'sudo -n true' "$WR_STATE/sudo-calls")"
+
+# Interactive runs (#163): a terminal and no cached credentials. Two root-owned
+# paths check that sudo prompts once for the whole run.
+printf 'path|/usr/bin|system directory\npath|/usr/lib|system libraries\n' > "$WR_HOME/rules"
+: > "$WR_STATE/fixed"; : > "$WR_STATE/calls"; wr_sudo_reset
+WR_SUDO=prompt wr_tty_run --dry-run
+if [[ "$WR_TTY" -eq 0 ]]; then
+    test_skip pty "interactive sudo routing: no \`script\` command can allocate a terminal"
+else
+    assert_eq 0 "$WR_RC" "interactive dry run without a sudo cache exits 0"
+    assert_file_contains "$WR_HOME/report" 'WOULD /usr/bin (sudo)' \
+        "interactive dry run without a sudo cache plans the sudo route, as apply would prompt"
+    assert_true "interactive dry run never prompts for sudo" test ! -e "$WR_STATE/sudo-prompts"
+    assert_true "interactive dry run only probes sudo non-interactively" \
+        test -z "$(grep -vxF 'sudo -n true' "$WR_STATE/sudo-calls")"
+
+    wr_sudo_reset
+    WR_SUDO=prompt wr_tty_run
+    assert_eq 0 "$WR_RC" "interactive apply without a sudo cache exits 0 after the prompt"
+    assert_file_contains "$WR_HOME/report" 'ADD   /usr/bin' \
+        "interactive apply excludes a privileged path after the prompt"
+    assert_file_contains "$WR_STATE/calls" 'sudo addexclusion -p /usr/bin' \
+        "interactive apply takes the sudo tmutil addexclusion -p route"
+    assert_file_contains "$WR_STATE/calls" 'sudo addexclusion -p /usr/lib' \
+        "interactive apply reuses the credentials for the next privileged path"
+    assert_eq 1 "$(wc -l < "$WR_STATE/sudo-prompts" | tr -d ' ')" \
+        "interactive apply prompts for sudo once"
+
+    : > "$WR_STATE/fixed"; : > "$WR_STATE/calls"; wr_sudo_reset
+    WR_SUDO=deny wr_tty_run
+    assert_eq 1 "$WR_RC" "interactive apply with a refused prompt exits 1"
+    assert_file_contains "$WR_HOME/report" 'Blocked (privileges): 2' \
+        "a refused prompt blocks the privileged paths"
+    assert_eq 1 "$(wc -l < "$WR_STATE/sudo-prompts" | tr -d ' ')" \
+        "a refused prompt is not asked again for the next path"
+    assert_file_lacks_regex "$WR_STATE/calls" '^sudo ' "a refused prompt runs no privileged tmutil call"
+fi
+# No terminal and no cache (cron, launchd, CI): blocked, no prompt.
+: > "$WR_STATE/fixed"; : > "$WR_STATE/calls"; wr_sudo_reset
+WR_SUDO=prompt wr_run
+assert_eq 1 "$WR_RC" "non-interactive apply without a sudo cache exits 1"
+assert_file_contains "$WR_HOME/report" 'Blocked (privileges): 2' \
+    "non-interactive apply without a sudo cache blocks the privileged paths"
+assert_true "non-interactive apply never prompts for sudo" test ! -e "$WR_STATE/sudo-prompts"
+wr_sudo_reset
 : > "$WR_STATE/fixed"
 : > "$WR_STATE/calls"
 rm -f "$WR_STATE/sudo-calls"
