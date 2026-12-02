@@ -27,11 +27,20 @@ if [[ -z "$EXPECTED_VERSION" ]]; then
     exit 1
 fi
 
-# Copies the script and its locales into <dir> (the source-checkout layout).
+# Copies the script, its locales and default rules into <dir> (the
+# source-checkout layout).
 copy_script() {
-    mkdir -p "$1"
+    mkdir -p "$1/config"
     cp "$TM_EXCLUSIONS" "$1/tm_exclusions.sh"
     cp -R "$SCRIPT_DIR/locales" "$1/locales"
+    cp "$SCRIPT_DIR/config/default.conf" "$1/config/default.conf"
+}
+
+# Initialises <dir> as a repository with one commit of its content.
+init_repo() {
+    tgit -C "$1" init -q
+    tgit -C "$1" add -A
+    tgit -C "$1" commit -q -m initial
 }
 
 tgit() {
@@ -69,9 +78,7 @@ echo ""
 echo "--- Git checkout ---"
 REPO="$TEST_HOME/repo"
 copy_script "$REPO"
-tgit -C "$REPO" init -q
-tgit -C "$REPO" add -A
-tgit -C "$REPO" commit -q -m release
+init_repo "$REPO"
 tgit -C "$REPO" tag "v$EXPECTED_VERSION"
 assert_exit_code 0 "tagged checkout: --version exits 0" version_run "$TEST_HOME/tag.out" "$REPO/tm_exclusions.sh"
 TAG_SHA="$(tgit -C "$REPO" rev-parse --short=7 HEAD)"
@@ -80,6 +87,8 @@ assert_eq "tm-exclusions $EXPECTED_VERSION ($TAG_SHA)" "$(cat "$TEST_HOME/tag.ou
 echo "change" > "$REPO/extra.txt"
 tgit -C "$REPO" add extra.txt
 tgit -C "$REPO" commit -q -m one
+# A later tag of another version must not reset the count from v<VERSION>.
+tgit -C "$REPO" tag v99.0.0
 echo "change" > "$REPO/extra2.txt"
 tgit -C "$REPO" add extra2.txt
 tgit -C "$REPO" commit -q -m two
@@ -110,6 +119,77 @@ tgit -C "$REPO" worktree add -q "$TEST_HOME/wt" HEAD 2>/dev/null
 assert_true "worktree has a .git file" test -f "$TEST_HOME/wt/.git"
 version_run "$TEST_HOME/wt.out" "$TEST_HOME/wt/tm_exclusions.sh" || true
 assert_eq "tm-exclusions ${EXPECTED_VERSION}+2 ($HEAD_SHA)" "$(cat "$TEST_HOME/wt.out")" "worktree: +2 and commit, clean"
+
+# ---- Symlinks to the script ----
+echo ""
+echo "--- Symlinks ---"
+LINKS="$TEST_HOME/links"
+mkdir -p "$LINKS"
+ln -s "$REPO/tm_exclusions.sh" "$LINKS/tmx-abs"
+ln -s tmx-abs "$LINKS/tmx-chain"
+version_run "$TEST_HOME/link.out" "$LINKS/tmx-chain" || true
+assert_eq "tm-exclusions ${EXPECTED_VERSION}+2 ($HEAD_SHA, dirty)" "$(cat "$TEST_HOME/link.out")" "symlink chain to a checkout keeps build info"
+assert_eq "" "$(cat "$TEST_HOME/link.out.err")" "symlink chain: no stderr output"
+
+# Homebrew layout: bin/tm-exclusions -> ../Cellar/.../bin/tm-exclusions, data
+# under the keg's share/; the whole prefix sits in a git repository, as an
+# old /opt/homebrew does, but no .git is next to the resolved script.
+BREW="$TEST_HOME/brew"
+KEG="$BREW/Cellar/tm-exclusions/$EXPECTED_VERSION"
+mkdir -p "$KEG/bin" "$KEG/share/tm-exclusions" "$BREW/bin"
+cp "$TM_EXCLUSIONS" "$KEG/bin/tm-exclusions"
+cp -R "$SCRIPT_DIR/locales" "$KEG/share/tm-exclusions/locales"
+cp "$SCRIPT_DIR/config/default.conf" "$KEG/share/tm-exclusions/default.conf"
+ln -s "../Cellar/tm-exclusions/$EXPECTED_VERSION/bin/tm-exclusions" "$BREW/bin/tm-exclusions"
+init_repo "$BREW"
+version_run "$TEST_HOME/brew.out" "$BREW/bin/tm-exclusions" || true
+assert_eq "tm-exclusions $EXPECTED_VERSION" "$(cat "$TEST_HOME/brew.out")" "Homebrew-style symlink: plain version"
+assert_eq "" "$(cat "$TEST_HOME/brew.out.err")" "Homebrew-style symlink: no stderr output"
+
+# ---- Release tag not reachable ----
+echo ""
+echo "--- Untagged builds ---"
+NOTAG="$TEST_HOME/notag"
+copy_script "$NOTAG"
+init_repo "$NOTAG"
+NOTAG_SHA="$(tgit -C "$NOTAG" rev-parse --short=7 HEAD)"
+version_run "$TEST_HOME/notag.out" "$NOTAG/tm_exclusions.sh" || true
+assert_eq "tm-exclusions $EXPECTED_VERSION ($NOTAG_SHA, untagged)" "$(cat "$TEST_HOME/notag.out")" "no tag: commit marked untagged"
+tgit -C "$NOTAG" tag v0.0.1
+echo "edit" >> "$NOTAG/config/default.conf"
+version_run "$TEST_HOME/othertag.out" "$NOTAG/tm_exclusions.sh" || true
+assert_eq "tm-exclusions $EXPECTED_VERSION ($NOTAG_SHA, dirty, untagged)" "$(cat "$TEST_HOME/othertag.out")" "only another version's tag: untagged, dirty"
+
+# ---- .git present but git describe fails ----
+echo ""
+echo "--- Broken repositories ---"
+broken_case() {
+    local name="$1" desc="$2" dir="$TEST_HOME/$1"
+    version_run "$TEST_HOME/$name.out" "$dir/tm_exclusions.sh" || true
+    assert_eq "tm-exclusions $EXPECTED_VERSION" "$(cat "$TEST_HOME/$name.out")" "$desc: plain version"
+    assert_eq "" "$(cat "$TEST_HOME/$name.out.err")" "$desc: no stderr output"
+}
+copy_script "$TEST_HOME/emptygit"
+mkdir "$TEST_HOME/emptygit/.git"
+broken_case emptygit "empty .git directory"
+copy_script "$TEST_HOME/nocommit"
+tgit -C "$TEST_HOME/nocommit" init -q
+broken_case nocommit "repository without commits"
+copy_script "$TEST_HOME/badlink"
+printf 'gitdir: %s\n' "$TEST_HOME/does-not-exist" > "$TEST_HOME/badlink/.git"
+broken_case badlink "broken gitdir file"
+
+# ---- Script copied into an unrelated repository ----
+echo ""
+echo "--- Unrelated repository ---"
+OTHER="$TEST_HOME/other"
+mkdir -p "$OTHER"
+cp "$TM_EXCLUSIONS" "$OTHER/tm_exclusions.sh"
+cp -R "$SCRIPT_DIR/locales" "$OTHER/locales"
+init_repo "$OTHER"
+tgit -C "$OTHER" tag "v$EXPECTED_VERSION"
+version_run "$TEST_HOME/other.out" "$OTHER/tm_exclusions.sh" || true
+assert_eq "tm-exclusions $EXPECTED_VERSION" "$(cat "$TEST_HOME/other.out")" "copy at an unrelated repository root: plain version"
 
 # ---- PATH without git ----
 echo ""

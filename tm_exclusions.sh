@@ -111,12 +111,31 @@ TMUX_SUP_PID=""
 # ---------------------------------------------------------------------------
 # i18n locale resolution
 # ---------------------------------------------------------------------------
-resolve_script_dir() {
-    local source_dir
-    source_dir="$(dirname -- "${BASH_SOURCE[0]}")" || return 1
+# Physical path of this script: follows a chain of file symlinks (a link in a
+# bin directory to a checkout's script) with plain readlink, as macOS readlink
+# has no -f; Bash 3.2-safe. Directory symlinks are resolved by cd -P.
+resolve_script_path() {
+    local path="${BASH_SOURCE[0]}" target source_dir hops=0
+    while [[ -L "$path" && "$hops" -lt 40 ]]; do
+        target="$(readlink "$path")" || break
+        case "$target" in
+            /*) path="$target" ;;
+            *) path="$(dirname -- "$path")/$target" ;;
+        esac
+        hops=$((hops + 1))
+    done
+    source_dir="$(dirname -- "$path")" || return 1
     # A bare "-" is special to cd even after --.
     [[ "$source_dir" != -* ]] || source_dir="./$source_dir"
-    CDPATH='' cd -P -- "$source_dir" >/dev/null 2>&1 && pwd
+    source_dir="$(CDPATH='' cd -P -- "$source_dir" >/dev/null 2>&1 && pwd)" || return 1
+    printf '%s/%s\n' "${source_dir%/}" "${path##*/}"
+}
+
+resolve_script_dir() {
+    local script_path
+    script_path="$(resolve_script_path)" || return 1
+    script_path="${script_path%/*}"
+    printf '%s\n' "${script_path:-/}"
 }
 
 # Finds the locales/ directory. Tries in order:
@@ -1535,7 +1554,7 @@ tmux_launch() {
     sock_bytes="$(printf '%s' "${sock}" | LC_ALL=C wc -c)"
     sock_bytes="${sock_bytes//[[:space:]]/}"
     local script_path
-    script_path="$(resolve_script_dir)/$(basename "${BASH_SOURCE[0]}")"
+    script_path="$(resolve_script_path)"
     if [[ -z "${sock_bytes}" || "${sock_bytes}" -ge 104 ]]; then
         log_error "${MSG_TMUX_FALLBACK}"
         return 1
@@ -4285,40 +4304,45 @@ show_help() {
 }
 
 # Version shown to the user. VERSION stays the plain release number (make
-# version and the release tooling parse it); a git checkout or worktree of the
-# script appends build info, e.g. "1.4.1+5 (9171049, dirty)". Without a .git
-# next to the resolved script (make install, Homebrew) or without git, the
-# plain VERSION is printed. One git call at most, cached for the run.
-DISPLAY_VERSION=""
+# version and the release tooling parse it). When the resolved script sits in
+# a checkout or worktree of this project (.git, locales/en.sh and
+# config/default.conf next to it), build info from the v<VERSION> tag is
+# appended: "1.4.1+5 (9171049, dirty)" N commits after the tag, "1.4.1
+# (9171049)" on it, "1.4.1 (9171049, untagged)" when the tag is not reachable
+# (shallow clone, no tags, other version). Otherwise (make install, Homebrew,
+# an unrelated repository), without git, or when git describe fails, the plain
+# VERSION is printed. One git call per invocation; each caller runs it once.
 display_version() {
-    if [[ -z "$DISPLAY_VERSION" ]]; then
-        DISPLAY_VERSION="$VERSION"
-        local script_dir desc count sha dirty=""
-        script_dir="$(resolve_script_dir)" || script_dir=""
-        if [[ -n "$script_dir" && -e "$script_dir/.git" ]] && command -v git >/dev/null 2>&1; then
-            desc="$(unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-                git -C "$script_dir" describe --tags --long --always --dirty --abbrev=7 2>/dev/null)" || desc=""
-            if [[ "$desc" == *-dirty ]]; then
-                dirty=", dirty"
-                desc="${desc%-dirty}"
-            fi
-            if [[ "$desc" =~ -([0-9]+)-g([0-9a-f]+)$ ]]; then
+    local script_dir="" desc="" rest="" count=0 sha="" dirty="" untagged=""
+    script_dir="$(resolve_script_dir)" || script_dir=""
+    if [[ -n "$script_dir" && -e "$script_dir/.git" \
+        && -f "$script_dir/locales/en.sh" && -f "$script_dir/config/default.conf" ]] \
+        && command -v git >/dev/null 2>&1; then
+        desc="$(unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+            git -C "$script_dir" describe --tags --long --always --dirty --abbrev=7 \
+                --match "v${VERSION}" 2>/dev/null)" || desc=""
+        if [[ "$desc" == *-dirty ]]; then
+            dirty=", dirty"
+            desc="${desc%-dirty}"
+        fi
+        if [[ "$desc" == "v${VERSION}-"* ]]; then
+            rest="${desc#"v${VERSION}-"}"
+            if [[ "$rest" =~ ^([0-9]+)-g([0-9a-f]+)$ ]]; then
                 count="${BASH_REMATCH[1]}"
                 sha="${BASH_REMATCH[2]}"
-            elif [[ "$desc" =~ ^[0-9a-f]+$ ]]; then
-                count=0
-                sha="$desc"
             fi
-            if [[ -n "$sha" ]]; then
-                if [[ "$count" -gt 0 ]]; then
-                    DISPLAY_VERSION="${VERSION}+${count} (${sha}${dirty})"
-                else
-                    DISPLAY_VERSION="${VERSION} (${sha}${dirty})"
-                fi
-            fi
+        elif [[ "$desc" =~ ^[0-9a-f]+$ ]]; then
+            sha="$desc"
+            untagged=", untagged"
         fi
     fi
-    printf '%s\n' "$DISPLAY_VERSION"
+    if [[ -z "$sha" ]]; then
+        printf '%s\n' "$VERSION"
+    elif [[ "$count" -gt 0 ]]; then
+        printf '%s\n' "${VERSION}+${count} (${sha}${dirty})"
+    else
+        printf '%s\n' "${VERSION} (${sha}${dirty}${untagged})"
+    fi
 }
 
 show_version() {
