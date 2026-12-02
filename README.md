@@ -95,9 +95,12 @@ subheadings.
 The final summary is a banner: counters (newly excluded / already excluded / skipped / missing),
 three disk-size lines, then the saved report path and a copy-pasteable `tmutil isexcluded '<first processed path>'` verification tip (shell-quoted real path). With
 `--dry-run` the banner says the run is **simulated** (no exclusion added or removed — only the read-only `tmutil isexcluded` status lookups run — projected values); `--report-only`
-labels the figure "space needing exclusion" unless `--dry-run` is also set (the simulated label then wins). If some sizes cannot be read (or `du` exits non-zero on unreadable children, so its total is partial) the figure is shown as
-a lower bound (truncated, never rounded up) (`≥ 1.0M (partial, unmeasured paths: 1)`), or `unknown` when none could be read — never a false
-total. The three disk-size lines (sums of the `du -sk` sizes already measured while each path was processed, shown as KB/MB/GB, nested paths counted once):
+labels the figure "space needing exclusion" unless `--dry-run` is also set (the simulated label then wins). When a path has unreadable children, the counters and the Disk usage section
+reuse the partial figure from the same `du` measurement. If any counted size
+is missing or partial, the counters show a lower bound truncated to the displayed
+precision (`≥ 1.0M (partial, unmeasured paths: 1)`). They show `unknown` when no
+figure was available. For an incomplete parent, the lower bound uses the larger
+of its own figure and the sum of its disjoint descendant figures. The three disk-size lines (sums of the `du -sk` sizes already measured while each path was processed, shown as KB/MB/GB, nested paths counted once):
 - **Excluded on disk (total)**: the paths that are really excluded — already excluded before the run plus those added by it. With `--dry-run` and `--report-only` nothing is added, so it counts only the already excluded paths.
 - **New this run**: the paths this run newly excludes (the figure formerly labelled "Space excluded"). With `--dry-run` it reads "Space that would be excluded (simulated)", with `--report-only` "Space needing exclusion".
 - **Under blocked or failed rules (upper bound)**: the paths whose exclusion was blocked (privileges) or failed. They are **not** excluded, so they are kept apart from the total above. It is an upper bound: a blocked rule can cover children that are already excluded (for example `CoreSimulator`), whose size is then counted here too. The line only appears when such a path was met. A path whose Time Machine status could not be read is not measured.

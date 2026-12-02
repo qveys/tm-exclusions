@@ -870,7 +870,7 @@ TIP_PATH=""
 
 # Records $1 (already measured by path_size_column) under kind $2 (N, A or B;
 # default N) for the space figures: one
-# "<normalized path><TAB><complete KiB or empty>" line appended to the journal
+# "<normalized path><TAB><KiB[!] or empty>" line appended to the journal
 # of that kind (a temporary file; split at the last tab, so tabs in names are
 # safe). Nothing is concatenated in a shell variable (that is quadratic in Bash
 # 3.2) and no cd, stat or cache lookup happens here; nesting is decided later,
@@ -934,19 +934,17 @@ excl_track_path() {
 # kinds are merged before nesting, so a path journaled twice (or a child under an
 # already counted ancestor) is counted once —
 # sizes already measured while each path was processed, never a fresh du (it can
-# take tens of seconds per tree). An entry is MEASURED when its size is complete,
-# UNMEASURED when du failed or was partial (non-zero exit, GNU and BSD alike);
-# unmeasured entries are counted in EXCL_UNKNOWN and never added.
+# take tens of seconds per tree). A partial size is marked with "!" and
+# contributes both its known KiB and one unmeasured path.
 #
 # Semantics (display value only; no decision reads it):
-# - Entries nest by path PREFIX, with ASCII case folded (case-insensitive APFS:
-#   "Cache" / "cache/Child"); non-ASCII case is not folded. An ancestor boundary
-#   is a "/" ("foo" is not an ancestor of "foo-bar" or "foo bar").
-# - An entry is ignored when it lies under a MEASURED entry (that size already
-#   contains it), or — if itself unmeasured — under any unmeasured ancestor
-#   (already counted there). A measured descendant of an unmeasured ancestor is
-#   kept as a lower-bound contribution. Entries with the same folded path count
-#   once (measured if any of them is, with the larger size).
+# - Entries nest by path prefix, with ASCII case folded for case-insensitive
+#   APFS. An ancestor boundary is a "/" ("foo" is not an ancestor of "foo-bar").
+# - A complete ancestor covers all descendants. For an incomplete ancestor,
+#   use the larger of its own figure and the sum of its disjoint child figures,
+#   since those figures may overlap. Count the incomplete subtree once.
+# - For duplicate folded paths, prefer a complete figure to a partial one
+#   and use the largest figure of the preferred kind.
 # - Aliases / hard links between DIFFERENT paths are not detected: they are
 #   summed as separate paths. In apply mode a path inheriting an exclusion
 #   already set on its parent is not "newly excluded", so the order of
@@ -995,32 +993,43 @@ excl_space_compute() {
                 if (substr(k, length(k), 1) != "/") k = k "/"
                 printf "%s\001%s\n", k, substr(line, j + 1)
             }' "${files[@]}" | LC_ALL=C sort | LC_ALL=C awk '
-            function flush(   mc, uc) {
+            function close_path(   size, measured, unknown) {
+                size = sum[sp]; measured = figures[sp]; unknown = 1
+                if (rank[sp] == 2 || (rank[sp] == 1 && (!measured || own[sp] >= size))) {
+                    size = own[sp]; measured = 1
+                }
+                if (rank[sp] == 2) unknown = 0
+                sp--
+                sum[sp] += size
+                figures[sp] += measured
+                if (sp == 0) unk += unknown
+            }
+            function flush() {
                 if (!have) return
-                while (sp > 0 && index(ckey, sk[sp]) != 1) sp--
-                mc = 0; uc = 0
-                if (sp > 0) { mc = smc[sp]; uc = suc[sp] }
-                if (mc > 0) { }
-                else if (cm) { total += ckb; meas++ }
-                else if (uc == 0) { unk++ }
+                while (sp > 0 && index(ckey, sk[sp]) != 1) close_path()
                 sp++
-                sk[sp] = ckey
-                smc[sp] = mc + (cm ? 1 : 0)
-                suc[sp] = uc + (cm ? 0 : 1)
+                sk[sp] = ckey; own[sp] = ckb; rank[sp] = cr
+                sum[sp] = 0; figures[sp] = 0
             }
             {
                 i = index($0, "\001")
                 key = substr($0, 1, i - 1)
                 kb = substr($0, i + 1)
-                m = (kb ~ /^[0-9]+$/)
+                r = kb ~ /^[0-9]+$/ ? 2 : (kb ~ /^[0-9]+!$/ ? 1 : 0)
                 if (have && key == ckey) {
-                    if (m) { if (!cm || kb + 0 > ckb + 0) ckb = kb + 0; cm = 1 }
+                    if (r > cr || (r == cr && kb + 0 > ckb)) {
+                        cr = r; ckb = kb + 0
+                    }
                     next
                 }
                 flush()
-                ckey = key; cm = m; ckb = m ? kb + 0 : 0; have = 1
+                ckey = key; cr = r; ckb = kb + 0; have = 1
             }
-            END { flush(); printf "%.0f %d %d\n", total, meas, unk }')"; then
+            END {
+                flush()
+                while (sp > 0) close_path()
+                printf "%.0f %d %d\n", sum[0], figures[0], unk
+            }')"; then
         read -r total measured unknown <<< "$res"
         case "${total}${measured}${unknown}" in
             ''|*[!0-9]*) res="" ;;
@@ -1171,13 +1180,6 @@ du_size_lookup() {
     printf '%s' "${raw%!}"
 }
 
-# True when the recorded size of $1 is only a lower bound (du exited non-zero).
-du_size_is_partial() {
-    local raw
-    raw="$(du_size_lookup_raw "$1")" || return 1
-    [[ "$raw" = *'!' ]]
-}
-
 # Cumulative disk usage (KiB) over the deduped DU_PATHS set, reusing recorded
 # sizes; only unrecorded paths fall back to a fresh du (#45). This is the single
 # source for both the report total and the interactive summary: paths that no
@@ -1208,9 +1210,8 @@ EOF
 PATH_SIZE_COL=""
 # Normalized form of the last path measured (the cache key); read by excl_track_path.
 PATH_SIZE_NP=""
-# KiB of that path when its measurement is complete, "" when unreadable or partial
-# (du exited non-zero); read by excl_track_path so the space figure needs no
-# second lookup in the size cache.
+# Cached KiB of that path, with "!" for a partial figure or empty if unreadable.
+# The exclusion journal reuses this value without a second cache lookup.
 PATH_SIZE_KB=""
 path_size_column() {
     PATH_SIZE_COL=""
@@ -1229,23 +1230,16 @@ path_size_column() {
         PATH_SIZE_NP="$np"
         # Consult the cache before measuring: a repeated rule (same path twice)
         # must not walk the same tree again (#45).
-        if ! szk="$(du_size_lookup "$np")"; then
+        if ! szk="$(du_size_lookup_raw "$np")"; then
             # "mark": remember a partial (du exited non-zero) measurement.
             if [[ "$UI" -eq 1 ]]; then start_activity "$MSG_UI_MEASURE" "$p"; fi
             szk="$(du_size_kb "$np" mark)"
             # Keep the path on screen while the rule is applied.
             if [[ "$UI" -eq 1 ]]; then clear_progress; show_scan_path "$p"; fi
             du_size_record "$np" "$szk"
-            case "$szk" in
-                *'!') szk="${szk%!}" ;;
-                *) PATH_SIZE_KB="$szk" ;;
-            esac
-        elif ! du_size_is_partial "$np"; then
-            PATH_SIZE_KB="$szk"
         fi
-        case "$PATH_SIZE_KB" in
-            ''|*[!0-9]*) PATH_SIZE_KB="" ;;
-        esac
+        PATH_SIZE_KB="$szk"
+        szk="${szk%!}"
         case "$szk" in
             ''|*[!0-9]*) PATH_SIZE_COL="-" ;;
             *) PATH_SIZE_COL="$(format_size_kb "$szk")" ;;
@@ -4088,14 +4082,18 @@ generate_report() {
             # unrecorded path falls back to a fresh du, recorded so du_total_kb
             # does not walk it again. `--` is applied inside du_size_kb;
             # unreadable children must not abort.
-            if ! szk="$(du_size_lookup "$p")"; then
-                szk="$(du_size_kb "$p")"
+            if ! szk="$(du_size_lookup_raw "$p")"; then
+                szk="$(du_size_kb "$p" mark)"
                 du_size_record "$p" "$szk"
             fi
-            case "$szk" in
+            case "${szk%!}" in
                 ''|*[!0-9]*) continue ;;
             esac
-            sh="$(format_size_kb "$szk")"
+            if [[ "$szk" = *'!' ]]; then
+                sh="$(format_size_kb "${szk%!}" floor)"
+            else
+                sh="$(format_size_kb "$szk")"
+            fi
             du_sec+=$'\n'"${sh}"$'\t'"${p}"
         done <<EOF
 ${DU_PATHS}

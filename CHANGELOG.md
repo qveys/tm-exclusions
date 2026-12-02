@@ -11,6 +11,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixes
 
+- **Partially readable paths contribute to the report counters** ([#147](https://github.com/qveys/tm-exclusions/issues/147)). The counters reuse the partial sizes shown in the Disk usage section and display a lower bound.
+
 - **Pattern matches inside application bundles are skipped, not excluded**: a `node_modules` inside `Some.app/Contents/Resources` is part of the installed app and `npm install` cannot rebuild it. `tmutil addexclusion` also fails on some of these paths, which gave a persistent `ERROR` on every run. Apply, `--dry-run` and `--report-only` now report such a match as `SKIP (inside an application bundle)` in the report and the trace, count it as checked and skipped, and make no `tmutil` call for it. Only a real bundle counts: the path must be under `<name>.app/Contents/` and `<name>.app/Contents/Info.plist` must exist, and both `.app` and `Contents` are matched without regard to case. A repository or folder merely named `*.app` is still processed. `--uninstall` is unchanged, so it still removes exclusions added by earlier versions. Covered in `tests/smoke.bats-like.sh`.
 - **The `ERROR` line shows why `tmutil addexclusion` failed**: the report, the log and the trace now append the one-line `tmutil` error text, for example `Error excluding: /path (reason)`. Control characters (CR, LF, ESC, tab) become spaces and the text is cut at 200 characters.
 - **Privilege blocks have their own counter**. `Blocked (privileges)` counts separately from `Errors`. A run with a privilege block still exits with status 1.

@@ -402,13 +402,13 @@ echo ""
 echo "--- du exits non-zero with a partial size (GNU/BSD unreadable children) ---"
 mkdir_paths c/sz32-part c/sz64-part
 banner_run "$TEST_HOME/out-part-only" apply 0 0 en c/sz32-part
-assert_file_contains "$TEST_HOME/out-part-only" "New this run: unknown (sizes could not be read)" \
-    "a partial du size alone is unmeasured, not shown as 32K"
+assert_file_contains "$TEST_HOME/out-part-only" "New this run: ≥ 32K (partial, unmeasured paths: 1)" \
+    "a partial du size alone provides a lower bound"
 assert_file_lacks_regex "$TEST_HOME/out-part-only" 'New this run: 32K' "partial size is never presented as the exact total"
-banner_run "$TEST_HOME/out-part-mix" apply 0 0 en c/sz1024 c/sz32-part c/sz64-part
-assert_file_contains "$TEST_HOME/out-part-mix" "New this run: ≥ 1.0M (partial, unmeasured paths: 2)" \
-    "partial measurements are counted unmeasured and not added to the total"
-assert_file_contains "$B_HOME/report.txt" "New this run: ≥ 1.0M (partial, unmeasured paths: 2)" \
+banner_run "$TEST_HOME/out-part-mix" apply 0 0 en c/sz2047 c/sz32-part c/sz64-part
+assert_file_contains "$TEST_HOME/out-part-mix" "New this run: ≥ 2.0M (partial, unmeasured paths: 2)" \
+    "disjoint partial figures add to the lower bound and increment the unmeasured count"
+assert_file_contains "$B_HOME/report.txt" "New this run: ≥ 2.0M (partial, unmeasured paths: 2)" \
     "report shows the same partial figure"
 assert_eq 1 "$(grep -Fxc "$B_PHYS/c/sz32-part" "$B_DU_CALLS")" "partial path measured once (cached with its partial flag)"
 
@@ -742,7 +742,7 @@ fi
 
 echo ""
 echo "--- Partial/unknown ancestor: measurable descendants still count (lower bound) ---"
-# du stub: names containing "part" print a size AND exit 1 (partial = unmeasured).
+# du stub: names containing "part" print a size AND exit 1 (partial measurement).
 mkdir -p "$B_HOME/c/sz50-part/sz8192c" "$B_HOME/c/sz60-part/sz1024c/sz512g" "$B_HOME/c/sz60-part/sz2048c" \
     "$B_HOME/c/sz100par/sz20c" "$B_HOME/c/sz70-part/sz5-part"
 banner_run "$TEST_HOME/out-pa-fwd" apply 1 0 en c/sz50-part c/sz50-part/sz8192c
@@ -752,8 +752,8 @@ banner_run "$TEST_HOME/out-pa-rev" apply 1 0 en c/sz50-part/sz8192c c/sz50-part
 assert_file_contains "$TEST_HOME/out-pa-rev" "Space that would be excluded (simulated): ≥ 8.0M (partial, unmeasured paths: 1)" \
     "8M child then partial parent: >= 8.0M (not unknown)"
 banner_run "$TEST_HOME/out-pa-alone" apply 1 0 en c/sz50-part
-assert_file_contains "$TEST_HOME/out-pa-alone" "Space that would be excluded (simulated): unknown (sizes could not be read)" \
-    "partial parent alone is unmeasured: unknown"
+assert_file_contains "$TEST_HOME/out-pa-alone" "Space that would be excluded (simulated): ≥ 50K (partial, unmeasured paths: 1)" \
+    "a partial parent alone contributes its recorded size"
 banner_run "$TEST_HOME/out-pa-full" apply 1 0 en c/sz100par c/sz100par/sz20c
 assert_file_contains "$TEST_HOME/out-pa-full" "Space that would be excluded (simulated): 100K" "complete parent + child: the parent alone (no double counting)"
 banner_run "$TEST_HOME/out-pa-full-rev" apply 1 0 en c/sz100par/sz20c c/sz100par
@@ -768,9 +768,9 @@ banner_run "$TEST_HOME/out-pa-grand-rev" apply 1 0 en c/sz60-part/sz1024c/sz512g
 assert_file_contains "$TEST_HOME/out-pa-grand-rev" "Space that would be excluded (simulated): ≥ 1.0M (partial, unmeasured paths: 1)" \
     "same, reverse order"
 banner_run "$TEST_HOME/out-pa-pp" apply 1 0 en c/sz70-part c/sz70-part/sz5-part
-assert_file_contains "$TEST_HOME/out-pa-pp" "Space that would be excluded (simulated): unknown (sizes could not be read)" \
-    "partial child under a partial parent: no usable measure, unknown (one unmeasured ancestor)"
-assert_file_contains "$B_HOME/report.txt" "Space that would be excluded (simulated): unknown" "the report carries the same figure"
+assert_file_contains "$TEST_HOME/out-pa-pp" "Space that would be excluded (simulated): ≥ 70K (partial, unmeasured paths: 1)" \
+    "a larger partial parent and its partial child can overlap, so use the parent alone"
+assert_file_contains "$B_HOME/report.txt" "Space that would be excluded (simulated): ≥ 70K (partial, unmeasured paths: 1)" "the report carries the same figure"
 banner_run "$TEST_HOME/out-pa-dup" apply 1 0 en c/sz100id c/sz100id
 assert_file_contains "$TEST_HOME/out-pa-dup" "Space that would be excluded (simulated): 100K" "the same rule target twice counts once"
 banner_run "$TEST_HOME/out-pa-case" apply 1 0 en c/sz1024 c/sz100id c/sz50-part c/sz50-part/sz8192c
