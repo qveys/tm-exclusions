@@ -80,6 +80,11 @@ EXTRA_PATHS=""
 # Normalized existing paths; deduplicated once for the optional du summary
 DU_PATHS=""
 SUDO_KEEPALIVE_PID=""
+# 1 when stdin was a terminal at startup (set once in main). process_path runs
+# in loops fed by heredocs, where `[[ -t 0 ]]` is always false.
+INTERACTIVE_TTY=0
+# 1 after a sudo prompt failed: later paths are blocked without a new prompt.
+SUDO_PROMPT_FAILED=0
 # Temporary paths to remove on exit/signal, and the private work directory that
 # holds every temporary file (see ensure_tmp_dir)
 TMP_FILES=""
@@ -1239,10 +1244,14 @@ path_size_column() {
             du_size_record "$np" "$szk"
         fi
         PATH_SIZE_KB="$szk"
+        # A partial size ("!") is a lower bound: truncate it like the Disk
+        # usage section and the counters do, never round it up (#164).
+        local mode=""
+        case "$szk" in *!) mode="floor" ;; esac
         szk="${szk%!}"
         case "$szk" in
             ''|*[!0-9]*) PATH_SIZE_COL="-" ;;
-            *) PATH_SIZE_COL="$(format_size_kb "$szk")" ;;
+            *) PATH_SIZE_COL="$(format_size_kb "$szk" "$mode")" ;;
         esac
     else
         PATH_SIZE_COL="-"
@@ -1797,19 +1806,25 @@ sudo_prepare_for_path() {
     sudo_refresh
 }
 
-# Start the keepalive and refresh the sudo timestamp (TTY may prompt).
+# Start the keepalive and refresh the sudo timestamp (TTY may prompt: sudo reads
+# the password from the terminal, not from the loop's stdin). Returns 1 when the
+# refresh fails; later paths then stop prompting (see sudo_usable).
 sudo_refresh() {
     sudo_keepalive_start
-    sudo -v 2>/dev/null || true
+    sudo -v 2>/dev/null && return 0
+    SUDO_PROMPT_FAILED=1
+    return 1
 }
 
 # True when sudo can run without blocking: cached/passwordless credentials, or a
-# TTY to prompt on. False in non-interactive runs without them (CI / smoke).
+# terminal to prompt on (INTERACTIVE_TTY, decided once in main). False in
+# non-interactive runs without them (cron, launchd, CI / smoke). Only `sudo -n`
+# runs here, so dry-run can call it and never prompts.
 sudo_usable() {
     if sudo -n true 2>/dev/null; then
         return 0
     fi
-    if [[ -t 0 ]]; then
+    if [[ "${INTERACTIVE_TTY}" -eq 1 && "${SUDO_PROMPT_FAILED}" -eq 0 ]]; then
         return 0
     fi
     return 1
@@ -2173,12 +2188,12 @@ tm_add_exclusion() {
             # Writable by `-w`, yet the attribute cannot be set (ACL, SIP, an
             # admin-group quirk): fall back to the fixed-path route.
             sudo_usable || return 3
-            sudo_refresh
+            sudo_refresh || return 3
         else
             if ! privileged_tmutil_ok "$path"; then
                 return 3
             fi
-            sudo_prepare_for_path "$path"
+            sudo_prepare_for_path "$path" || return 3
         fi
         trace_event TMUTIL "sudo addexclusion -p $path"
         { add_stderr="$(sudo tmutil addexclusion -p "$path" 2>&1 >&3)"; } 3>&1
@@ -2207,7 +2222,7 @@ tm_remove_exclusion() {
             # the status is inherited and says nothing about this path: no sudo.
             if tm_read_status "$path" && ! tm_parent_excluded "$path"; then
                 sudo_usable || return 3
-                sudo_refresh
+                sudo_refresh || return 3
                 trace_event TMUTIL "sudo removeexclusion -p $path"
                 sudo tmutil removeexclusion -p "$path" 2>/dev/null
                 return $?
@@ -2217,7 +2232,7 @@ tm_remove_exclusion() {
             if ! privileged_tmutil_ok "$path"; then
                 return 3
             fi
-            sudo_prepare_for_path "$path"
+            sudo_prepare_for_path "$path" || return 3
             trace_event TMUTIL "sudo removeexclusion -p $path"
             sudo tmutil removeexclusion -p "$path" 2>/dev/null
         fi
@@ -4436,6 +4451,10 @@ main() {
     trap 'on_signal INT' INT
     trap 'on_signal TERM' TERM
     trap 'on_signal HUP' HUP
+
+    # Decide interactivity here, in the main shell: the processing loops read
+    # heredocs on stdin, so a `-t 0` test inside them is always false (#163).
+    if [[ -t 0 ]]; then INTERACTIVE_TTY=1; fi
 
     prescan_args "$@"
     detect_language
