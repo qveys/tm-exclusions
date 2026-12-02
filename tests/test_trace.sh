@@ -184,6 +184,10 @@ HOME="$T_HOME" PATH="$T_BIN:$PATH" TM_EXCLUSIONS_DEFAULT_CONF="$CONF" \
 assert_eq 0 "$rc" "--trace keeps the exit status when stderr is closed"
 assert_true "--trace with a closed stderr still writes the report" \
     test -s "$WORK/closed.report"
+assert_file_contains "$WORK/closed.report" "$T_HOME/Work/proj/node_modules" \
+    "the report still includes the match with stderr closed"
+assert_file_lacks_regex "$WORK/closed.report" '^\[ *[0-9]+s\]' \
+    "the report contains no trace lines with stderr closed"
 rc=0
 HOME="$T_HOME" PATH="$T_BIN:$PATH" TM_EXCLUSIONS_DEFAULT_CONF="$CONF" \
     TM_EXCLUSIONS_REPORT="$WORK/closed-plain.report" \

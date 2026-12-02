@@ -533,8 +533,7 @@ log_info() {
 # PRUNE, WALK, TMUTIL). Plain text, never translated — the report and the
 # debug log are machine-readable. Exception: the --tmux log pane
 # (DEBUG_LOG_STYLED=1) adds ANSI colour codes around the timestamp and token.
-# Silent when no debug sink is open; --trace without a sink writes to stderr so
-# an explicit request is never dropped.
+# Without a debug sink, only --trace writes to stderr.
 trace_log() {
     local elapsed="$SECONDS"
     if [[ "${DEBUG_LOG_FD}" -eq 1 && "${DEBUG_LOG_STYLED}" -eq 1 ]]; then
@@ -4451,6 +4450,12 @@ main() {
     trap 'on_signal INT' INT
     trap 'on_signal TERM' TERM
     trap 'on_signal HUP' HUP
+
+    # Reserve fd 2 before any scan redirections. Bash 3.2 can reuse a closed
+    # fd 2 for a scan work file, where a trace write corrupts the data (#160).
+    if ! : >&2; then
+        exec 2>/dev/null
+    fi
 
     # Decide interactivity here, in the main shell: the processing loops read
     # heredocs on stdin, so a `-t 0` test inside them is always false (#163).

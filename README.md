@@ -144,10 +144,10 @@ not translated: like the saved report, the debug log stays plain,
 machine-readable text.
 
 `--trace` also works without tmux: the same lines go to the
-`TM_EXCLUSIONS_DEBUG_FIFO` target when one is set, and to stderr otherwise, so
-the request is never silently dropped. It costs one extra traversal of `$HOME`
-(the walk pass) and never changes the scan result, the exclusions or the exit
-status.
+`TM_EXCLUSIONS_DEBUG_FIFO` target when one is set, and to stderr otherwise.
+When stderr is closed and no debug target is set, the run discards trace output.
+It costs one extra traversal of `$HOME` (the walk pass) and never changes the
+scan result, the exclusions or the exit status.
 
 - The flag only takes effect on an interactive TTY. With **stdout redirected**
   (a pipe, a file) or under **`--quiet`**, the option is ignored and the run
