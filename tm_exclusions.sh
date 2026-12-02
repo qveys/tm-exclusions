@@ -1842,21 +1842,25 @@ cannot_privileged_tmutil() {
 
 # Bundle payloads can look like caches. Uninstall still needs to reach them.
 # A real bundle has <x>.app/Contents/Info.plist; a folder that is only named
-# *.app (a domain-named repository) is not one. macOS matches ".app" without
-# regard to case, so the glob does too (Bash 3.2: no ${var,,}).
+# *.app (a domain-named repository) is not one. Match ".app" and "Contents"
+# without regard to case, as on a typical macOS volume.
 pattern_in_app_bundle() {
     [[ "$MODE" != uninstall ]] || return 1
     case "$1" in
-        *.[aA][pP][pP]/Contents/*) ;;
+        *.[aA][pP][pP]/[Cc][Oo][Nn][Tt][Ee][Nn][Tt][Ss]/*) ;;
         *) return 1 ;;
     esac
-    local d="${1%/*}"
+    local d="${1%/*}" contents
     while [[ -n "$d" && "$d" != / ]]; do
         case "$d" in
             *.[aA][pP][pP])
                 # The same bundle must hold the path and the plist: a nested
                 # *.app without a plist does not borrow its parent's.
-                [[ "$1" = "$d/Contents/"* && -f "$d/Contents/Info.plist" ]] && return 0 ;;
+                case "$1" in
+                    "$d/"[Cc][Oo][Nn][Tt][Ee][Nn][Tt][Ss]/*)
+                        contents="${1#"$d/"}"
+                        [[ -f "$d/${contents%%/*}/Info.plist" ]] && return 0 ;;
+                esac ;;
         esac
         d="${d%/*}"
     done

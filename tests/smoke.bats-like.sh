@@ -2709,11 +2709,11 @@ DOMAIN_PATH="$APP_HOME/cal.app/node_modules"
 DOT_APP_PATH="$APP_HOME/.app/node_modules"
 NO_PLIST_PATH="$APP_HOME/foo.app/Contents/Resources/node_modules"
 # A nested *.app with no plist, outside the outer bundle's Contents, is not a bundle.
-FAKE_PATH="$APP_HOME/Outer.app/Fake.app/Contents/node_modules"
+FAKE_PATH="$APP_HOME/Outer.app/Fake.app/cOnTeNtS/node_modules"
 # A nested app inside Outer.app/Contents is part of the outer bundle.
-NESTED_PATH="$APP_HOME/Outer.app/Contents/Inner.app/Contents/node_modules"
+NESTED_PATH="$APP_HOME/Outer.app/contents/Inner.app/Contents/node_modules"
 mkdir -p "$FAKE_PATH" "$NESTED_PATH"
-: > "$APP_HOME/Outer.app/Contents/Info.plist"
+: > "$APP_HOME/Outer.app/contents/Info.plist"
 mkdir -p "$APP_PATH" "$PROJECT_PATH" "$UPPER_PATH" "$DOMAIN_PATH" "$DOT_APP_PATH" \
     "$NO_PLIST_PATH" "$APP_HOME/bin"
 : > "$APP_HOME/Tool Box.app/Contents/Info.plist"
@@ -2758,7 +2758,7 @@ for mode in apply --dry-run --report-only; do
             "$mode still processes a *.app folder that is not a bundle: $not_bundle"
     done
     assert_file_contains "$APP_HOME/report" "SKIP  $NESTED_PATH (inside an application bundle)" \
-        "$mode skips a nested app inside the outer bundle's Contents"
+        "$mode skips a nested app inside the outer bundle's lowercase contents"
     assert_file_contains "$APP_HOME/report" 'Paths checked: 8' \
         "$mode counts every bundle skip as a checked path"
     assert_file_contains "$APP_HOME/report" 'Skipped: 3' \
