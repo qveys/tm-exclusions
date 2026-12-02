@@ -15,7 +15,12 @@ export TM_EXCLUSIONS_SKIP_INVENTORY=1
 export TM_EXCLUSIONS_SKIP_DU=1
 
 TEST_HOME="$(mktemp -d)"
-trap 'rm -rf "${TEST_HOME}"' EXIT
+trap '
+    if [[ -n "${DU_HOME:-}" && -d "${DU_HOME}/restrictedparent/unreadable_subdir" ]]; then
+        chmod 700 "${DU_HOME}/restrictedparent/unreadable_subdir"
+    fi
+    rm -rf "${TEST_HOME}"
+' EXIT
 export HOME="${TEST_HOME}"
 
 # Never use the host Time Machine or Homebrew cache in smoke tests.
@@ -1108,10 +1113,18 @@ cat > "${DU_CONF}" << EOF
 path|${DU_HOME}/restrictedparent|du tolerance test
 EOF
 
-assert_exit_code 0 \
-    "--dry-run exits 0 with partially-unreadable path in config" \
+# Allocate readable blocks alongside the unreadable child.
+dd if=/dev/zero of="${DU_HOME}/restrictedparent/data" bs=1024 count=42 2>/dev/null
+assert_success_output "${DU_HOME}/output" "--dry-run exits 0 with a partially unreadable path" \
     env -u TM_EXCLUSIONS_SKIP_DU HOME="${DU_HOME}" TM_EXCLUSIONS_DEFAULT_CONF="${DU_CONF}" \
-        bash "$TM_EXCLUSIONS" --verbose --dry-run
+        TM_EXCLUSIONS_REPORT="${DU_HOME}/report" bash "$TM_EXCLUSIONS" --lang en --verbose --dry-run
+
+if [[ ! -r "${DU_HOME}/restrictedparent/unreadable_subdir" ]]; then
+    DU_DISPLAY="$(awk -F '\t' '$2 ~ /\/restrictedparent$/ {print $1; exit}' "${DU_HOME}/report")"
+    assert_file_contains "${DU_HOME}/report" \
+        "Space that would be excluded (simulated): ≥ ${DU_DISPLAY} (partial, unmeasured paths: 1)" \
+        "the simulated lower bound matches the partially unreadable directory in Disk usage (#147)"
+fi
 
 assert_exit_code 0 \
     "--report-only exits 0 with partially-unreadable path in config" \
@@ -1130,7 +1143,7 @@ FAKE_DU_BIN="$(mktemp -d "${TEST_HOME}/fake-du.XXXXXX")"
 cat > "${FAKE_DU_BIN}/du" << 'EOF'
 #!/bin/sh
 # Mimic BSD/GNU du on /private/var/folders: partial total, then fail.
-echo "42	dummy"
+echo "2047	dummy"
 exit 1
 EOF
 chmod +x "${FAKE_DU_BIN}/du"
@@ -1145,11 +1158,14 @@ EOF
 assert_success_output "$FAKE_DU_HOME/output" "--dry-run exits 0 when du -sk returns non-zero (#55)" \
     env -u TM_EXCLUSIONS_SKIP_DU HOME="${FAKE_DU_HOME}" PATH="${FAKE_DU_BIN}:${PATH}" \
         TM_EXCLUSIONS_DEFAULT_CONF="${FAKE_DU_CONF}" \
-        bash "$TM_EXCLUSIONS" --verbose --dry-run
+        bash "$TM_EXCLUSIONS" --lang en --verbose --dry-run
 
-assert_file_contains "$FAKE_DU_HOME/output" "42K" "report keeps partial du size when du exits 1 (#55)"
+assert_file_contains "$FAKE_DU_HOME/output" $'1.9M\t' "Disk usage truncates the partial du size (#147)"
+assert_file_contains "$FAKE_DU_HOME/output" \
+    "Space that would be excluded (simulated): ≥ 1.9M (partial, unmeasured paths: 1)" \
+    "the simulated lower bound reuses the partial du size (#147)"
 
-assert_file_contains "$FAKE_DU_HOME/output" "Total (sum of du -sk, KiB): 42" "du total sums the partial KiB when du exits 1 (#55)"
+assert_file_contains "$FAKE_DU_HOME/output" "Total (sum of du -sk, KiB): 2047" "du total sums the partial KiB when du exits 1 (#55)"
 
 rm -rf "${FAKE_DU_BIN}" "${FAKE_DU_HOME}"
 
