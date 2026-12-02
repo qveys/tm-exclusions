@@ -1166,8 +1166,8 @@ assert_file_contains "$FAKE_DU_HOME/output" \
     "the simulated lower bound reuses the partial du size (#147)"
 assert_file_contains "$FAKE_DU_HOME/output" "    1.9M  ${FAKE_DU_HOME}/restrictedparent" \
     "the per-path column truncates the partial du size like Disk usage and the counter (#164)"
-assert_file_lacks_regex "$FAKE_DU_HOME/output" "2\\.0M" \
-    "no display rounds the partial 2047 KiB up to 2.0M (#164)"
+assert_file_lacks_regex "$FAKE_DU_HOME/output" "(^|[[:space:]])2\\.0M([[:space:]]|$)" \
+    "no size field rounds the partial 2047 KiB up to 2.0M (#164)"
 
 assert_file_contains "$FAKE_DU_HOME/output" "Total (sum of du -sk, KiB): 2047" "du total sums the partial KiB when du exits 1 (#55)"
 

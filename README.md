@@ -98,7 +98,8 @@ three disk-size lines, then the saved report path and a copy-pasteable `tmutil i
 labels the figure "space needing exclusion" unless `--dry-run` is also set (the simulated label then wins). When a path has unreadable children, the counters and the Disk usage section
 reuse the partial figure from the same `du` measurement. If any counted size
 is missing or partial, the counters show a lower bound truncated to the displayed
-precision (`≥ 1.0M (partial, unmeasured paths: 1)`). They show `unknown` when no
+precision (`≥ 1.0M (partial, unmeasured paths: 1)`). The per-path size column
+truncates a partial figure the same way instead of rounding it. They show `unknown` when no
 figure was available. For an incomplete parent, the lower bound uses the larger
 of its own figure and the sum of its disjoint descendant figures. The three disk-size lines (sums of the `du -sk` sizes already measured while each path was processed, shown as KB/MB/GB, nested paths counted once):
 - **Excluded on disk (total)**: the paths that are really excluded — already excluded before the run plus those added by it. With `--dry-run` and `--report-only` nothing is added, so it counts only the already excluded paths.
