@@ -138,6 +138,8 @@ test: ## Run all test suites
 	@bash tests/test_trace.sh
 	@echo "Running home edge case tests..."
 	@bash tests/test_home_edge_cases.sh
+	@echo "Running uninstall edge case tests..."
+	@bash tests/test_uninstall_edges.sh
 
 test-summary: ## Run all test suites quietly; print totals and only the failures (nonzero on failure)
 	@bash scripts/test-summary.sh
@@ -190,6 +192,7 @@ lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 	@shellcheck -x -s bash tests/test_tmux_ui.sh
 	@shellcheck -x -s bash tests/test_status_prefetch.sh
 	@shellcheck -x -s bash tests/test_trace.sh
+	@shellcheck -x -s bash tests/test_uninstall_edges.sh
 	@echo "ShellCheck passed."
 
 install: setup ## Install tm-exclusions to PREFIX (Homebrew bin if writable, else /usr/local/bin)

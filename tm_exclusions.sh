@@ -2148,14 +2148,43 @@ tm_is_excluded() {
     fi
 }
 
-# True when an ancestor of the path is excluded. `tmutil isexcluded` answers
-# [Excluded] for every item below an excluded directory, so one read of the
-# parent covers the whole chain.
+# True when an ancestor of the path is excluded (0), false when no ancestor
+# is (1), unknown when the parent status cannot be read (2). `tmutil
+# isexcluded` answers [Excluded] for every item below an excluded directory,
+# so one read of the parent covers the whole chain. A symlink inherits
+# through its target's ancestors, not its lexical parent (/tmp/link ->
+# /excluded/tree/file reads [Excluded] while /tmp is not), so the target's
+# parent is checked too when the lexical parent is not excluded.
 tm_parent_excluded() {
-    local path="${1%/}" parent=""
+    local path="${1%/}" parent="" rc=1 target="" link="" n=0
     parent="$(dirname "$path")"
     [[ -n "$parent" && "$parent" != "$path" ]] || return 1
-    tm_read_status "$parent"
+    if tm_read_status "$parent"; then
+        return 0
+    else
+        rc=$?
+    fi
+    target="$path"
+    while [[ -L "$target" ]]; do
+        [[ "$n" -lt 40 ]] || return "$rc"
+        n=$((n + 1))
+        link="$(readlink "$target")" || return "$rc"
+        case "$link" in
+            /*) target="$link" ;;
+            *) target="$(dirname "$target")/$link" ;;
+        esac
+    done
+    if [[ "$target" != "$path" ]]; then
+        parent="$(dirname "$target")"
+        if [[ -n "$parent" && "$parent" != "$target" ]]; then
+            if tm_read_status "$parent"; then
+                return 0
+            else
+                rc=$?
+            fi
+        fi
+    fi
+    return "$rc"
 }
 
 # Returns 0 when the exclusion is added, 1 on failure, 3 when the addition
@@ -2204,13 +2233,32 @@ tm_remove_exclusion() {
             # set with `sudo … -p` (by a version that routed every path outside
             # $HOME there, or by the fallback of tm_add_exclusion) is left, and
             # only the privileged removal clears it. Below an excluded ancestor
-            # the status is inherited and says nothing about this path: no sudo.
-            if tm_read_status "$path" && ! tm_parent_excluded "$path"; then
+            # the status is inherited and says nothing about this path: no sudo
+            # (this covers symlinks, resolved through their target's parent in
+            # tm_parent_excluded). An unreadable parent (status 2) may still
+            # mean inheritance, so it never triggers a privilege block either:
+            # the plain removal above is reported as-is.
+            if tm_read_status "$path"; then
+                tm_parent_excluded "$path"
+                case "$?" in
+                    0|2) return "$rc" ;;
+                esac
                 sudo_usable || return 3
                 sudo_refresh
                 trace_event TMUTIL "sudo removeexclusion -p $path"
-                sudo tmutil removeexclusion -p "$path" 2>/dev/null
-                return $?
+                if sudo tmutil removeexclusion -p "$path" 2>/dev/null; then
+                    rc=0
+                else
+                    rc=$?
+                fi
+                # The privileged removal can leave the path excluded (a plain
+                # attribute `sudo -p` does not clear, a failing tmutil, ...):
+                # re-read so the report never claims REMOVE for a path that is
+                # still excluded.
+                if tm_read_status "$path"; then
+                    return 1
+                fi
+                return "$rc"
             fi
             return "$rc"
         else
@@ -2219,7 +2267,17 @@ tm_remove_exclusion() {
             fi
             sudo_prepare_for_path "$path"
             trace_event TMUTIL "sudo removeexclusion -p $path"
-            sudo tmutil removeexclusion -p "$path" 2>/dev/null
+            if sudo tmutil removeexclusion -p "$path" 2>/dev/null; then
+                rc=0
+            else
+                rc=$?
+            fi
+            # See the fallback above: never report REMOVE for a path that is
+            # still excluded after the privileged removal.
+            if tm_read_status "$path"; then
+                return 1
+            fi
+            return "$rc"
         fi
     else
         trace_event TMUTIL "removeexclusion $path (simulated)"
