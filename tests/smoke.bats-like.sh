@@ -270,9 +270,11 @@ fi
 echo ""
 echo "--- Report file mode 0600 ---"
 
-# Octal permission bits: BSD stat (macOS) first, GNU stat otherwise.
+# Octal permission bits: GNU stat first, BSD stat (macOS) otherwise.
 file_mode() {
-    stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1" 2>/dev/null || echo "unknown"
+    # GNU first: on Linux `stat -f` succeeds with filesystem status, not the
+    # file mode. BSD stat has no -c and falls through to -f.
+    stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null || echo "unknown"
 }
 
 MODE_HOME="$(mktemp -d "${TEST_HOME}/mode_home.XXXXXX")"
