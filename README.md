@@ -103,7 +103,7 @@ total. The three disk-size lines (sums of the `du -sk` sizes already measured wh
 - **Under blocked or failed rules (upper bound)**: the paths whose exclusion was blocked (privileges) or failed. They are **not** excluded, so they are kept apart from the total above. It is an upper bound: a blocked rule can cover children that are already excluded (for example `CoreSimulator`), whose size is then counted here too. The line only appears when such a path was met. A path whose Time Machine status could not be read is not measured.
 
 None of the three lines is shown by `--uninstall` or with `TM_EXCLUSIONS_SKIP_DU=1`. Interactive terminals only: `--quiet`, pipes and `NO_COLOR` runs print no banner (`--quiet` stdout keeps only the excluded-on-disk line — the new-this-run and blocked lines stay in the saved report — but it benefits from the size-formatting fix at unit boundaries, e.g. `1048575K` now prints `1.0G` instead of `1024.0M`;
-the figure is in the saved report and, for non-quiet plain runs, in the printed counters), and `TM_EXCLUSIONS_SKIP_DU=1` hides the size figures.
+the figure is in the saved report and, for non-quiet plain runs, in the printed counters).
 
 Try `bash tm_exclusions.sh --dry-run --lang fr` in your terminal.
 Pipes, redirected output, `TERM=dumb` and `NO_COLOR=1` use the same compact
@@ -586,7 +586,7 @@ launchctl load ~/Library/LaunchAgents/com.tm-exclusions.weekly.plist
 - `--uninstall` removes exclusions matching current configured static rules, dynamic matches, and discovered extra paths. It also drops retired catalog paths that are still excluded (today: the former `$HOME/Library/Developer/CoreSimulator` parent, and `$HOME/.gradle`, which the `.gradle` pattern used to match as a whole).
 - Apply and `--dry-run` drop those same retired exclusions when `tmutil` still has them, then add the granular rules (CoreSimulator subdirs, `~/.gradle/caches` and `~/.gradle/wrapper`); `--dry-run` only reports the removal. A retired path you still exclude with your own `path` rule is not migrated (`--uninstall` still removes it, like any static rule), and a `keep` rule below a retired path never blocks its removal. Manual equivalent: `tmutil removeexclusion "$HOME/Library/Developer/CoreSimulator"` and `tmutil removeexclusion "$HOME/.gradle"`.
 - Dynamic scan depth is intentionally capped to `find -maxdepth 6`.
-- Apply, dry-run, and report-only show pattern matches inside real `.app` bundles (`Name.app/Contents/` with an `Info.plist`) as `SKIP`. A folder that is only named `*.app` is not a bundle and is processed normally. These directories are part of the installed app. Uninstall still finds them to remove exclusions added by earlier versions.
+- Apply, dry-run, and report-only show pattern matches inside real `.app` bundles (`Name.app/Contents/` with an `Info.plist`) as `SKIP`. The `.app` suffix and `Contents` directory name are matched without regard to case. A folder that is only named `*.app` is not a bundle and is processed normally. These directories are part of the installed app. Uninstall still finds them to remove exclusions added by earlier versions.
 - Dynamic scanning preserves tabs in paths and skips paths containing newlines.
 - Default stdout shows grouped results and counters. `--verbose` adds per-path status lines; in plain output it also prints the full report. `--quiet` continues to print the full report without status lines and takes precedence over `--verbose`. The full report is always saved.
 - On non-macOS or without `tmutil`, behavior is simulated (useful for tests).
