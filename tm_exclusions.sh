@@ -3728,6 +3728,24 @@ resolve_report_out_path() {
     printf '%s' "${REPORT_FILE}"
 }
 
+# Write a report file readable by its owner only (#149). The report lists
+# installed apps, PATH directories and project paths. An existing regular
+# file is set to 0600 before it is truncated (a failed chmod leaves it
+# untouched); a new file is created under umask 077. An existing non-regular
+# target (/dev/null, a FIFO) is written as is, without chmod. Any failure
+# returns non-zero (caller records the error).
+write_private_report() {
+    local dest="$1" content="$2"
+    mkdir -p "$(dirname "${dest}")" 2>/dev/null || return 1
+    if [[ -f "${dest}" ]]; then
+        chmod 600 "${dest}" 2>/dev/null || return 1
+    elif [[ ! -e "${dest}" ]]; then
+        (umask 077; : > "${dest}") 2>/dev/null || return 1
+        chmod 600 "${dest}" 2>/dev/null || return 1
+    fi
+    printf '%s\n' "${content}" > "${dest}" 2>/dev/null
+}
+
 desktop_report_enabled() {
     # CLI flag always enables (there is no --no-desktop-report).
     if [[ "${DESKTOP_REPORT}" -eq 1 ]]; then
@@ -4242,7 +4260,7 @@ ${MSG_REPORT_RULE_SUMMARY_EMPTY}"
     # Write the report before the banner so the banner only advertises a file
     # that really exists (#44).
     out_path="$(resolve_report_out_path)"
-    if mkdir -p "$(dirname "${out_path}")" 2>/dev/null && printf '%s\n' "$report" > "${out_path}" 2>/dev/null; then
+    if write_private_report "${out_path}" "$report"; then
         report_saved=1
     fi
 
@@ -4276,7 +4294,7 @@ ${MSG_REPORT_RULE_SUMMARY_EMPTY}"
 
     if desktop_report_enabled; then
         desk_copy="${HOME}/Desktop/tm-exclusions_last_report.txt"
-        if mkdir -p "${HOME}/Desktop" 2>/dev/null && printf '%s\n' "$report" > "${desk_copy}" 2>/dev/null; then
+        if write_private_report "${desk_copy}" "$report"; then
             log_info "${MSG_REPORT_DESKTOP_COPY} ${desk_copy}"
         else
             record_error "${MSG_ERROR_REPORT_WRITE} ${desk_copy}"
