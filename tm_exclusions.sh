@@ -81,6 +81,11 @@ EXTRA_PATHS=""
 # Normalized existing paths; deduplicated once for the optional du summary
 DU_PATHS=""
 SUDO_KEEPALIVE_PID=""
+# 1 when stdin was a terminal at startup (set once in main). process_path runs
+# in loops fed by heredocs, where `[[ -t 0 ]]` is always false.
+INTERACTIVE_TTY=0
+# 1 after a sudo prompt failed: later paths are blocked without a new prompt.
+SUDO_PROMPT_FAILED=0
 # Temporary paths to remove on exit/signal, and the private work directory that
 # holds every temporary file (see ensure_tmp_dir)
 TMP_FILES=""
@@ -112,12 +117,31 @@ TMUX_SUP_PID=""
 # ---------------------------------------------------------------------------
 # i18n locale resolution
 # ---------------------------------------------------------------------------
-resolve_script_dir() {
-    local source_dir
-    source_dir="$(dirname -- "${BASH_SOURCE[0]}")" || return 1
+# Physical path of this script: follows a chain of file symlinks (a link in a
+# bin directory to a checkout's script) with plain readlink, as macOS readlink
+# has no -f; Bash 3.2-safe. Directory symlinks are resolved by cd -P.
+resolve_script_path() {
+    local path="${BASH_SOURCE[0]}" target source_dir hops=0
+    while [[ -L "$path" && "$hops" -lt 40 ]]; do
+        target="$(readlink -- "$path")" || break
+        case "$target" in
+            /*) path="$target" ;;
+            *) path="$(dirname -- "$path")/$target" ;;
+        esac
+        hops=$((hops + 1))
+    done
+    source_dir="$(dirname -- "$path")" || return 1
     # A bare "-" is special to cd even after --.
     [[ "$source_dir" != -* ]] || source_dir="./$source_dir"
-    CDPATH='' cd -P -- "$source_dir" >/dev/null 2>&1 && pwd
+    source_dir="$(CDPATH='' cd -P -- "$source_dir" >/dev/null 2>&1 && pwd)" || return 1
+    printf '%s/%s\n' "${source_dir%/}" "${path##*/}"
+}
+
+resolve_script_dir() {
+    local script_path
+    script_path="$(resolve_script_path)" || return 1
+    script_path="${script_path%/*}"
+    printf '%s\n' "${script_path:-/}"
 }
 
 # Finds the locales/ directory. Tries in order:
@@ -1240,10 +1264,14 @@ path_size_column() {
             du_size_record "$np" "$szk"
         fi
         PATH_SIZE_KB="$szk"
+        # A partial size ("!") is a lower bound: truncate it like the Disk
+        # usage section and the counters do, never round it up (#164).
+        local mode=""
+        case "$szk" in *!) mode="floor" ;; esac
         szk="${szk%!}"
         case "$szk" in
             ''|*[!0-9]*) PATH_SIZE_COL="-" ;;
-            *) PATH_SIZE_COL="$(format_size_kb "$szk")" ;;
+            *) PATH_SIZE_COL="$(format_size_kb "$szk" "$mode")" ;;
         esac
     else
         PATH_SIZE_COL="-"
@@ -1536,7 +1564,7 @@ tmux_launch() {
     sock_bytes="$(printf '%s' "${sock}" | LC_ALL=C wc -c)"
     sock_bytes="${sock_bytes//[[:space:]]/}"
     local script_path
-    script_path="$(resolve_script_dir)/$(basename "${BASH_SOURCE[0]}")"
+    script_path="$(resolve_script_path)"
     if [[ -z "${sock_bytes}" || "${sock_bytes}" -ge 104 ]]; then
         log_error "${MSG_TMUX_FALLBACK}"
         return 1
@@ -1798,19 +1826,25 @@ sudo_prepare_for_path() {
     sudo_refresh
 }
 
-# Start the keepalive and refresh the sudo timestamp (TTY may prompt).
+# Start the keepalive and refresh the sudo timestamp (TTY may prompt: sudo reads
+# the password from the terminal, not from the loop's stdin). Returns 1 when the
+# refresh fails; later paths then stop prompting (see sudo_usable).
 sudo_refresh() {
     sudo_keepalive_start
-    sudo -v 2>/dev/null || true
+    sudo -v 2>/dev/null && return 0
+    SUDO_PROMPT_FAILED=1
+    return 1
 }
 
 # True when sudo can run without blocking: cached/passwordless credentials, or a
-# TTY to prompt on. False in non-interactive runs without them (CI / smoke).
+# terminal to prompt on (INTERACTIVE_TTY, decided once in main). False in
+# non-interactive runs without them (cron, launchd, CI / smoke). Only `sudo -n`
+# runs here, so dry-run can call it and never prompts.
 sudo_usable() {
     if sudo -n true 2>/dev/null; then
         return 0
     fi
-    if [[ -t 0 ]]; then
+    if [[ "${INTERACTIVE_TTY}" -eq 1 && "${SUDO_PROMPT_FAILED}" -eq 0 ]]; then
         return 0
     fi
     return 1
@@ -2174,12 +2208,12 @@ tm_add_exclusion() {
             # Writable by `-w`, yet the attribute cannot be set (ACL, SIP, an
             # admin-group quirk): fall back to the fixed-path route.
             sudo_usable || return 3
-            sudo_refresh
+            sudo_refresh || return 3
         else
             if ! privileged_tmutil_ok "$path"; then
                 return 3
             fi
-            sudo_prepare_for_path "$path"
+            sudo_prepare_for_path "$path" || return 3
         fi
         trace_event TMUTIL "sudo addexclusion -p $path"
         { add_stderr="$(sudo tmutil addexclusion -p "$path" 2>&1 >&3)"; } 3>&1
@@ -2208,7 +2242,7 @@ tm_remove_exclusion() {
             # the status is inherited and says nothing about this path: no sudo.
             if tm_read_status "$path" && ! tm_parent_excluded "$path"; then
                 sudo_usable || return 3
-                sudo_refresh
+                sudo_refresh || return 3
                 trace_event TMUTIL "sudo removeexclusion -p $path"
                 sudo tmutil removeexclusion -p "$path" 2>/dev/null
                 return $?
@@ -2218,7 +2252,7 @@ tm_remove_exclusion() {
             if ! privileged_tmutil_ok "$path"; then
                 return 3
             fi
-            sudo_prepare_for_path "$path"
+            sudo_prepare_for_path "$path" || return 3
             trace_event TMUTIL "sudo removeexclusion -p $path"
             sudo tmutil removeexclusion -p "$path" 2>/dev/null
         fi
@@ -3698,6 +3732,24 @@ resolve_report_out_path() {
     printf '%s' "${REPORT_FILE}"
 }
 
+# Write a report file readable by its owner only (#149). The report lists
+# installed apps, PATH directories and project paths. An existing regular
+# file is set to 0600 before it is truncated (a failed chmod leaves it
+# untouched); a new file is created under umask 077. An existing non-regular
+# target (/dev/null, a FIFO) is written as is, without chmod. Any failure
+# returns non-zero (caller records the error).
+write_private_report() {
+    local dest="$1" content="$2"
+    mkdir -p "$(dirname "${dest}")" 2>/dev/null || return 1
+    if [[ -f "${dest}" ]]; then
+        chmod 600 "${dest}" 2>/dev/null || return 1
+    elif [[ ! -e "${dest}" ]]; then
+        (umask 077; : > "${dest}") 2>/dev/null || return 1
+        chmod 600 "${dest}" 2>/dev/null || return 1
+    fi
+    printf '%s\n' "${content}" > "${dest}" 2>/dev/null
+}
+
 desktop_report_enabled() {
     # CLI flag always enables (there is no --no-desktop-report).
     if [[ "${DESKTOP_REPORT}" -eq 1 ]]; then
@@ -4156,7 +4208,7 @@ ${space_label} ${SPACE_EXCL_DISP}"
     report="${MSG_REPORT_TITLE}
 Host: $(hostname 2>/dev/null || echo unknown)
 User: $(id -un 2>/dev/null || echo unknown)
-${PROGRAM_NAME} ${VERSION}
+${PROGRAM_NAME} $(display_version)
 Date: $(date '+%Y-%m-%d %H:%M:%S')
 Mode: ${MODE}${dry_run_note}
 
@@ -4212,7 +4264,7 @@ ${MSG_REPORT_RULE_SUMMARY_EMPTY}"
     # Write the report before the banner so the banner only advertises a file
     # that really exists (#44).
     out_path="$(resolve_report_out_path)"
-    if mkdir -p "$(dirname "${out_path}")" 2>/dev/null && printf '%s\n' "$report" > "${out_path}" 2>/dev/null; then
+    if write_private_report "${out_path}" "$report"; then
         report_saved=1
     fi
 
@@ -4246,7 +4298,7 @@ ${MSG_REPORT_RULE_SUMMARY_EMPTY}"
 
     if desktop_report_enabled; then
         desk_copy="${HOME}/Desktop/tm-exclusions_last_report.txt"
-        if mkdir -p "${HOME}/Desktop" 2>/dev/null && printf '%s\n' "$report" > "${desk_copy}" 2>/dev/null; then
+        if write_private_report "${desk_copy}" "$report"; then
             log_info "${MSG_REPORT_DESKTOP_COPY} ${desk_copy}"
         else
             record_error "${MSG_ERROR_REPORT_WRITE} ${desk_copy}"
@@ -4288,8 +4340,52 @@ show_help() {
     echo "${MSG_HELP_TYPES}"
 }
 
+# Version shown to the user. VERSION stays the plain release number (make
+# version and the release tooling parse it). When the resolved script sits in
+# a checkout or worktree of this project (.git, locales/en.sh and
+# config/default.conf next to it), build info from the v<VERSION> tag is
+# appended: "1.4.1+5 (9171049, dirty)" N commits after the tag, "1.4.1
+# (9171049)" on it, "1.4.1 (9171049, untagged)" when the tag is not reachable
+# (shallow clone, no tags, other version). Otherwise (make install, Homebrew,
+# an unrelated repository), without git, or when git describe fails, the plain
+# VERSION is printed. One git call per invocation; each caller runs it once.
+display_version() {
+    local script_dir="" desc="" rest="" count=0 sha="" dirty="" untagged=""
+    script_dir="$(resolve_script_dir)" || script_dir=""
+    if [[ -n "$script_dir" && -e "$script_dir/.git" \
+        && -f "$script_dir/locales/en.sh" && -f "$script_dir/config/default.conf" ]] \
+        && command -v git >/dev/null 2>&1; then
+        # The ceiling stops git at the script directory: an empty .git there
+        # must not make it fall back to an enclosing, unrelated repository.
+        desc="$(unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+            GIT_CEILING_DIRECTORIES="${script_dir%/*}" git -C "$script_dir" describe --tags --long --always --dirty --abbrev=7 \
+                --match "v${VERSION}" 2>/dev/null)" || desc=""
+        if [[ "$desc" == *-dirty ]]; then
+            dirty=", dirty"
+            desc="${desc%-dirty}"
+        fi
+        if [[ "$desc" == "v${VERSION}-"* ]]; then
+            rest="${desc#"v${VERSION}-"}"
+            if [[ "$rest" =~ ^([0-9]+)-g([0-9a-f]+)$ ]]; then
+                count="${BASH_REMATCH[1]}"
+                sha="${BASH_REMATCH[2]}"
+            fi
+        elif [[ "$desc" =~ ^[0-9a-f]+$ ]]; then
+            sha="$desc"
+            untagged=", untagged"
+        fi
+    fi
+    if [[ -z "$sha" ]]; then
+        printf '%s\n' "$VERSION"
+    elif [[ "$count" -gt 0 ]]; then
+        printf '%s\n' "${VERSION}+${count} (${sha}${dirty})"
+    else
+        printf '%s\n' "${VERSION} (${sha}${dirty}${untagged})"
+    fi
+}
+
 show_version() {
-    echo "${PROGRAM_NAME} ${VERSION}"
+    echo "${PROGRAM_NAME} $(display_version)"
 }
 
 # ---------------------------------------------------------------------------
@@ -4422,6 +4518,10 @@ main() {
     trap 'on_signal INT' INT
     trap 'on_signal TERM' TERM
     trap 'on_signal HUP' HUP
+
+    # Decide interactivity here, in the main shell: the processing loops read
+    # heredocs on stdin, so a `-t 0` test inside them is always false (#163).
+    if [[ -t 0 ]]; then INTERACTIVE_TTY=1; fi
 
     prescan_args "$@"
     detect_language

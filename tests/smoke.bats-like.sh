@@ -266,6 +266,85 @@ else
     printf '%b  PASS%b default run: no Desktop copy (default OFF)\n' "$GREEN" "$NC"
 fi
 
+# ---- Report files are private: mode 0600 (#149) ----
+echo ""
+echo "--- Report file mode 0600 ---"
+
+# Octal permission bits: GNU stat first, BSD stat (macOS) otherwise.
+file_mode() {
+    # GNU first: on Linux `stat -f` succeeds with filesystem status, not the
+    # file mode. BSD stat has no -c and falls through to -f.
+    stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null || echo "unknown"
+}
+
+MODE_HOME="$(mktemp -d "${TEST_HOME}/mode_home.XXXXXX")"
+MODE_DEFAULT_REPORT="${MODE_HOME}/.config/tm_exclusions/last_report.txt"
+MODE_ENV_REPORT="${MODE_HOME}/env_report.txt"
+MODE_DESK="${MODE_HOME}/Desktop/tm-exclusions_last_report.txt"
+
+# Default path, new file (run under a permissive umask so 0600 comes from the tool).
+(umask 022; env -u TM_EXCLUSIONS_REPORT -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" \
+    bash "$TM_EXCLUSIONS" --dry-run >/dev/null 2>&1) || true
+assert_eq "600" "$(file_mode "${MODE_DEFAULT_REPORT}")" "default report file is created with mode 0600"
+
+# Default path, pre-existing 0644 file is tightened on rewrite.
+chmod 644 "${MODE_DEFAULT_REPORT}"
+(umask 022; env -u TM_EXCLUSIONS_REPORT -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" \
+    bash "$TM_EXCLUSIONS" --dry-run >/dev/null 2>&1) || true
+assert_eq "600" "$(file_mode "${MODE_DEFAULT_REPORT}")" "pre-existing 0644 report is rewritten with mode 0600"
+assert_file_contains "${MODE_DEFAULT_REPORT}" "Host:" "rewritten 0600 report still holds the report"
+
+# TM_EXCLUSIONS_REPORT, new file.
+(umask 022; env -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" TM_EXCLUSIONS_REPORT="${MODE_ENV_REPORT}" \
+    bash "$TM_EXCLUSIONS" --dry-run >/dev/null 2>&1) || true
+assert_eq "600" "$(file_mode "${MODE_ENV_REPORT}")" "TM_EXCLUSIONS_REPORT file is created with mode 0600"
+
+# --desktop-report: new copy, then a pre-existing 0644 copy.
+(umask 022; env -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" TM_EXCLUSIONS_REPORT="${MODE_ENV_REPORT}" \
+    bash "$TM_EXCLUSIONS" --desktop-report --dry-run >/dev/null 2>&1) || true
+assert_eq "600" "$(file_mode "${MODE_DESK}")" "--desktop-report copy is created with mode 0600"
+chmod 644 "${MODE_DESK}"
+(umask 022; env -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" TM_EXCLUSIONS_REPORT="${MODE_ENV_REPORT}" \
+    bash "$TM_EXCLUSIONS" --desktop-report --dry-run >/dev/null 2>&1) || true
+assert_eq "600" "$(file_mode "${MODE_DESK}")" "pre-existing 0644 Desktop copy is rewritten with mode 0600"
+
+# chmod stub: logs every call and fails for paths containing "chmod_fail".
+MODE_BIN="${MODE_HOME}/chmod-bin"
+MODE_CHMOD_LOG="${MODE_HOME}/chmod.log"
+mkdir -p "${MODE_BIN}"
+REAL_CHMOD="$(command -v chmod)"
+cat > "${MODE_BIN}/chmod" <<STUB
+#!/bin/bash
+printf '%s\\n' "\$*" >> "${MODE_CHMOD_LOG}"
+case "\$*" in *chmod_fail*) exit 1 ;; esac
+exec "${REAL_CHMOD}" "\$@"
+STUB
+"${REAL_CHMOD}" +x "${MODE_BIN}/chmod"
+
+# A non-regular target (/dev/null) is written as before: saved, no chmod.
+# The compact console report has no "Summary by rule" section; the full
+# report (dumped only when the save fails) has one.
+: > "${MODE_CHMOD_LOG}"
+MODE_DEVNULL_OUT="${MODE_HOME}/devnull.out"
+env -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" PATH="${MODE_BIN}:${PATH}" \
+    TM_EXCLUSIONS_REPORT=/dev/null bash "$TM_EXCLUSIONS" --lang en --dry-run > "${MODE_DEVNULL_OUT}" 2>&1 || true
+assert_file_contains "${MODE_DEVNULL_OUT}" "Report saved to: /dev/null" "TM_EXCLUSIONS_REPORT=/dev/null is reported as saved"
+assert_true "TM_EXCLUSIONS_REPORT=/dev/null does not warn about the save" \
+    not grep -qF "Could not save report" "${MODE_DEVNULL_OUT}"
+assert_true "TM_EXCLUSIONS_REPORT=/dev/null does not dump the report on stdout" \
+    not grep -qF "=== Summary by rule ===" "${MODE_DEVNULL_OUT}"
+assert_true "TM_EXCLUSIONS_REPORT=/dev/null: no chmod on /dev/null" \
+    not grep -qF "/dev/null" "${MODE_CHMOD_LOG}"
+
+# An existing report whose chmod fails keeps its content and is reported.
+MODE_FAIL_REPORT="${MODE_HOME}/chmod_fail_report.txt"
+printf 'OLD REPORT\n' > "${MODE_FAIL_REPORT}"
+MODE_FAIL_OUT="${MODE_HOME}/chmod_fail.out"
+env -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" PATH="${MODE_BIN}:${PATH}" \
+    TM_EXCLUSIONS_REPORT="${MODE_FAIL_REPORT}" bash "$TM_EXCLUSIONS" --lang en --dry-run > "${MODE_FAIL_OUT}" 2>&1 || true
+assert_eq "OLD REPORT" "$(cat "${MODE_FAIL_REPORT}")" "report whose chmod fails keeps its previous content"
+assert_file_contains "${MODE_FAIL_OUT}" "Could not save report to: ${MODE_FAIL_REPORT}" "report whose chmod fails is reported as not saved"
+
 # ---- Homebrew inventory: casks and formulae listed by name (#48) ----
 echo ""
 echo "--- Homebrew inventory (#48) ---"
@@ -1164,6 +1243,10 @@ assert_file_contains "$FAKE_DU_HOME/output" $'1.9M\t' "Disk usage truncates the 
 assert_file_contains "$FAKE_DU_HOME/output" \
     "Space that would be excluded (simulated): ≥ 1.9M (partial, unmeasured paths: 1)" \
     "the simulated lower bound reuses the partial du size (#147)"
+assert_file_contains "$FAKE_DU_HOME/output" "    1.9M  ${FAKE_DU_HOME}/restrictedparent" \
+    "the per-path column truncates the partial du size like Disk usage and the counter (#164)"
+assert_file_lacks_regex "$FAKE_DU_HOME/output" "(^|[[:space:]])2\\.0M([[:space:]]|$)" \
+    "no size field rounds the partial 2047 KiB up to 2.0M (#164)"
 
 assert_file_contains "$FAKE_DU_HOME/output" "Total (sum of du -sk, KiB): 2047" "du total sums the partial KiB when du exits 1 (#55)"
 
@@ -2586,11 +2669,24 @@ esac
 exit 0
 STUB
 # WR_SUDO=1: passwordless sudo is available. Default: sudo needs a password.
+# WR_SUDO=prompt / deny: no cached credentials; `sudo -v` stands for the
+# terminal prompt (logged in sudo-prompts), answered or refused. An answered
+# prompt caches the credentials for the rest of the run.
 # WR_SUDO and WR_ATTR_FAIL are set as a prefix of one wr_run call.
 cat > "$WR_BIN/sudo" <<'STUB'
 #!/bin/sh
 printf 'sudo %s\n' "$*" >> "$WR_STATE/sudo-calls"
-[ "${WR_SUDO:-0}" = 1 ] || exit 1
+case "${WR_SUDO:-0}" in
+    1) ;;
+    prompt|deny)
+        if [ ! -e "$WR_STATE/sudo-cached" ]; then
+            [ "$1" = -v ] || exit 1
+            printf 'prompt\n' >> "$WR_STATE/sudo-prompts"
+            [ "$WR_SUDO" = prompt ] || exit 1
+            : > "$WR_STATE/sudo-cached"
+        fi ;;
+    *) exit 1 ;;
+esac
 case "$1" in
     -n|-v) exit 0 ;;
     tmutil) shift; WR_ROOT=1 exec tmutil "$@" ;;
@@ -2605,6 +2701,25 @@ wr_run() {
     WR_RC=0
     "${WR_ENV[@]}" bash "$TM_EXCLUSIONS" "$@" < /dev/null \
         > "$WR_HOME/out" 2> "$WR_HOME/err" || WR_RC=$?
+}
+# Same run with stdin on a pseudo-terminal, as in an interactive shell. The
+# processing loops read heredocs, so only the startup check can see it (#163).
+# Sets WR_TTY=0 when no `script` variant can allocate one.
+wr_tty_run() {
+    WR_RC=0
+    WR_TTY=1
+    if script -qec true /dev/null >/dev/null 2>&1; then
+        "${WR_ENV[@]}" script -qec "$(printf '%q ' bash "$TM_EXCLUSIONS" "$@")" /dev/null \
+            < /dev/null > "$WR_HOME/out" 2> "$WR_HOME/err" || WR_RC=$?
+    elif script -q /dev/null true < /dev/null >/dev/null 2>&1; then
+        "${WR_ENV[@]}" script -q /dev/null bash "$TM_EXCLUSIONS" "$@" \
+            < /dev/null > "$WR_HOME/out" 2> "$WR_HOME/err" || WR_RC=$?
+    else
+        WR_TTY=0
+    fi
+}
+wr_sudo_reset() {
+    rm -f "$WR_STATE/sudo-calls" "$WR_STATE/sudo-prompts" "$WR_STATE/sudo-cached"
 }
 
 # Use an existing root-owned path. All tmutil and sudo calls go to the stubs.
@@ -2633,6 +2748,51 @@ assert_eq 0 "$WR_RC" "system removal dry run with sudo exits 0"
 assert_file_contains "$WR_HOME/report" 'WOULD_REMOVE /usr/bin (sudo)' "system removal plan marks sudo"
 assert_file_contains "$WR_HOME/out" '/usr/bin (sudo)' "system removal console marks sudo"
 assert_true "dry runs only probe sudo non-interactively" test -z "$(grep -vxF 'sudo -n true' "$WR_STATE/sudo-calls")"
+
+# Interactive runs (#163): a terminal and no cached credentials. Two root-owned
+# paths check that sudo prompts once for the whole run.
+printf 'path|/usr/bin|system directory\npath|/usr/lib|system libraries\n' > "$WR_HOME/rules"
+: > "$WR_STATE/fixed"; : > "$WR_STATE/calls"; wr_sudo_reset
+WR_SUDO=prompt wr_tty_run --dry-run
+if [[ "$WR_TTY" -eq 0 ]]; then
+    test_skip pty "interactive sudo routing: no \`script\` command can allocate a terminal"
+else
+    assert_eq 0 "$WR_RC" "interactive dry run without a sudo cache exits 0"
+    assert_file_contains "$WR_HOME/report" 'WOULD /usr/bin (sudo)' \
+        "interactive dry run without a sudo cache plans the sudo route, as apply would prompt"
+    assert_true "interactive dry run never prompts for sudo" test ! -e "$WR_STATE/sudo-prompts"
+    assert_true "interactive dry run only probes sudo non-interactively" \
+        test -z "$(grep -vxF 'sudo -n true' "$WR_STATE/sudo-calls")"
+
+    wr_sudo_reset
+    WR_SUDO=prompt wr_tty_run
+    assert_eq 0 "$WR_RC" "interactive apply without a sudo cache exits 0 after the prompt"
+    assert_file_contains "$WR_HOME/report" 'ADD   /usr/bin' \
+        "interactive apply excludes a privileged path after the prompt"
+    assert_file_contains "$WR_STATE/calls" 'sudo addexclusion -p /usr/bin' \
+        "interactive apply takes the sudo tmutil addexclusion -p route"
+    assert_file_contains "$WR_STATE/calls" 'sudo addexclusion -p /usr/lib' \
+        "interactive apply reuses the credentials for the next privileged path"
+    assert_eq 1 "$(wc -l < "$WR_STATE/sudo-prompts" | tr -d ' ')" \
+        "interactive apply prompts for sudo once"
+
+    : > "$WR_STATE/fixed"; : > "$WR_STATE/calls"; wr_sudo_reset
+    WR_SUDO=deny wr_tty_run
+    assert_eq 1 "$WR_RC" "interactive apply with a refused prompt exits 1"
+    assert_file_contains "$WR_HOME/report" 'Blocked (privileges): 2' \
+        "a refused prompt blocks the privileged paths"
+    assert_eq 1 "$(wc -l < "$WR_STATE/sudo-prompts" | tr -d ' ')" \
+        "a refused prompt is not asked again for the next path"
+    assert_file_lacks_regex "$WR_STATE/calls" '^sudo ' "a refused prompt runs no privileged tmutil call"
+fi
+# No terminal and no cache (cron, launchd, CI): blocked, no prompt.
+: > "$WR_STATE/fixed"; : > "$WR_STATE/calls"; wr_sudo_reset
+WR_SUDO=prompt wr_run
+assert_eq 1 "$WR_RC" "non-interactive apply without a sudo cache exits 1"
+assert_file_contains "$WR_HOME/report" 'Blocked (privileges): 2' \
+    "non-interactive apply without a sudo cache blocks the privileged paths"
+assert_true "non-interactive apply never prompts for sudo" test ! -e "$WR_STATE/sudo-prompts"
+wr_sudo_reset
 : > "$WR_STATE/fixed"
 : > "$WR_STATE/calls"
 rm -f "$WR_STATE/sudo-calls"
