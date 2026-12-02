@@ -109,7 +109,9 @@ provenance. Auto-derived zones have no explicit rule context. The report header 
 console show **Prune zones:** separately from **Skipped:** (`TOTAL_SKIPPED` stays
 unchanged). When `TM_EXCLUSIONS_NO_SCAN_PRUNE=1` restores full traversal, each discovered
 match rejected by the prune post-filter emits the same detail and increments the same
-counter; its context comes from the covering prune rule, rather than the matched pattern.
+counter. When loading config, the parser collects explicit prune rules in declaration
+order. The report uses the first rule that covers the path, so each decision scans only
+the prune rules.
 
 Package-manager reinstalls often leave a sibling of a catalogued cache (e.g. `~/.bun.bak` next to `~/.bun`). Those trees are not covered by the live-path prune (`~/.bun` does not match `~/.bun.bak`), so the default catalog ships explicit prune zones for `.bak` / `.old` siblings of `.bun`, `.npm`, `.yarn`, `.pnpm-store`, and `.cargo` ([#25](https://github.com/qveys/tm-exclusions/issues/25)). This stops the `dist` / `node_modules` scan from emitting one exclusion per nested package without excluding the backup directory from Time Machine.
 

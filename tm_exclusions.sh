@@ -63,6 +63,7 @@ CONF_PATTERNS=""
 CONF_PRUNES=""
 CONF_KEEPS=""
 CONF_RULES=""
+CONF_PRUNE_RULES=""
 RULE_CONTEXT=""
 # Category (#@<Name> section marker) of the rule being parsed or processed; empty
 # means the default category (rules before any marker, or `#@` with no name).
@@ -2366,8 +2367,10 @@ ${entry_target}"
                 # Keep literal names for find -path; directory separators at
                 # the end do not change the zone, including the root itself.
                 while [[ "$entry_target" == ?*/ ]]; do entry_target="${entry_target%/}"; done
-                CONF_RULES="${CONF_RULES}prune|${entry_target}|${RULE_CATEGORY}|${RULE_CONTEXT}
+                local prune_rule="prune|${entry_target}|${RULE_CATEGORY}|${RULE_CONTEXT}
 "
+                CONF_RULES="${CONF_RULES}${prune_rule}"
+                CONF_PRUNE_RULES="${CONF_PRUNE_RULES}${prune_rule}"
                 if [[ -z "${CONF_PRUNES}" ]]; then
                     CONF_PRUNES="${entry_target}"
                 else
@@ -2429,6 +2432,7 @@ load_config() {
     CONF_PRUNES=""
     CONF_KEEPS=""
     CONF_RULES=""
+    CONF_PRUNE_RULES=""
     CONF_SCAN_IMAGES=0
     CONF_REPORT_PATH=""
     CONF_DESKTOP_REPORT=0
@@ -2917,7 +2921,7 @@ EOF
 }
 
 # Prune decisions are scan results, separate from skipped exclusion checks.
-# Look up the covering explicit rule (also for the full-traversal fallback).
+# Look up the first covering rule in the explicit prune rules collected at load.
 # Auto-derived .bak/.old zones have no explicit config provenance.
 record_prune() {
     local path="$1" type target category context
@@ -2929,7 +2933,7 @@ record_prune() {
             break
         fi
     done <<EOF
-${CONF_RULES}
+${CONF_PRUNE_RULES}
 EOF
     TOTAL_PRUNED=$((TOTAL_PRUNED + 1))
     log_path_result prune "$path" "  PRUNE  $path ($MSG_PRUNE_SKIP)"

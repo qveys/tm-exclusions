@@ -23,6 +23,8 @@ All notable changes to this project will be documented in this file.
 
 ### Performance
 
+- **Faster prune reporting during full traversal** ([#158](https://github.com/qveys/tm-exclusions/issues/158)). Each prune decision looks up its source in the explicit prune rules collected at config load. With `TM_EXCLUSIONS_NO_SCAN_PRUNE=1`, a synthetic tree with 400 matches under one default prune zone took 6.4 s, down from 7.3 s (median of three runs with Bash 3.2). All 400 entries kept the same rule context.
+
 - **Time Machine statuses are read in parallel**: a run checks about a thousand paths, and one `tmutil isexcluded` costs an XPC round trip of 0.07-0.15 s (more while a backup runs), so a full run spent minutes between paths. The candidate lists (static rules, discovered matches, extra paths) are now read once by `TM_EXCLUSIONS_STATUS_JOBS` concurrent `tmutil` processes (default 4) before the decision loop, which finds each answer in that table; writes stay one at a time, in order. Measured on a developer Mac with a backup running: status checks went from ~180 s to ~25 s. `TM_EXCLUSIONS_STATUS_JOBS=1` restores the previous behaviour. The time is not in `du`: on the same machine `TM_EXCLUSIONS_SKIP_DU=1` saves ~70 s but leaves the per-path round trips. Covered by `tests/test_status_prefetch.sh` (one check per path, real concurrency, sequential mode, unreadable status still an error).
 
 ### Features
