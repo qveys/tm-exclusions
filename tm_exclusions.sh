@@ -80,6 +80,11 @@ EXTRA_PATHS=""
 # Normalized existing paths; deduplicated once for the optional du summary
 DU_PATHS=""
 SUDO_KEEPALIVE_PID=""
+# 1 when stdin was a terminal at startup (set once in main). process_path runs
+# in loops fed by heredocs, where `[[ -t 0 ]]` is always false.
+INTERACTIVE_TTY=0
+# 1 after a sudo prompt failed: later paths are blocked without a new prompt.
+SUDO_PROMPT_FAILED=0
 # Temporary paths to remove on exit/signal, and the private work directory that
 # holds every temporary file (see ensure_tmp_dir)
 TMP_FILES=""
@@ -1239,10 +1244,14 @@ path_size_column() {
             du_size_record "$np" "$szk"
         fi
         PATH_SIZE_KB="$szk"
+        # A partial size ("!") is a lower bound: truncate it like the Disk
+        # usage section and the counters do, never round it up (#164).
+        local mode=""
+        case "$szk" in *!) mode="floor" ;; esac
         szk="${szk%!}"
         case "$szk" in
             ''|*[!0-9]*) PATH_SIZE_COL="-" ;;
-            *) PATH_SIZE_COL="$(format_size_kb "$szk")" ;;
+            *) PATH_SIZE_COL="$(format_size_kb "$szk" "$mode")" ;;
         esac
     else
         PATH_SIZE_COL="-"
@@ -1797,19 +1806,25 @@ sudo_prepare_for_path() {
     sudo_refresh
 }
 
-# Start the keepalive and refresh the sudo timestamp (TTY may prompt).
+# Start the keepalive and refresh the sudo timestamp (TTY may prompt: sudo reads
+# the password from the terminal, not from the loop's stdin). Returns 1 when the
+# refresh fails; later paths then stop prompting (see sudo_usable).
 sudo_refresh() {
     sudo_keepalive_start
-    sudo -v 2>/dev/null || true
+    sudo -v 2>/dev/null && return 0
+    SUDO_PROMPT_FAILED=1
+    return 1
 }
 
 # True when sudo can run without blocking: cached/passwordless credentials, or a
-# TTY to prompt on. False in non-interactive runs without them (CI / smoke).
+# terminal to prompt on (INTERACTIVE_TTY, decided once in main). False in
+# non-interactive runs without them (cron, launchd, CI / smoke). Only `sudo -n`
+# runs here, so dry-run can call it and never prompts.
 sudo_usable() {
     if sudo -n true 2>/dev/null; then
         return 0
     fi
-    if [[ -t 0 ]]; then
+    if [[ "${INTERACTIVE_TTY}" -eq 1 && "${SUDO_PROMPT_FAILED}" -eq 0 ]]; then
         return 0
     fi
     return 1
@@ -2202,12 +2217,12 @@ tm_add_exclusion() {
             # Writable by `-w`, yet the attribute cannot be set (ACL, SIP, an
             # admin-group quirk): fall back to the fixed-path route.
             sudo_usable || return 3
-            sudo_refresh
+            sudo_refresh || return 3
         else
             if ! privileged_tmutil_ok "$path"; then
                 return 3
             fi
-            sudo_prepare_for_path "$path"
+            sudo_prepare_for_path "$path" || return 3
         fi
         trace_event TMUTIL "sudo addexclusion -p $path"
         { add_stderr="$(sudo tmutil addexclusion -p "$path" 2>&1 >&3)"; } 3>&1
@@ -2244,7 +2259,7 @@ tm_remove_exclusion() {
                     0|2) return "$rc" ;;
                 esac
                 sudo_usable || return 3
-                sudo_refresh
+                sudo_refresh || return 3
                 trace_event TMUTIL "sudo removeexclusion -p $path"
                 if sudo tmutil removeexclusion -p "$path" 2>/dev/null; then
                     rc=0
@@ -2265,7 +2280,7 @@ tm_remove_exclusion() {
             if ! privileged_tmutil_ok "$path"; then
                 return 3
             fi
-            sudo_prepare_for_path "$path"
+            sudo_prepare_for_path "$path" || return 3
             trace_event TMUTIL "sudo removeexclusion -p $path"
             if sudo tmutil removeexclusion -p "$path" 2>/dev/null; then
                 rc=0
@@ -3752,6 +3767,24 @@ resolve_report_out_path() {
     printf '%s' "${REPORT_FILE}"
 }
 
+# Write a report file readable by its owner only (#149). The report lists
+# installed apps, PATH directories and project paths. An existing regular
+# file is set to 0600 before it is truncated (a failed chmod leaves it
+# untouched); a new file is created under umask 077. An existing non-regular
+# target (/dev/null, a FIFO) is written as is, without chmod. Any failure
+# returns non-zero (caller records the error).
+write_private_report() {
+    local dest="$1" content="$2"
+    mkdir -p "$(dirname "${dest}")" 2>/dev/null || return 1
+    if [[ -f "${dest}" ]]; then
+        chmod 600 "${dest}" 2>/dev/null || return 1
+    elif [[ ! -e "${dest}" ]]; then
+        (umask 077; : > "${dest}") 2>/dev/null || return 1
+        chmod 600 "${dest}" 2>/dev/null || return 1
+    fi
+    printf '%s\n' "${content}" > "${dest}" 2>/dev/null
+}
+
 desktop_report_enabled() {
     # CLI flag always enables (there is no --no-desktop-report).
     if [[ "${DESKTOP_REPORT}" -eq 1 ]]; then
@@ -4266,7 +4299,7 @@ ${MSG_REPORT_RULE_SUMMARY_EMPTY}"
     # Write the report before the banner so the banner only advertises a file
     # that really exists (#44).
     out_path="$(resolve_report_out_path)"
-    if mkdir -p "$(dirname "${out_path}")" 2>/dev/null && printf '%s\n' "$report" > "${out_path}" 2>/dev/null; then
+    if write_private_report "${out_path}" "$report"; then
         report_saved=1
     fi
 
@@ -4300,7 +4333,7 @@ ${MSG_REPORT_RULE_SUMMARY_EMPTY}"
 
     if desktop_report_enabled; then
         desk_copy="${HOME}/Desktop/tm-exclusions_last_report.txt"
-        if mkdir -p "${HOME}/Desktop" 2>/dev/null && printf '%s\n' "$report" > "${desk_copy}" 2>/dev/null; then
+        if write_private_report "${desk_copy}" "$report"; then
             log_info "${MSG_REPORT_DESKTOP_COPY} ${desk_copy}"
         else
             record_error "${MSG_ERROR_REPORT_WRITE} ${desk_copy}"
@@ -4476,6 +4509,10 @@ main() {
     trap 'on_signal INT' INT
     trap 'on_signal TERM' TERM
     trap 'on_signal HUP' HUP
+
+    # Decide interactivity here, in the main shell: the processing loops read
+    # heredocs on stdin, so a `-t 0` test inside them is always false (#163).
+    if [[ -t 0 ]]; then INTERACTIVE_TTY=1; fi
 
     prescan_args "$@"
     detect_language

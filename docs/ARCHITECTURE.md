@@ -132,7 +132,9 @@ The mutation route follows the **write permission**, not the location (`path_nee
 - A path under `$HOME`, or a path outside it that the user can write (`[[ -w path ]]`, for example `/opt/homebrew/Cellar` on Apple Silicon), takes plain **`tmutil addexclusion`** / `removeexclusion`: an extended attribute on the item, no sudo. If the attribute cannot be set on such a path outside `$HOME` (ACL, SIP), `tm_add_exclusion()` falls back to the fixed-path route below.
 - A path outside `$HOME` that the user cannot write (for example `/private/var/folders`, `/Library/Developer/CoreSimulator`) uses **`sudo tmutil … -p`** (privileged fixed-path exclusions). `-w` is always true for root, so root keeps this route for every path outside `$HOME`. A path that no longer exists (`--uninstall --force`) keeps it too.
 
-When stdin is not a TTY and there is no **passwordless sudo** cache (`sudo -n` fails), required privileged mutations are **reported as privilege-blocked** (`Blocked (privileges)`, apart from `Errors`) with exit 1 and a clear log/report line so CI and automated smoke tests do not block on a sudo password.
+Interactivity is decided once in `main()` (`INTERACTIVE_TTY`, from `[[ -t 0 ]]`) before any processing: `process_path()` runs inside loops fed by heredocs, where a `-t 0` test is always false (#163). `sudo_usable()` is true when `sudo -n true` succeeds or when `INTERACTIVE_TTY=1` and no sudo prompt has failed yet; it only calls `sudo -n`, so the dry-run copies the apply decision without prompting and marks the change `(sudo)`. In apply, `sudo_refresh()` runs `sudo -v` (sudo reads the password from the terminal) before the first privileged call; a failed refresh sets `SUDO_PROMPT_FAILED`, blocks that path, and later paths are blocked without a new prompt.
+
+When stdin is not a TTY at startup and there is no **passwordless sudo** cache (`sudo -n` fails), required privileged mutations are **reported as privilege-blocked** (`Blocked (privileges)`, apart from `Errors`) with exit 1 and a clear log/report line so CI and automated smoke tests do not block on a sudo password.
 
 `--uninstall` on a user-writable path outside `$HOME` removes the attribute without sudo, then reads the status again. If the path is still excluded and its parent is not, a fixed-path exclusion is left (set by an older version, which routed every path outside `$HOME` through `sudo … -p`, or by the fallback above): it is removed with `sudo tmutil removeexclusion -p`, or reported as privilege-blocked when sudo cannot run. The status is re-read after that privileged removal too: a path that is still excluded reports `ERROR`, never `REMOVE`. If the parent is excluded, the status is inherited (`tmutil isexcluded` answers `[Excluded]` for everything below an excluded directory) and says nothing about this path, so sudo is not called. The parent check resolves symlinks through their target's parent (a link inherits through the target's ancestors, not its lexical parent), and an unreadable parent (status unknown) never triggers the privileged fallback either — it may still mean inheritance, so the plain removal is reported as-is instead of a privilege block. A fixed-path exclusion hidden under an excluded parent is therefore found by the next `--uninstall`, once the parent is no longer excluded: removing it takes two runs when the child rule is processed first.
 
@@ -336,7 +338,11 @@ Verbose runs prefix every per-path status line with a formatted disk size
 existing path, records the KiB value in `DU_SIZES`, and returns a string that
 `path_suffix()` right-aligns in a fixed 8-cell column before the path. Missing
 or unreadable paths (including `du` failures) display `-` and never fail the
-run. The measurement is reused by the report, so a tree is never walked twice.
+run. A partial size (`du` exited non-zero after printing a total, recorded with
+`!`) is formatted with `format_size_kb … floor`, the same truncation as the
+Disk usage section and the counters (#164); the counters may still show a
+different value, since they aggregate several paths. The measurement is reused
+by the report, so a tree is never walked twice.
 `--quiet` keeps `log_info()` silent, so no per-path line (size included) is
 printed; `TM_EXCLUSIONS_SKIP_DU=1` disables the column entirely. The interactive
 summary (`ui_summary()`) and the report counters gain the per-status size lines
@@ -381,6 +387,8 @@ saved detail list with their rule context; default stdout only shows their count
 | `--desktop-report` | CLI flag: always enables the Desktop copy (no `--no-desktop-report`) |
 | `TM_EXCLUSIONS_REPORT_DESKTOP` | When **set**, overrides config: `1` enables the Desktop copy, any other value (including `0`) disables it |
 | `TM_EXCLUSIONS_DEBUG_FIFO` | If set to a path, append the same `log_info` lines to **FD 5**. For a **named FIFO**, the script opens **read+write** (`exec 5<>`) so `open` does not block waiting for another process; regular files use append-only open. |
+
+**Report file mode** (#149): `write_private_report()` writes the primary report and the Desktop copy. An existing regular file (symbolic links followed) gets `chmod 600` before it is truncated, so a failed `chmod` leaves the previous report untouched; a missing file is created under `umask 077`. The content is written only after that, so the report text is never in a file with wider permissions. An existing non-regular target (`/dev/null`, a FIFO) is written as before, without `chmod`. A failure at any step records `MSG_ERROR_REPORT_WRITE` like any other write failure. A file the user can write but does not own cannot be `chmod`ed and is reported as a write failure. Accepted residual risk: the write is in place (same inode), so a process that opened the old `0644` file before the run can still read the new content.
 
 **Desktop report policy**: the Desktop copy is **off by default**. Enabling it on every run would clutter the user's Desktop during unattended cron/launchd executions. Opt in with `--desktop-report`, `TM_EXCLUSIONS_REPORT_DESKTOP=1`, or `setting|desktop_report|true` in `custom.conf`.
 

@@ -98,7 +98,8 @@ three disk-size lines, then the saved report path and a copy-pasteable `tmutil i
 labels the figure "space needing exclusion" unless `--dry-run` is also set (the simulated label then wins). When a path has unreadable children, the counters and the Disk usage section
 reuse the partial figure from the same `du` measurement. If any counted size
 is missing or partial, the counters show a lower bound truncated to the displayed
-precision (`≥ 1.0M (partial, unmeasured paths: 1)`). They show `unknown` when no
+precision (`≥ 1.0M (partial, unmeasured paths: 1)`). The per-path size column
+truncates a partial figure the same way instead of rounding it. They show `unknown` when no
 figure was available. For an incomplete parent, the lower bound uses the larger
 of its own figure and the sum of its disjoint descendant figures. The three disk-size lines (sums of the `du -sk` sizes already measured while each path was processed, shown as KB/MB/GB, nested paths counted once):
 - **Excluded on disk (total)**: the paths that are really excluded — already excluded before the run plus those added by it. With `--dry-run` and `--report-only` nothing is added, so it counts only the already excluded paths.
@@ -437,6 +438,8 @@ setting|desktop_report|true
 3. Config `setting|…` lines
 4. Built-in default: `~/.config/tm_exclusions/last_report.txt` (Desktop copy off)
 
+The report lists installed apps, `PATH` directories and project paths, so the saved file and the Desktop copy are readable by their owner only (mode `0600`). An existing file with wider permissions is set to `0600` on the next write.
+
 `--add` accepts `path`, `pattern`, `prune`, and `keep`. Add `setting` lines with `--edit` or by editing `custom.conf`.
 A target must be non-empty, and a `pattern` target must be a directory name glob without `/`.
 Pass `--lang fr` or `--lang=fr` before or after the three `--add` operands.
@@ -582,8 +585,8 @@ launchctl load ~/Library/LaunchAgents/com.tm-exclusions.weekly.plist
 ## 🔎 Current behavior notes
 
 - Paths outside `$HOME` that the user can write (for example `/opt/homebrew/Cellar` and `/opt/homebrew/Caskroom`) are excluded like user paths, with `tmutil addexclusion` and no sudo. Only paths the user cannot write (for example `/private/var/folders`) need `sudo tmutil addexclusion -p`. If the attribute cannot be set on such a path (ACL, SIP), the run falls back to `sudo tmutil addexclusion -p`, privilege-blocked without sudo. `--uninstall` follows the same rule, and still removes a fixed-path exclusion that an older version set with sudo on a now user-writable path (with sudo; privilege-blocked without it). A path that is only excluded through an excluded parent directory never needs sudo.
-- Status checks, including dry-run and report-only, read system paths with unprivileged `tmutil isexcluded`. In non-interactive runs without cached/passwordless sudo (`sudo -n`), each required system-path change is recorded as a privilege-blocked entry in the report and counted under `Blocked (privileges)` (separately from `Errors`), so the run exits non-zero (see [Results and exit codes](#results-and-exit-codes)). No blocking prompt is ever shown. Privileged exclusions such as `/private/var/folders` use `sudo tmutil addexclusion -p` when credentials are available.
-- In `--dry-run` and `--uninstall --dry-run`, paths whose changes require unavailable sudo are reported as `BLOCKED`. When sudo is usable, the verbose terminal output and report append `(sudo)` to the planned change. The dry run never prompts for sudo.
+- Status checks, including dry-run and report-only, read system paths with unprivileged `tmutil isexcluded`. When stdin is a terminal at startup, the first privileged change prompts for the sudo password once; a background keepalive then keeps the credentials for the rest of the run. If that prompt fails, the remaining privileged changes are privilege-blocked without a new prompt. In non-interactive runs (cron, launchd, CI, stdin redirected) without cached/passwordless sudo (`sudo -n`), each required system-path change is recorded as a privilege-blocked entry in the report and counted under `Blocked (privileges)` (separately from `Errors`), so the run exits non-zero (see [Results and exit codes](#results-and-exit-codes)); no prompt is shown. Privileged exclusions such as `/private/var/folders` use `sudo tmutil addexclusion -p` when credentials are available.
+- In `--dry-run` and `--uninstall --dry-run`, paths whose changes require unavailable sudo are reported as `BLOCKED`. When sudo is usable (cached credentials, or a terminal on which the real run would prompt), the verbose terminal output and report append `(sudo)` to the planned change. The dry run never prompts for sudo: it only calls `sudo -n`.
 - Report disk-usage uses `du -sk` and ignores permission-denied children, so partially-readable trees like `/private/var/folders` cannot abort a run under `set -euo pipefail`.
 - Verbose runs show a right-aligned, human-readable size (e.g. `1.0G`) next to each processed path; missing or unreadable paths show `-` without failing, and the summary/report gain the per-status size lines (`Excluded on disk (total):`, `New this run:`, `Under blocked or failed rules (upper bound):`). Each path is measured once (`du -sk`) and the report reuses that measurement, so trees are never walked twice. `--quiet` adds no per-path lines; `TM_EXCLUSIONS_SKIP_DU=1` disables the size column as well.
 - Reports include a rule summary, separate missing-path and privilege-blocked counts.
