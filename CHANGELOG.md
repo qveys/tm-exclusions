@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 
 - **The report splits disk usage by exclusion status**: `Disk usage total: 174.8G` summed the size of every touched path, including those whose exclusion was blocked or failed (so not excluded), next to a `Space excluded: 32.5M` that counted only the new additions. It is replaced by three lines: `Excluded on disk (total):` (paths really excluded: already excluded plus added by the run; only the already excluded with `--dry-run` and `--report-only`), `New this run:` (the former `Space excluded`, same value; still labelled simulated or needing exclusion in `--dry-run` and `--report-only`) and `Under blocked or failed rules (upper bound):` (paths under a blocked or failed rule, shown only when there is one; an upper bound because a blocked rule can cover children already excluded). The detailed "Disk usage" section is unchanged. `--uninstall` no longer prints a size total. English and French labels are aligned.
 - **`--tmux` stacks the panes**: the progress/status pane is now on top and the log pane below it, both at full terminal width (`split-window -v`), instead of side by side. Long paths in the progress line and in the trace lines are cut less.
-- **Application bundle skips** ([#158](https://github.com/qveys/tm-exclusions/issues/158)): the bundle guard also covers Electron build output. The report lists each discovered bundle match, including nested matches reached with a `keep` rule. Smoke tests cover nested matches and a lowercase `contents` directory with `Info.plist`.
+- **Application bundle skips** ([#158](https://github.com/qveys/tm-exclusions/issues/158)). The bundle guard also covers Electron build output. The report lists each discovered bundle match, including nested matches reached with a `keep` rule. Smoke tests cover nested matches and a lowercase `contents` directory with `Info.plist`.
 
 ### Fixes
 
@@ -24,7 +24,6 @@ All notable changes to this project will be documented in this file.
 ### Performance
 
 - **Faster prune reporting during full traversal** ([#158](https://github.com/qveys/tm-exclusions/issues/158)). Each prune decision looks up its source in the explicit prune rules collected at config load. With `TM_EXCLUSIONS_NO_SCAN_PRUNE=1`, a synthetic tree with 400 matches under one default prune zone took 6.4 s, down from 7.3 s (median of three runs with Bash 3.2). All 400 entries kept the same rule context.
-
 - **Time Machine statuses are read in parallel**: a run checks about a thousand paths, and one `tmutil isexcluded` costs an XPC round trip of 0.07-0.15 s (more while a backup runs), so a full run spent minutes between paths. The candidate lists (static rules, discovered matches, extra paths) are now read once by `TM_EXCLUSIONS_STATUS_JOBS` concurrent `tmutil` processes (default 4) before the decision loop, which finds each answer in that table; writes stay one at a time, in order. Measured on a developer Mac with a backup running: status checks went from ~180 s to ~25 s. `TM_EXCLUSIONS_STATUS_JOBS=1` restores the previous behaviour. The time is not in `du`: on the same machine `TM_EXCLUSIONS_SKIP_DU=1` saves ~70 s but leaves the per-path round trips. Covered by `tests/test_status_prefetch.sh` (one check per path, real concurrency, sequential mode, unreadable status still an error).
 
 ### Features
