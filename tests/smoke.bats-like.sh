@@ -266,6 +266,46 @@ else
     printf '%b  PASS%b default run: no Desktop copy (default OFF)\n' "$GREEN" "$NC"
 fi
 
+# ---- Report files are private: mode 0600 (#149) ----
+echo ""
+echo "--- Report file mode 0600 ---"
+
+# Octal permission bits: BSD stat (macOS) first, GNU stat otherwise.
+file_mode() {
+    stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1" 2>/dev/null || echo "unknown"
+}
+
+MODE_HOME="$(mktemp -d "${TEST_HOME}/mode_home.XXXXXX")"
+MODE_DEFAULT_REPORT="${MODE_HOME}/.config/tm_exclusions/last_report.txt"
+MODE_ENV_REPORT="${MODE_HOME}/env_report.txt"
+MODE_DESK="${MODE_HOME}/Desktop/tm-exclusions_last_report.txt"
+
+# Default path, new file (run under a permissive umask so 0600 comes from the tool).
+(umask 022; env -u TM_EXCLUSIONS_REPORT -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" \
+    bash "$TM_EXCLUSIONS" --dry-run >/dev/null 2>&1) || true
+assert_eq "600" "$(file_mode "${MODE_DEFAULT_REPORT}")" "default report file is created with mode 0600"
+
+# Default path, pre-existing 0644 file is tightened on rewrite.
+chmod 644 "${MODE_DEFAULT_REPORT}"
+(umask 022; env -u TM_EXCLUSIONS_REPORT -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" \
+    bash "$TM_EXCLUSIONS" --dry-run >/dev/null 2>&1) || true
+assert_eq "600" "$(file_mode "${MODE_DEFAULT_REPORT}")" "pre-existing 0644 report is rewritten with mode 0600"
+assert_file_contains "${MODE_DEFAULT_REPORT}" "Host:" "rewritten 0600 report still holds the report"
+
+# TM_EXCLUSIONS_REPORT, new file.
+(umask 022; env -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" TM_EXCLUSIONS_REPORT="${MODE_ENV_REPORT}" \
+    bash "$TM_EXCLUSIONS" --dry-run >/dev/null 2>&1) || true
+assert_eq "600" "$(file_mode "${MODE_ENV_REPORT}")" "TM_EXCLUSIONS_REPORT file is created with mode 0600"
+
+# --desktop-report: new copy, then a pre-existing 0644 copy.
+(umask 022; env -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" TM_EXCLUSIONS_REPORT="${MODE_ENV_REPORT}" \
+    bash "$TM_EXCLUSIONS" --desktop-report --dry-run >/dev/null 2>&1) || true
+assert_eq "600" "$(file_mode "${MODE_DESK}")" "--desktop-report copy is created with mode 0600"
+chmod 644 "${MODE_DESK}"
+(umask 022; env -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" TM_EXCLUSIONS_REPORT="${MODE_ENV_REPORT}" \
+    bash "$TM_EXCLUSIONS" --desktop-report --dry-run >/dev/null 2>&1) || true
+assert_eq "600" "$(file_mode "${MODE_DESK}")" "pre-existing 0644 Desktop copy is rewritten with mode 0600"
+
 # ---- Homebrew inventory: casks and formulae listed by name (#48) ----
 echo ""
 echo "--- Homebrew inventory (#48) ---"

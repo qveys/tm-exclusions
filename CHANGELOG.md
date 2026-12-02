@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixes
 
+- **Report files are private** ([#149](https://github.com/qveys/tm-exclusions/issues/149)): the saved report (default path, `setting|report_path` or `TM_EXCLUSIONS_REPORT`) and the Desktop copy were written with the current umask (usually `0644`), so other local accounts could read the list of installed apps, `PATH` directories and project paths. They are now created with mode `0600`, and an existing file is set to `0600` before it is rewritten. Covered in `tests/smoke.bats-like.sh`.
 - **Dry runs predict privilege blocks** ([#146](https://github.com/qveys/tm-exclusions/issues/146)): planned exclusions and removals that need unavailable sudo report `BLOCKED`. When sudo is usable, the verbose terminal output and report mark the planned change with `(sudo)`. Dry runs never prompt for sudo.
 - **Partially readable paths contribute to the report counters** ([#147](https://github.com/qveys/tm-exclusions/issues/147)). The counters reuse the partial sizes shown in the Disk usage section and display a lower bound.
 
