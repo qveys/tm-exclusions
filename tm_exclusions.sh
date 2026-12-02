@@ -2812,7 +2812,6 @@ process_path() {
             add_report_line "SKIP  $path (not excluded)"
             trace_event SKIP "$path (not excluded)"
         elif cannot_privileged_tmutil "$path"; then
-            if [[ "$DRY_RUN" -eq 1 ]]; then excl_track_path "$path" B; fi
             record_blocked "$MSG_SKIP_PRIVILEGED $path"
             trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
         elif [[ "$DRY_RUN" -eq 1 ]]; then

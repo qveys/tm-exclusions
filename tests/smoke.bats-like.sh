@@ -2466,6 +2466,15 @@ batch_run "$BATCH_HOME/system-out" --report-only </dev/null
 assert_file_contains "$BATCH_HOME/report" "NEED  $system_cache" "system path is inspected in report-only"
 assert_true "report-only never invokes sudo" test ! -e "$BATCH_HOME/sudo-called"
 BATCH_RC=0
+"${BATCH_ENV[@]}" bash "$TM_EXCLUSIONS" --dry-run \
+    < /dev/null > "$BATCH_HOME/system-dry-out" 2>&1 || BATCH_RC=$?
+assert_eq 1 "$BATCH_RC" "system path dry run without sudo exits nonzero"
+assert_file_contains "$BATCH_HOME/report" "BLOCKED " \
+    "dry run predicts the privilege block of a read-only path outside \$HOME"
+assert_file_lacks_regex "$BATCH_HOME/report" "^WOULD $system_cache" \
+    "dry run does not plan a privilege-blocked path"
+rm -f "$BATCH_HOME/sudo-called"
+BATCH_RC=0
 "${BATCH_ENV[@]}" bash "$TM_EXCLUSIONS" \
     < /dev/null > "$BATCH_HOME/system-out" 2> "$BATCH_HOME/system-err" || BATCH_RC=$?
 assert_eq 1 "$BATCH_RC" "system writes without privileges still exit nonzero"
