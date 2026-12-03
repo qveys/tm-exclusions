@@ -248,13 +248,13 @@ echo "========================================"
 echo ""
 echo "--- Help documents --tmux ---"
 assert_output_contains "--tmux" "--help lists --tmux (en)" \
-    env HOME="$B_HOME" PATH="$B_BIN:$PATH" "$TEST_BASH" "$TM_EXCLUSIONS" --help
+    env HOME="$B_HOME" PATH="$B_BIN:$PATH" bash "$TM_EXCLUSIONS" --help
 assert_output_contains "--tmux" "--help lists --tmux (fr)" \
-    env HOME="$B_HOME" PATH="$B_BIN:$PATH" "$TEST_BASH" "$TM_EXCLUSIONS" --lang fr --help
+    env HOME="$B_HOME" PATH="$B_BIN:$PATH" bash "$TM_EXCLUSIONS" --lang fr --help
 
 : > "$TMUX_CALLS"
 assert_exit_code 0 "--tmux --help exits 0 without launching tmux" \
-    env HOME="$B_HOME" PATH="$STUB_TMUX_DIR:$B_BIN:$PATH" "$TEST_BASH" "$TM_EXCLUSIONS" --tmux --help
+    env HOME="$B_HOME" PATH="$STUB_TMUX_DIR:$B_BIN:$PATH" bash "$TM_EXCLUSIONS" --tmux --help
 assert_true "a help command never launches the tmux interface" test ! -s "$TMUX_CALLS"
 
 # --- Redirected stdout: no tmux, current behavior, exit code preserved ---
@@ -286,7 +286,7 @@ else
     : > "$TMUTIL_CALLS"
     rc=0
     run_pty "$WORK/out-no-tmux" \
-        env HOME="$B_HOME" PATH="$B_BIN:/usr/bin:/bin" TERM=xterm TM_EXCLUSIONS_DEFAULT_CONF="$CONF" \
+        env HOME="$B_HOME" PATH="${TEST_SHIM_DIR}:$B_BIN:/usr/bin:/bin" TERM=xterm TM_EXCLUSIONS_DEFAULT_CONF="$CONF" \
             TM_EXCLUSIONS_TMUX_BIN="/nonexistent/tmux" \
             bash "$TM_EXCLUSIONS" --tmux --dry-run || rc=$?
     assert_eq 0 "$rc" "tmux missing: the run still exits 0"
@@ -659,7 +659,7 @@ CTSTUB
         chmod +x "$CT_BIN/tmutil"
         : > "$TMUTIL_CALLS"
         run_pty "$WORK/out-ctrlc" \
-            env HOME="$B_HOME" PATH="$CT_BIN:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" TERM=xterm \
+            env HOME="$B_HOME" PATH="${TEST_SHIM_DIR}:$CT_BIN:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" TERM=xterm \
                 CT_READY="$WORK/ct.ready" TMPDIR="$CT_TMP" TM_EXCLUSIONS_DEFAULT_CONF="$CONF" \
                 bash "$TM_EXCLUSIONS" --tmux --dry-run &
         ct_runner=$!
@@ -730,7 +730,7 @@ CLSTUB
         chmod +x "$CL_BIN/tmutil"
         : > "$TMUTIL_CALLS"
         run_pty "$WORK/out-lost-client" \
-            env HOME="$B_HOME" PATH="$CL_BIN:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" TERM=xterm \
+            env HOME="$B_HOME" PATH="${TEST_SHIM_DIR}:$CL_BIN:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" TERM=xterm \
                 CL_READY="$WORK/cl.ready" TMPDIR="$CL_TMP" TM_EXCLUSIONS_DEFAULT_CONF="$CONF" \
                 bash "$TM_EXCLUSIONS" --tmux --dry-run &
         cl_runner=$!
@@ -788,7 +788,7 @@ CLSTUB
         mkdir -p "$DT_TMP"
         : > "$TMUTIL_CALLS"
         run_pty "$WORK/out-detach" \
-            env HOME="$B_HOME" PATH="$B_BIN:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" TERM=xterm \
+            env HOME="$B_HOME" PATH="${TEST_SHIM_DIR}:$B_BIN:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" TERM=xterm \
                 TMPDIR="$DT_TMP" TM_EXCLUSIONS_DEFAULT_CONF="$CONF" \
                 bash "$TM_EXCLUSIONS" --tmux --dry-run &
         dt_runner=$!
@@ -843,7 +843,7 @@ CLSTUB
         : > "$TMUTIL_CALLS"
         rc=0
         run_pty "$WORK/out-real-tmux" \
-            env HOME="$B_HOME" PATH="$B_BIN:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" TERM=xterm \
+            env HOME="$B_HOME" PATH="${TEST_SHIM_DIR}:$B_BIN:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" TERM=xterm \
                 TMPDIR="$REAL_TMP" TM_EXCLUSIONS_DEFAULT_CONF="$CONF" TM_EXCLUSIONS_TMUX_NO_HOLD=1 \
                 bash "$TM_EXCLUSIONS" --tmux --dry-run || rc=$?
         assert_eq 0 "$rc" "real tmux: --tmux --dry-run exits 0"

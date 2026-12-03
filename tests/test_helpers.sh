@@ -25,12 +25,22 @@ if [[ -z "${TEST_BASH:-}" ]]; then
     if [[ -x /bin/bash ]]; then TEST_BASH=/bin/bash; else TEST_BASH=bash; fi
 fi
 export TEST_BASH
-# Route every bare or VAR=prefixed `bash` call in the suites to TEST_BASH
-# (shell functions also cover `VAR=value bash ...` prefixes; only `env ...`
-# bypasses them, and those call sites use "$TEST_BASH" explicitly). No shim
-# when TEST_BASH is already the PATH bash (defining one would recurse).
-if [[ "$TEST_BASH" != bash ]]; then
-    bash() { "$TEST_BASH" "$@"; }
+# A `bash` symlink to the pinned interpreter, kept first in PATH so every
+# `bash` the suites start runs under TEST_BASH: bare and `VAR=value`-prefixed
+# calls, `env`, `bash -c` children, scripts the suites run, hook internals and
+# `#!/usr/bin/env bash` fixtures. The Makefile sets this up for `make test`;
+# direct suite runs set it up here. Fixed location (no litter, no traps);
+# tests that rebuild PATH from scratch must keep it first (TEST_SHIM_DIR).
+# shellcheck disable=SC2034
+TEST_SHIM_DIR="${TEST_SHIM_DIR:-${TMPDIR:-/tmp}/tm-exclusions-test-shim}"
+export TEST_SHIM_DIR
+if [[ "$TEST_BASH" == */* ]]; then
+    mkdir -p "$TEST_SHIM_DIR"
+    ln -sf "$TEST_BASH" "$TEST_SHIM_DIR/bash"
+    case ":${PATH}:" in
+        *":${TEST_SHIM_DIR}:"*) ;;
+        *) PATH="${TEST_SHIM_DIR}:${PATH}"; export PATH ;;
+    esac
 fi
 # shellcheck disable=SC2016 # expanded by the inner bash
 printf 'test interpreter: %s (%s)\n' "$TEST_BASH" "$("$TEST_BASH" -c 'echo $BASH_VERSION')" >&2

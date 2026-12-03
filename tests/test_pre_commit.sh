@@ -110,7 +110,7 @@ run_hook() {
     local cwd="$1" hook="$2" path="$3"
     : > "$STUB_LOG"
     HOOK_RC=0
-    HOOK_OUT="$(cd "$cwd" && PATH="$path" bash "$hook" 2>&1)" || HOOK_RC=$?
+    HOOK_OUT="$(cd "$cwd" && PATH="${TEST_SHIM_DIR}:$path" bash "$hook" 2>&1)" || HOOK_RC=$?
 }
 
 # Predicates below are invoked indirectly through assert_true.

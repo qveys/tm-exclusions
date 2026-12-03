@@ -6,6 +6,17 @@ SCRIPT = tm_exclusions.sh
 # in PATH. Falls back to PATH bash where /bin/bash is missing (Linux CI).
 # Override with: make test TEST_BASH=/path/to/bash
 TEST_BASH ?= $(shell if [ -x /bin/bash ]; then echo /bin/bash; else command -v bash; fi)
+# Directory holding a `bash` symlink to TEST_BASH, exported first in PATH for
+# test recipes only (below): every `bash` the suites or their children start
+# then runs under the pinned interpreter, including `env`, shebangs, hook
+# internals and tmux panes. Fixed location (no litter, no traps); override
+# with: make test TEST_SHIM_DIR=/path/to/dir
+TEST_SHIM_DIR ?= $(abspath $(or $(TMPDIR),/tmp)/tm-exclusions-test-shim)
+ifneq (,$(filter test test-summary check-conf check-i18n check lint,$(MAKECMDGOALS)))
+export PATH := $(TEST_SHIM_DIR):$(PATH)
+export TEST_SHIM_DIR
+_TEST_SHIM_SETUP := $(shell mkdir -p "$(TEST_SHIM_DIR)" && ln -sf "$(TEST_BASH)" "$(TEST_SHIM_DIR)/bash")
+endif
 # Homebrew bin if writable (typical Apple Silicon), else /usr/local/bin.
 # Override with: make install PREFIX=/some/bin
 PREFIX ?= $(shell \

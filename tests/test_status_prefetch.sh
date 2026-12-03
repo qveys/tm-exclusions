@@ -75,7 +75,7 @@ run_case() {
     rm -rf "$WORK/tm_run" "$WORK/tm.calls" "$WORK/tm.concurrency"
     mkdir -p "$WORK/tm_run"
     local out="$WORK/out-$label" rc=0
-    env HOME="$B_HOME" PATH="$B_BIN:/usr/bin:/bin" \
+    env HOME="$B_HOME" PATH="${TEST_SHIM_DIR}:$B_BIN:/usr/bin:/bin" \
         TM_EXCLUSIONS_DEFAULT_CONF="$conf" TM_EXCLUSIONS_REPORT="$WORK/report-$label.txt" \
         TM_EXCLUSIONS_STATUS_JOBS="$jobs" \
         TM_CALLS="$WORK/tm.calls" TM_RUN_DIR="$WORK/tm_run" TM_CONCURRENCY="$WORK/tm.concurrency" \
