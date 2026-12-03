@@ -294,6 +294,15 @@ chmod 644 "${MODE_DEFAULT_REPORT}"
 assert_eq "600" "$(file_mode "${MODE_DEFAULT_REPORT}")" "pre-existing 0644 report is rewritten with mode 0600"
 assert_file_contains "${MODE_DEFAULT_REPORT}" "Host:" "rewritten 0600 report still holds the report"
 
+# Default path, read-only 0444 file owned by the user: the report path belongs
+# to the tool, so the file is made writable (0600) and rewritten.
+: > "${MODE_DEFAULT_REPORT}"
+chmod 444 "${MODE_DEFAULT_REPORT}"
+(umask 022; env -u TM_EXCLUSIONS_REPORT -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" \
+    bash "$TM_EXCLUSIONS" --dry-run >/dev/null 2>&1) || true
+assert_eq "600" "$(file_mode "${MODE_DEFAULT_REPORT}")" "pre-existing 0444 report is rewritten with mode 0600"
+assert_file_contains "${MODE_DEFAULT_REPORT}" "Host:" "read-only report is replaced by the new report"
+
 # TM_EXCLUSIONS_REPORT, new file.
 (umask 022; env -u TM_EXCLUSIONS_REPORT_DESKTOP HOME="${MODE_HOME}" TM_EXCLUSIONS_REPORT="${MODE_ENV_REPORT}" \
     bash "$TM_EXCLUSIONS" --dry-run >/dev/null 2>&1) || true

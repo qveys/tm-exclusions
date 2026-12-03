@@ -444,7 +444,7 @@ setting|desktop_report|true
 3. Config `setting|…` lines
 4. Built-in default: `~/.config/tm_exclusions/last_report.txt` (Desktop copy off)
 
-The report lists installed apps, `PATH` directories and project paths, so the saved file and the Desktop copy are readable by their owner only (mode `0600`). An existing file with wider permissions is set to `0600` on the next write.
+The report lists installed apps, `PATH` directories and project paths, so the saved file and the Desktop copy are readable by their owner only (mode `0600`). An existing file you own is set to `0600` on the next write, even when it is read-only (`0444`).
 
 `--add` accepts `path`, `pattern`, `prune`, and `keep`. Add `setting` lines with `--edit` or by editing `custom.conf`.
 A target must be non-empty, and a `pattern` target must be a directory name glob without `/`.

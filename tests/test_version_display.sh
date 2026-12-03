@@ -178,6 +178,17 @@ broken_case nocommit "repository without commits"
 copy_script "$TEST_HOME/badlink"
 printf 'gitdir: %s\n' "$TEST_HOME/does-not-exist" > "$TEST_HOME/badlink/.git"
 broken_case badlink "broken gitdir file"
+# An empty .git inside a tagged enclosing repository: git must not discover
+# the enclosing one. No parent ceiling exists for a directory directly under
+# /, so the script disables discovery instead of relying on one.
+ENCLOSING="$TEST_HOME/enclosing"
+mkdir -p "$ENCLOSING"
+echo "outer" > "$ENCLOSING/outer.txt"
+init_repo "$ENCLOSING"
+tgit -C "$ENCLOSING" tag "v$EXPECTED_VERSION"
+copy_script "$ENCLOSING/nested"
+mkdir "$ENCLOSING/nested/.git"
+broken_case enclosing/nested "empty .git inside a tagged repository"
 
 # ---- Script copied into an unrelated repository ----
 echo ""
