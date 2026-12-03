@@ -3004,7 +3004,7 @@ record_prune() {
     RULE_CONTEXT=""
     RULE_CATEGORY="$MSG_CATEGORY_PRUNE"
     while IFS='|' read -r type target category context; do
-        if [[ "$type" = prune ]] && path_under "$path" "$target"; then
+        if path_under "$path" "$target"; then
             RULE_CONTEXT="$context"
             break
         fi
