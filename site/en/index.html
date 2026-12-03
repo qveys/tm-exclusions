@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>tm-exclusions — Time Machine exclusions for developer machines</title>
+  <meta name="description" content="tm-exclusions: a Bash command-line tool that automatically excludes regenerable caches and dependencies on a developer Mac from Time Machine backups, with a dry-run mode, protections, and a detailed report.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="canonical" href="https://qveys.github.io/tm-exclusions/en/">
+  <link rel="alternate" hreflang="fr" href="https://qveys.github.io/tm-exclusions/">
+  <link rel="alternate" hreflang="en" href="https://qveys.github.io/tm-exclusions/en/">
+  <link rel="alternate" hreflang="x-default" href="https://qveys.github.io/tm-exclusions/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="fr_FR">
+  <meta property="og:title" content="tm-exclusions — Time Machine exclusions for developer machines">
+  <meta property="og:description" content="A configuration-driven, tested Bash tool that trims regenerable data out of macOS backups while protecting unique data.">
+  <meta property="og:url" content="https://qveys.github.io/tm-exclusions/en/">
+  <meta name="referrer" content="no-referrer">
+  <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+  <a class="skip" href="#contenu">Skip to content</a>
+
+  <nav class="lang" aria-label="Language">
+    <div class="wrap">
+      <a href="../" hreflang="fr" lang="fr">Français</a>
+      <a href="./" hreflang="en" lang="en" aria-current="page">English</a>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div class="wrap">
+      <p class="eyebrow">Open-source project · macOS command-line tool</p>
+      <h1>tm-exclusions</h1>
+      <p class="lead">Time Machine backups that contain only what matters: the tool automatically sets aside caches, dependencies and build artifacts that a developer can regenerate, and it explicitly protects unique data.</p>
+      <div class="install" id="installer">
+        <h2>Install</h2>
+        <p>Current version: v1.4.1. The previous published version is v1.4.0.</p>
+        <pre><code>brew tap qveys/tools
+brew install tm-exclusions
+tm-exclusions --dry-run</code></pre>
+        <p class="note"><code>--dry-run</code> shows what would be excluded, without changing anything.</p>
+      </div>
+      <ul class="tags" aria-label="Technologies">
+        <li>Bash 3.2+</li>
+        <li>macOS / tmutil</li>
+        <li>ShellCheck</li>
+        <li>GitHub Actions</li>
+        <li>Homebrew</li>
+        <li>MIT License</li>
+      </ul>
+      <div class="cta">
+        <a href="https://github.com/qveys/tm-exclusions">Source code on GitHub</a>
+        <a href="#architecture">See the architecture</a>
+      </div>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="Contents">
+    <div class="wrap">
+      <ul>
+        <li><a href="#installer">Install</a></li>
+        <li><a href="#probleme">Problem</a></li>
+        <li><a href="#architecture">Architecture</a></li>
+        <li><a href="#choix">Design choices</a></li>
+        <li><a href="#competences">Skills</a></li>
+        <li><a href="#resultats">Results</a></li>
+        <li><a href="#limites">Limits</a></li>
+        <li><a href="#credits">Credits</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <main id="contenu">
+    <section id="probleme" aria-labelledby="t-probleme">
+      <div class="wrap">
+        <h2 id="t-probleme">The problem it solves</h2>
+        <p>On a developer Mac, a large share of what gets backed up has no lasting value: <code>node_modules</code> directories, Python virtual environments, compiler caches, Xcode derived data, downloaded models… All of that can be re-downloaded or rebuilt. Backing it up slows Time Machine down, fills the backup disk, and buries the files that actually matter.</p>
+        <p>Excluding these folders by hand is tedious and risky: they reappear in every new project, and an exclusion that is too broad can drop unique data (virtual machines, local databases, tool sessions). tm-exclusions automates this sorting in a way that is <strong>predictable, reversible and verifiable</strong>.</p>
+        <div class="grid">
+          <div class="card">
+            <h3>Preview</h3>
+            <p>Dry-run mode shows what would be excluded, without changing anything.</p>
+          </div>
+          <div class="card">
+            <h3>Apply safely</h3>
+            <p>Idempotent: running it again only does what is still needed.</p>
+          </div>
+          <div class="card">
+            <h3>Protect</h3>
+            <p>A keep rule prevents a path from being excluded, even by a parent directory.</p>
+          </div>
+          <div class="card">
+            <h3>Undo</h3>
+            <p>Uninstall mode removes the exclusions that match the configured rules.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture" aria-labelledby="t-architecture">
+      <div class="wrap">
+        <h2 id="t-architecture">Architecture</h2>
+        <p>A single script, organised as a sequence of steps. Rules are described in plain text files in the <code>type|target|reason</code> format; the code contains no hard-coded path lists.</p>
+        <figure class="diagram">
+          <svg viewBox="0 0 320 590" role="img" aria-labelledby="svg-title svg-desc" xmlns="http://www.w3.org/2000/svg">
+            <title id="svg-title">tm-exclusions execution flow</title>
+            <desc id="svg-desc">Seven vertical steps: command line, configuration loading, protection checks, static rules, dynamic scan, Time Machine access layer, then report generation.</desc>
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                <path class="d-head" d="M0 0 L10 5 L0 10 z"/>
+              </marker>
+            </defs>
+
+            <rect class="d-node" x="10" y="10" width="300" height="60" rx="10"/>
+            <text class="d-title" x="24" y="35">1. Command line</text>
+            <text class="d-sub" x="24" y="56">apply · dry-run · audit · uninstall</text>
+            <line class="d-arrow" x1="160" y1="72" x2="160" y2="88" marker-end="url(#arrow)"/>
+
+            <rect class="d-node" x="10" y="94" width="300" height="60" rx="10"/>
+            <text class="d-title" x="24" y="119">2. Configuration loading</text>
+            <text class="d-sub" x="24" y="140">bundled rules → user → optional file</text>
+            <line class="d-arrow" x1="160" y1="156" x2="160" y2="172" marker-end="url(#arrow)"/>
+
+            <rect class="d-node" x="10" y="178" width="300" height="60" rx="10"/>
+            <text class="d-title" x="24" y="203">3. Protection checks</text>
+            <text class="d-sub" x="24" y="224">protected paths, conflicts flagged</text>
+            <line class="d-arrow" x1="160" y1="240" x2="160" y2="256" marker-end="url(#arrow)"/>
+
+            <rect class="d-node" x="10" y="262" width="300" height="60" rx="10"/>
+            <text class="d-title" x="24" y="287">4. Static rules</text>
+            <text class="d-sub" x="24" y="308">known paths, expanded name patterns</text>
+            <line class="d-arrow" x1="160" y1="324" x2="160" y2="340" marker-end="url(#arrow)"/>
+
+            <rect class="d-node" x="10" y="346" width="300" height="60" rx="10"/>
+            <text class="d-title" x="24" y="371">5. Dynamic scan</text>
+            <text class="d-sub" x="24" y="392">name search, depth 6, filters</text>
+            <line class="d-arrow" x1="160" y1="408" x2="160" y2="424" marker-end="url(#arrow)"/>
+
+            <rect class="d-node-accent" x="10" y="430" width="300" height="60" rx="10"/>
+            <text class="d-title" x="24" y="455">6. Time Machine access</text>
+            <text class="d-sub" x="24" y="476">check, then add or remove</text>
+            <line class="d-arrow" x1="160" y1="492" x2="160" y2="508" marker-end="url(#arrow)"/>
+
+            <rect class="d-node" x="10" y="514" width="300" height="60" rx="10"/>
+            <text class="d-title" x="24" y="539">7. Report</text>
+            <text class="d-sub" x="24" y="560">counts, sizes, detail by category</text>
+          </svg>
+          <figcaption>Flow of a run. Every Time Machine operation goes through step 6, which is simulated off macOS for the tests.</figcaption>
+        </figure>
+        <ul class="plain">
+          <li><strong>Merged configuration</strong>: the catalog shipped with the tool, then personal rules, then an optional extra file. Preferences follow a last-value-wins rule, rules are added together, and a keep rule always takes precedence.</li>
+          <li><strong>Five rule types</strong>: <code>path</code> (a specific path), <code>pattern</code> (a directory name searched under the home folder), <code>prune</code> (a zone whose scan results are ignored), <code>keep</code> (protection) and <code>setting</code> (a preference).</li>
+          <li><strong>Two-phase scan</strong>: collect every match, then sort and process, for a deterministic result and a grouped display.</li>
+          <li><strong>Dual exclusion strategy</strong>: a directory-attached exclusion for paths the user can write (including outside the home folder), and a fixed-path exclusion with privilege elevation for other system paths.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="choix" aria-labelledby="t-choix">
+      <div class="wrap">
+        <h2 id="t-choix">Design choices, and why</h2>
+        <div class="grid">
+          <div class="card">
+            <h3>Bash 3.2, no dependencies</h3>
+            <p>This is the shell that ships with macOS: the tool runs on a new machine, with nothing else to install. The trade-off is accepted: no Bash 4 features (associative arrays, and so on).</p>
+          </div>
+          <div class="card">
+            <h3>Configuration rather than code</h3>
+            <p>Adding an ecosystem means adding a commented line. A dedicated syntax checker validates the rule files in continuous integration.</p>
+          </div>
+          <div class="card">
+            <h3>Cautious by default</h3>
+            <p>Mixed folders (Docker data, virtual machines, archives, agent sessions) ship disabled: the user has to turn them on explicitly.</p>
+          </div>
+          <div class="card">
+            <h3>tmutil abstraction layer</h3>
+            <p>Three functions wrap every Time Machine call. Off macOS, they simulate the behaviour: the test suite runs under Linux without touching any backup.</p>
+          </div>
+          <div class="card">
+            <h3>Fail explicitly</h3>
+            <p>An unknown exclusion status never authorises an add or a removal. Any error, incomplete scan or protection conflict produces a non-zero exit code.</p>
+          </div>
+          <div class="card">
+            <h3>Bilingual French / English</h3>
+            <p>Messages live in separate translation tables, whose key parity is checked automatically.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="competences" aria-labelledby="t-competences">
+      <div class="wrap">
+        <h2 id="t-competences">Skills demonstrated</h2>
+        <ul class="plain">
+          <li><strong>Robust, portable shell scripting</strong>: strict mode, systematic quoting, signal handling and temporary-file cleanup, ShellCheck static analysis.</li>
+          <li><strong>Data-safety-oriented design</strong>: keep rules take priority, symbolic links are resolved, ambiguous paths are refused, and reports trace back to the source configuration line.</li>
+          <li><strong>Automated tests</strong>: several suites (end-to-end behaviour, safety, release logic, validators, categories) run on every change.</li>
+          <li><strong>Continuous integration and delivery</strong>: GitHub Actions with SHA-pinned actions, dependency review, version publishing, and automatic updates of a Homebrew formula.</li>
+          <li><strong>Repository tooling and quality</strong>: Git hooks that enforce conventional commit messages, automatic issue labelling and triage, a changelog kept up to date.</li>
+          <li><strong>Terminal user experience</strong>: grouped display, progress bars, colours turned off automatically outside an interactive terminal, and a quiet mode for scheduled runs.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="resultats" aria-labelledby="t-resultats">
+      <div class="wrap">
+        <h2 id="t-resultats">Measurable results</h2>
+        <ul class="stats">
+          <li><strong>454</strong><span>automated checks passed, across 6 suites</span></li>
+          <li><strong>115</strong><span>active rules in the bundled catalog</span></li>
+          <li><strong>17</strong><span>documented categories (Node.js, Python, Rust, Xcode…)</span></li>
+          <li><strong>5</strong><span>published versions (1.0.0, 1.2.0, 1.3.0, 1.4.0, 1.4.1)</span></li>
+        </ul>
+        <p class="note">Sources: last continuous-integration run on the main branch (commit <code>4f7def9</code>, 0 failures); count of uncommented <code>path</code>, <code>pattern</code> and <code>prune</code> lines in <code>config/default.conf</code>; categories listed in the README; versions: GitHub Releases, latest v1.4.1. Space saved depends on each machine and is not quantified here.</p>
+      </div>
+    </section>
+
+    <section id="limites" aria-labelledby="t-limites">
+      <div class="wrap">
+        <h2 id="t-limites">Known limits</h2>
+        <ul class="plain limits">
+          <li>macOS only: elsewhere, operations are only simulated.</li>
+          <li>The dynamic scan is deliberately limited to a depth of 6 directories; ignored zones filter the results but do not shorten the walk.</li>
+          <li>Displayed sizes are estimates of disk usage, not a guarantee of backup savings (hard links, APFS clones).</li>
+          <li>A keep rule added after the fact does not remove an existing exclusion: the conflict is reported and has to be cleared by hand.</li>
+          <li>System paths the user cannot write require administrator rights; without them, they are counted as blocked and the run exits with an error.</li>
+          <li>Most exclusions do not appear in System Settings; they are checked from the command line.</li>
+          <li>Disk-image discovery is off by default and capped at 50 items per run.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="credits" aria-labelledby="t-credits">
+      <div class="wrap">
+        <h2 id="t-credits">Credits</h2>
+        <ul class="plain">
+          <li><a href="https://support.apple.com/en-us/104984">Time Machine</a> and its command-line utility <code>tmutil</code>, provided by Apple with macOS.</li>
+          <li><a href="https://www.shellcheck.net/">ShellCheck</a>, the static analyser used in continuous integration.</li>
+          <li><a href="https://brew.sh/">Homebrew</a> for distribution, <a href="https://shields.io/">Shields.io</a> for the badges, and <a href="https://icons8.com/">Icons8</a> for the README icon.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p>tm-exclusions is distributed under the MIT license. <a href="https://github.com/qveys/tm-exclusions">Source code, documentation and history on GitHub</a>.</p>
+      <p>Static page, no scripts or trackers.</p>
+    </div>
+  </footer>
+</body>
+</html>
