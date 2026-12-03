@@ -64,6 +64,14 @@ assert_exit_code 0 "Make exports its selected interpreter to recipes" \
     env -u TEST_BASH -u MAKEFLAGS TEST_SHIM_DIR="$WORK/make-shim" \
     make -C "$ROOT" -f Makefile -f "$WORK/export.mk" check-conf test-bash-export
 
+# A TEST_SHIM_DIR given on the make command line must go through the same
+# verification: it must not bypass the abort (`override` in the Makefile).
+mkdir -m 777 "$WORK/loose-shim"
+chmod 777 "$WORK/loose-shim"
+assert_exit_code 2 "make refuses an unsafe TEST_SHIM_DIR given on the command line" \
+    env -u TEST_BASH -u MAKEFLAGS \
+    make -C "$ROOT" check-conf TEST_SHIM_DIR="$WORK/loose-shim"
+
 echo ""
 echo "--- Shim precedence ---"
 ln -s "$TEST_BASH" "$WORK/bash"

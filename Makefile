@@ -20,7 +20,7 @@ TEST_BASH := $(shell \
   fi)
 endif
 _TEST_SHIM_WANT = $(or $(TEST_SHIM_DIR),)
-TEST_SHIM_DIR := $(shell TEST_BASH="$(TEST_BASH)" TEST_SHIM_DIR="$(_TEST_SHIM_WANT)" "$(TEST_BASH)" scripts/test-shim.sh)
+override TEST_SHIM_DIR := $(shell TEST_BASH="$(TEST_BASH)" TEST_SHIM_DIR="$(_TEST_SHIM_WANT)" "$(TEST_BASH)" scripts/test-shim.sh)
 $(if $(TEST_SHIM_DIR),,$(error test shim setup failed — see scripts/test-shim.sh output above))
 export PATH := $(TEST_SHIM_DIR):$(PATH)
 export TEST_BASH TEST_SHIM_DIR
