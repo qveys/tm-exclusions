@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# test-shim.sh — create and verify the per-user `bash` shim dir for tests.
+#
+# Usage: TEST_BASH=/bin/bash [TEST_SHIM_DIR=...] bash scripts/test-shim.sh
+#   Prints the verified shim directory on stdout. Exits non-zero, printing
+#   nothing usable, when the directory cannot be made private to the current
+#   user. Idempotent: an existing good directory is reused.
+#
+# Callers put the printed directory first in PATH so every `bash` the suites
+# or their children start uses TEST_BASH. The directory is per-user (uid
+# suffix) and mode 700; a pre-existing symlink, a foreign owner or a wrong
+# mode is a hard refusal, so a planted `bash` in shared /tmp is never used.
+#
+# Bash 3.2+ compatible (macOS stock bash).
+
+set -uo pipefail
+
+fail() { printf 'test-shim.sh: %s\n' "$1" >&2; exit 1; }
+
+TEST_BASH="${TEST_BASH:-/bin/bash}"
+if [[ "$TEST_BASH" != */* ]]; then
+    TEST_BASH="$(command -v bash)" || fail "no bash found on PATH"
+fi
+[[ -x "$TEST_BASH" ]] || fail "TEST_BASH is not executable: $TEST_BASH"
+
+dir="${TEST_SHIM_DIR:-${TMPDIR:-/tmp}/tm-exclusions-test-shim-$(id -u)}"
+[[ -n "$dir" ]] || fail "empty shim directory"
+
+# Refuse a planted symlink before mkdir -p would happily follow it. Fresh
+# directories are created mode 700 via umask (never chmodded into shape: a
+# pre-existing dir with the wrong mode is refused below, not repaired).
+[[ ! -L "$dir" ]] || fail "refusing shim dir $dir: it is a symlink"
+(umask 077 && mkdir -p "$dir") || fail "cannot create shim dir $dir"
+[[ -d "$dir" && ! -L "$dir" ]] || fail "refusing shim dir $dir: not a real directory"
+[[ -O "$dir" ]] || fail "refusing shim dir $dir: not owned by the current user"
+case "$(uname -s)" in
+    Darwin*) mode="$(stat -f '%Lp' "$dir")" ;;
+    *) mode="$(stat -c '%a' "$dir")" ;;
+esac
+[[ "$mode" == "700" ]] || fail "refusing shim dir $dir: mode is $mode, want 700"
+
+# (Re)point the symlink; -n keeps a hostile symlink from being followed.
+ln -sfn "$TEST_BASH" "$dir/bash" || fail "cannot link $dir/bash"
+[[ -x "$dir/bash" ]] || fail "shim $dir/bash is not executable"
+
+printf '%s\n' "$dir"

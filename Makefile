@@ -1,21 +1,21 @@
 .PHONY: setup check-hooks help test test-summary lint check-conf check-i18n install uninstall check release tag version auto-patch
 
 SCRIPT = tm_exclusions.sh
-# Pinned test interpreter: suites must run under the stock Bash 3.2 the
-# project targets (/bin/bash on macOS), even when a newer bash comes first
-# in PATH. Falls back to PATH bash where /bin/bash is missing (Linux CI).
-# Override with: make test TEST_BASH=/path/to/bash
+# Pinned test interpreter: /bin/bash (Bash 3.2 on macOS, which is what the
+# project targets; the system bash on Linux, so Linux CI does not check 3.2).
+# A newer bash first in PATH never leaks into the suites: TEST_SHIM_DIR holds
+# a `bash` symlink to TEST_BASH (see scripts/test-shim.sh: per-user 700 dir,
+# hard refusal on a planted symlink, foreign owner or wrong mode) and is
+# exported first in PATH for test recipes only (below). Covers `env`,
+# shebangs, hook internals and tmux panes. Override the interpreter with:
+# make test TEST_BASH=/path/to/bash
 TEST_BASH ?= $(shell if [ -x /bin/bash ]; then echo /bin/bash; else command -v bash; fi)
-# Directory holding a `bash` symlink to TEST_BASH, exported first in PATH for
-# test recipes only (below): every `bash` the suites or their children start
-# then runs under the pinned interpreter, including `env`, shebangs, hook
-# internals and tmux panes. Fixed location (no litter, no traps); override
-# with: make test TEST_SHIM_DIR=/path/to/dir
-TEST_SHIM_DIR ?= $(abspath $(or $(TMPDIR),/tmp)/tm-exclusions-test-shim)
 ifneq (,$(filter test test-summary check-conf check-i18n check lint,$(MAKECMDGOALS)))
+_TEST_SHIM_WANT = $(or $(TEST_SHIM_DIR),)
+TEST_SHIM_DIR := $(shell TEST_BASH="$(TEST_BASH)" TEST_SHIM_DIR="$(_TEST_SHIM_WANT)" "$(TEST_BASH)" scripts/test-shim.sh)
+$(if $(TEST_SHIM_DIR),,$(error test shim setup failed — see scripts/test-shim.sh output above))
 export PATH := $(TEST_SHIM_DIR):$(PATH)
 export TEST_SHIM_DIR
-_TEST_SHIM_SETUP := $(shell mkdir -p "$(TEST_SHIM_DIR)" && ln -sf "$(TEST_BASH)" "$(TEST_SHIM_DIR)/bash")
 endif
 # Homebrew bin if writable (typical Apple Silicon), else /usr/local/bin.
 # Override with: make install PREFIX=/some/bin
@@ -125,6 +125,8 @@ test: ## Run all test suites
 	@$(TEST_BASH) tests/test_check_conf.sh
 	@echo "Running locale parity checker tests..."
 	@$(TEST_BASH) tests/test_check_i18n.sh
+	@echo "Running test shim security tests..."
+	@$(TEST_BASH) tests/test_shim_security.sh
 	@echo "Running category section tests..."
 	@$(TEST_BASH) tests/test_categories.sh
 	@echo "Running single-find scan tests..."
@@ -209,6 +211,8 @@ lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 	@shellcheck -x -s bash tests/test_tmp_signal.sh
 	@shellcheck -x -s bash tests/test_tmux_ui.sh
 	@shellcheck -x -s bash tests/test_status_prefetch.sh
+	@shellcheck -x -s bash scripts/test-shim.sh
+	@shellcheck -x -s bash tests/test_shim_security.sh
 	@shellcheck -x -s bash tests/test_trace.sh
 	@shellcheck -x -s bash tests/test_uninstall_edges.sh
 	@echo "ShellCheck passed."
