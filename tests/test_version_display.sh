@@ -149,6 +149,17 @@ env HOME="$TEST_HOME/ro-home" TM_EXCLUSIONS_DEFAULT_CONF="$TEST_HOME/rules" \
     bash "$RO/tm_exclusions.sh" --report-only --quiet > /dev/null 2>&1 || true
 assert_eq "$BEFORE" "$(index_state "$RO")" "a report run leaves .git/index untouched"
 
+# A corrupt index: describe still works without --dirty, but status fails. A
+# failed status must not be read as "clean": plain version, no stderr output.
+BAD="$TEST_HOME/badindex"
+copy_script "$BAD"
+init_repo "$BAD"
+tgit -C "$BAD" tag "v$EXPECTED_VERSION"
+printf 'not an index' > "$BAD/.git/index"
+version_run "$TEST_HOME/badindex.out" "$BAD/tm_exclusions.sh" || true
+assert_eq "tm-exclusions $EXPECTED_VERSION" "$(cat "$TEST_HOME/badindex.out")" "corrupt .git/index: plain version, not a clean build"
+assert_eq "" "$(cat "$TEST_HOME/badindex.out.err")" "corrupt .git/index: no stderr output"
+
 # ---- Git worktree (.git is a file) ----
 echo ""
 echo "--- Git worktree ---"
@@ -279,6 +290,7 @@ assert_true "plain report header is the plain version" grep -qx "tm-exclusions $
 # ---- VERSION and make version stay plain ----
 echo ""
 echo "--- VERSION unchanged ---"
+# shellcheck disable=SC2016 # the expression is expanded by eval
 assert_true "VERSION is X.Y.Z" eval '[[ "$EXPECTED_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]'
 
 test_summary

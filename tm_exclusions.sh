@@ -4417,7 +4417,10 @@ display_version() {
         if [[ -n "$desc" ]]; then
             status="$(unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
                 GIT_CEILING_DIRECTORIES="$ceiling" git -C "$script_dir" --no-optional-locks status \
-                    --porcelain --untracked-files=no 2>/dev/null)" || status=""
+                    --porcelain --untracked-files=no 2>/dev/null)" || desc=""
+            # A failed status (corrupt or unreadable index) does not establish
+            # that the checkout is clean: fall back to the plain VERSION, as
+            # describe --dirty failing did before.
             [[ -z "$status" ]] || dirty=", dirty"
         fi
         if [[ "$desc" == "v${VERSION}-"* ]]; then
