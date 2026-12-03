@@ -44,6 +44,9 @@ CONFIG_ADD_TYPE=""
 CONFIG_ADD_PATH=""
 CONFIG_ADD_REASON=""
 DESKTOP_REPORT=0
+# --inventory: include the installed apps / Homebrew / PATH inventory in the
+# report (#152). Off by default: it is informational only and slow (du, brew).
+INVENTORY=0
 
 # Counters for report
 TOTAL_CHECKED=0
@@ -72,6 +75,8 @@ CONF_SCAN_IMAGES=0
 # Report destination preferences from setting|key|value (last file wins)
 CONF_REPORT_PATH=""
 CONF_DESKTOP_REPORT=0
+# setting|inventory|true: same as --inventory (last file wins)
+CONF_INVENTORY=0
 REPORT_LINES=""
 # Same detail lines as REPORT_LINES, as "<category>\t<line>" records for grouping.
 REPORT_GROUPED=""
@@ -2476,6 +2481,15 @@ ${entry_target}"
                             *) record_error "$MSG_INVALID_IMAGES ${file}:${line_num}" ;;
                         esac
                         ;;
+                    inventory)
+                        case "$entry_reason" in
+                            true|1|yes) CONF_INVENTORY=1 ;;
+                            false|0|no) CONF_INVENTORY=0 ;;
+                            *)
+                                log_error "${MSG_ERROR_INVALID_INVENTORY} '${entry_reason}' at ${file}:${line_num} ${MSG_ERROR_INVALID_DESKTOP_REPORT_HINT}"
+                                ;;
+                        esac
+                        ;;
                     desktop_report)
                         case "$entry_reason" in
                             true|1|yes)
@@ -2512,6 +2526,7 @@ load_config() {
     CONF_SCAN_IMAGES=0
     CONF_REPORT_PATH=""
     CONF_DESKTOP_REPORT=0
+    CONF_INVENTORY=0
 
     # The default catalog is required, even on a first run without custom rules.
     local default_conf
@@ -2583,7 +2598,7 @@ write_custom_config_if_absent() {
 # Format: type|target|reason
 # Types: path (static path), pattern (directory name for scan), prune (skip during scan)
 #        keep (protect a path and descendants from exclusion)
-#        setting (preferences: report_path, desktop_report, scan_images)
+#        setting (preferences: report_path, desktop_report, scan_images, inventory)
 #
 # Sections: a line starting with "#@" (e.g. "#@MyCategory") groups the rules
 # below it under that name in console output and in the report. Rules before
@@ -2598,6 +2613,7 @@ write_custom_config_if_absent() {
 # setting|scan_images|false
 # setting|report_path|~/Documents/tm-exclusions-last.txt
 # setting|desktop_report|true
+# setting|inventory|true
 CONF_EOF
     # The heredoc redirection above is the command's only failure point.
     [[ -f "${CUSTOM_CONF}" ]] || return 2
@@ -3813,6 +3829,12 @@ desktop_report_enabled() {
 # ---------------------------------------------------------------------------
 # Inventory (informational)
 # ---------------------------------------------------------------------------
+# The inventory is opt-in (#152): --inventory or setting|inventory|true.
+# TM_EXCLUSIONS_SKIP_INVENTORY=1 still wins over both (build_inventory_section).
+inventory_enabled() {
+    [[ "${INVENTORY}" -eq 1 || "${CONF_INVENTORY}" -eq 1 ]]
+}
+
 # Width used to wrap the inventory lists: terminal width when the caller
 # reports stdout as a terminal ($1 = 1 — evaluated outside any $(...), since
 # inside a command substitution [[ -t 1 ]] is always false), otherwise the
@@ -4155,11 +4177,20 @@ generate_report() {
     # [[ -t 1 ]] would always be false.
     [[ -t 1 ]] && stdout_tty=1
 
-    start_activity "$MSG_UI_INVENTORY"
-    inv="$(build_inventory_section "$stdout_tty")"
-    clear_progress
+    if inventory_enabled; then
+        start_activity "$MSG_UI_INVENTORY"
+        inv="$(build_inventory_section "$stdout_tty")"
+        clear_progress
+        if [[ "${UI}" -eq 1 ]]; then
+            ui_print_inventory "$inv"
+        fi
+    else
+        # Not collected: no du, no brew, no PATH survey (#152). One line in the
+        # saved report says how to get it; the terminal summary stays silent.
+        inv="=== Inventory (informational) ===
+(not collected: add --inventory or setting|inventory|true to include it)"
+    fi
     if [[ "${UI}" -eq 1 ]]; then
-        ui_print_inventory "$inv"
         ui_section "📝" "$MSG_UI_REPORT"
     fi
 
@@ -4367,6 +4398,7 @@ show_help() {
     echo "${MSG_HELP_TRACE}"
     echo "${MSG_HELP_FORCE}"
     echo "${MSG_HELP_DESKTOP_REPORT}"
+    echo "${MSG_HELP_INVENTORY}"
     echo "${MSG_HELP_LANG}"
     echo "${MSG_HELP_TMUX}"
     echo "${MSG_HELP_VERSION}"
@@ -4493,6 +4525,9 @@ parse_args() {
                 ;;
             --desktop-report)
                 DESKTOP_REPORT=1
+                ;;
+            --inventory)
+                INVENTORY=1
                 ;;
             --verbose|-v)
                 VERBOSE=1

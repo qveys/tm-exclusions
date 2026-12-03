@@ -34,7 +34,7 @@ archives and agent sessions require an explicit choice because they can hold uni
 - **Idempotent** — safe to run repeatedly
 - **Multilingual** — English and French output
 - **Config management** — add custom rules, init/list/edit config
-- **Human-readable reports** after each run (host/user/version, optional inventory, `du` summary)
+- **Human-readable reports** after each run (host/user/version, `du` summary; the installed apps / Homebrew / PATH inventory is opt-in with `--inventory`)
 - Reports group actions by rule and distinguish missing and privilege-blocked paths.
 
 Optional environment variables (see **`docs/ARCHITECTURE.md`**): `TM_EXCLUSIONS_REPORT`, `TM_EXCLUSIONS_REPORT_DESKTOP`, `TM_EXCLUSIONS_SKIP_INVENTORY`, `TM_EXCLUSIONS_DEBUG_FIFO`.
@@ -58,11 +58,11 @@ path is missing or unreadable), and the summary ends with the disk-size lines
 described below (`Exclu sur le disque (total) :` and the lines that follow it). During cache and disk-image discovery, the
 current directory updates (when `setting|scan_images|true` is enabled) on a single line (long paths show their tail).
 During Homebrew cache lookup, directory-size measurement, the pattern scan and
-inventory collection, a status line shows the current operation and elapsed seconds.
+inventory collection (with `--inventory`), a status line shows the current operation and elapsed seconds.
 During the pattern scan, the status shows the latest result when available, then
 the directory being classified or processed and its position in the sorted results.
 The bar and activity text update on one line, including in narrow tmux panes. A moving marker indicates an unknown total;
-percentages count completed rules or sorted candidates once the total is known. The inventory (including installed
+percentages count completed rules or sorted candidates once the total is known. With `--inventory`, the inventory (including installed
 Homebrew casks and CLI formulae, listed by name in wrapped blocks) is also shown
 inline; disk usage and per-path details remain in the saved report, whose
 location is printed at the end, with the detail lines grouped under `── Category ──`
@@ -285,6 +285,7 @@ Other:
   --verbose, -v    Show each path instead of grouped summaries
   --trace          Trace every visited directory and action (debug log / --tmux pane)
   --desktop-report Write a report copy to ~/Desktop (default: off; avoids clutter on cron/launchd runs)
+  --inventory      Add the installed apps, Homebrew and PATH tools inventory to the report (default: off)
   --lang <fr|en>, --lang=<fr|en>  Force language
   --tmux           Two-pane tmux interface (progress/status + debug log stream; requires tmux)
   --version        Show version
@@ -329,7 +330,7 @@ setting|desktop_report|true
 | `pattern` | 🔍 Directory name matched by `find -name` during scan |
 | `prune` | ✂️ Directory ignored by the scan, with or without a trailing `/` (no TM exclusion applied) |
 | `keep` | Protect a literal path and its descendants; blocks exclusions of ancestors too |
-| `setting` | ⚙️ Preference (`report_path`, `desktop_report`, `scan_images`); not a Time Machine rule |
+| `setting` | ⚙️ Preference (`report_path`, `desktop_report`, `scan_images`, `inventory`); not a Time Machine rule |
 
 ### Category sections
 
@@ -435,7 +436,7 @@ setting|report_path|~/Documents/tm-exclusions-last.txt
 setting|desktop_report|true
 ```
 
-`report_path` is a **file** path (`~/` and `$HOME` expand like other config targets). `desktop_report` accepts `true`/`1`/`yes` or `false`/`0`/`no`. Later config files override earlier `setting` lines (last wins); rule types (`path`/`pattern`/`prune`/`keep`) still append; `keep` always wins.
+`report_path` is a **file** path (`~/` and `$HOME` expand like other config targets). `desktop_report` and `inventory` accept `true`/`1`/`yes` or `false`/`0`/`no` (`setting|inventory|true` is the persistent form of `--inventory`; the inventory is off by default). Later config files override earlier `setting` lines (last wins); rule types (`path`/`pattern`/`prune`/`keep`) still append; `keep` always wins.
 
 **Precedence** (highest first):
 
@@ -579,7 +580,7 @@ launchctl load ~/Library/LaunchAgents/com.tm-exclusions.weekly.plist
 | `TM_EXCLUSIONS_EXTRA_CONF` | Load an additional config file after default + custom (opt-in cloud-sync prunes, see [Power users](#power-users-cloud-sync-prune-opt-in)) |
 | `TM_EXCLUSIONS_REPORT` | Override report output path (overrides `setting|report_path`) |
 | `TM_EXCLUSIONS_REPORT_DESKTOP=1` | Also write a report copy to `~/Desktop` (opt-in; equivalent to `--desktop-report`; overrides `setting|desktop_report`) |
-| `TM_EXCLUSIONS_SKIP_INVENTORY=1` | Skip inventory block (installed apps with sizes, Homebrew, PATH and its CLI tools survey) in report |
+| `TM_EXCLUSIONS_SKIP_INVENTORY=1` | Skip the inventory block (installed apps with sizes, Homebrew, PATH and its CLI tools survey) even when `--inventory` or `setting|inventory|true` asks for it. The inventory is off by default |
 | `TM_EXCLUSIONS_SYSTEM_PATHS` | Colon-separated PATH directories treated as system (count only) in the PATH tools survey; default `/bin:/sbin:/usr/bin:/usr/sbin` |
 | `TM_EXCLUSIONS_SKIP_DU=1` | Skip the per-path `du` size column and the disk-usage section in the report |
 | `TM_EXCLUSIONS_DEBUG_FIFO` | Mirror `log_info` output to FD 5 |

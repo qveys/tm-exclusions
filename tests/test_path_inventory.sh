@@ -490,7 +490,7 @@ export TM_EXCLUSIONS_SYSTEM_PATHS="$SYS:/bin:/usr/bin:/sbin:/usr/sbin"
 
 echo ""
 echo "--- Report integration (fake HOME, fake PATH) ---"
-run_cli_to "$TEST_DIR/out" env PATH="${TEST_SHIM_DIR}:$CLI_PATH" bash "$TM_EXCLUSIONS" --verbose --report-only
+run_cli_to "$TEST_DIR/out" env PATH="${TEST_SHIM_DIR}:$CLI_PATH" bash "$TM_EXCLUSIONS" --inventory --verbose --report-only
 assert_true "report lists the dev directory with its count" \
     grep -qxF "[dev] $DEV (9 binaries):" "$TM_EXCLUSIONS_REPORT"
 assert_true "report lists the ~/.cargo/bin tools" grep -qxF "[dev] $DEV2 (2 binaries):" "$TM_EXCLUSIONS_REPORT"
@@ -499,17 +499,17 @@ assert_true "report summarises the system directory" \
 assert_true "report does not list system tool names" not grep -q "systwo" "$TM_EXCLUSIONS_REPORT"
 assert_true "verbose stdout shows the PATH tools survey" grep -qF "[dev] $DEV" "$TEST_DIR/out"
 
-run_cli_to "$TEST_DIR/out-fr" env PATH="${TEST_SHIM_DIR}:$CLI_PATH" bash "$TM_EXCLUSIONS" --lang fr --verbose --report-only
+run_cli_to "$TEST_DIR/out-fr" env PATH="${TEST_SHIM_DIR}:$CLI_PATH" bash "$TM_EXCLUSIONS" --inventory --lang fr --verbose --report-only
 assert_true "--lang fr report uses the localized header" \
     grep -q "^Outils en ligne de commande dans PATH:" "$TM_EXCLUSIONS_REPORT"
 
-run_cli_to "$TEST_DIR/out-quiet" env PATH="${TEST_SHIM_DIR}:$CLI_PATH" bash "$TM_EXCLUSIONS" --quiet --report-only
+run_cli_to "$TEST_DIR/out-quiet" env PATH="${TEST_SHIM_DIR}:$CLI_PATH" bash "$TM_EXCLUSIONS" --inventory --quiet --report-only
 assert_true "--quiet report is still generated" grep -q "=== Inventory (informational) ===" "$TM_EXCLUSIONS_REPORT"
 assert_true "--quiet report has no PATH tools survey" not grep -qF "[dev]" "$TM_EXCLUSIONS_REPORT"
 assert_true "--quiet report has no PATH tools header" not grep -q "Command-line tools on PATH" "$TM_EXCLUSIONS_REPORT"
 
 : > "$TOOL_CALLS"
-TM_EXCLUSIONS_SKIP_INVENTORY=1 run_cli_to "$TEST_DIR/out-skip" env PATH="${TEST_SHIM_DIR}:$CLI_PATH" bash "$TM_EXCLUSIONS" --verbose --report-only
+TM_EXCLUSIONS_SKIP_INVENTORY=1 run_cli_to "$TEST_DIR/out-skip" env PATH="${TEST_SHIM_DIR}:$CLI_PATH" bash "$TM_EXCLUSIONS" --inventory --verbose --report-only
 assert_true "SKIP_INVENTORY=1 report has no PATH tools survey" not grep -qF "[dev]" "$TM_EXCLUSIONS_REPORT"
 assert_true "SKIP_INVENTORY=1 report states it was skipped" \
     grep -q "skipped: TM_EXCLUSIONS_SKIP_INVENTORY=1" "$TM_EXCLUSIONS_REPORT"
