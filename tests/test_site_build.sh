@@ -144,8 +144,14 @@ TM_SITE_DIR="$S" bash "$BUILD" --out "${WORK}/code" >/dev/null 2>&1
 assert_file_contains "${WORK}/code/index.html" '>See <code>**/*.log</code> and <strong>use <code>x</code> here</strong> plus <code>{{key}}</code>.</a>'     "code spans stay literal, including ** and {{, and bold may wrap a code span"
 
 S="$(fresh_site langname)"
-# awk, not sed: GNU sed treats \u as an escape and would drop it.
-awk 'BEGIN { r = "meta.lang_name=Fran\u00a0<ais>" } /^meta.lang_name=/ { $0 = r } { print }'     "${S}/i18n/fr.lang" > "${S}/i18n/t" && mv "${S}/i18n/t" "${S}/i18n/fr.lang"
+# Write \u00a0 with a shell single-quoted string: GNU sed and gawk would
+# treat it as an escape and not leave the six-character sequence.
+while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+        meta.lang_name=*) printf '%s\n' 'meta.lang_name=Fran\u00a0<ais>' ;;
+        *) printf '%s\n' "$line" ;;
+    esac
+done < "${S}/i18n/fr.lang" > "${S}/i18n/t" && mv "${S}/i18n/t" "${S}/i18n/fr.lang"
 TM_SITE_DIR="$S" bash "$BUILD" --out "${WORK}/langname-out" >/dev/null 2>&1
 assert_file_contains "${WORK}/langname-out/en/index.html" 'lang="fr">Fran&nbsp;&lt;ais&gt;</a>'     "language names are escaped and \u00a0 becomes &nbsp;"
 
