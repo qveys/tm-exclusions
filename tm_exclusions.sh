@@ -4392,15 +4392,20 @@ show_help() {
 # an unrelated repository), without git, or when git describe fails, the plain
 # VERSION is printed. One git call per invocation; each caller runs it once.
 display_version() {
-    local script_dir="" desc="" rest="" count=0 sha="" dirty="" untagged=""
+    local script_dir="" ceiling="" desc="" rest="" count=0 sha="" dirty="" untagged=""
     script_dir="$(resolve_script_dir)" || script_dir=""
     if [[ -n "$script_dir" && -e "$script_dir/.git" \
         && -f "$script_dir/locales/en.sh" && -f "$script_dir/config/default.conf" ]] \
         && command -v git >/dev/null 2>&1; then
         # The ceiling stops git at the script directory: an empty .git there
         # must not make it fall back to an enclosing, unrelated repository.
+        # For a script directly under /, the parent is empty: use / itself,
+        # which git honours for /foo. Discovery (not an explicit --git-dir)
+        # keeps git's safe.directory ownership check and core.worktree.
+        ceiling="${script_dir%/*}"
+        [[ -n "$ceiling" ]] || ceiling="/"
         desc="$(unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-            GIT_CEILING_DIRECTORIES="${script_dir%/*}" git -C "$script_dir" describe --tags --long --always --dirty --abbrev=7 \
+            GIT_CEILING_DIRECTORIES="$ceiling" git -C "$script_dir" describe --tags --long --always --dirty --abbrev=7 \
                 --match "v${VERSION}" 2>/dev/null)" || desc=""
         if [[ "$desc" == *-dirty ]]; then
             dirty=", dirty"
