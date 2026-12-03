@@ -53,7 +53,7 @@ tgit() {
 version_run() {
     local out="$1" script="$2"
     shift 2
-    env "$@" bash "$script" --version > "$out" 2> "$out.err"
+    env "$@" "$TEST_BASH" "$script" --version > "$out" 2> "$out.err"
 }
 
 HAVE_GIT=1

@@ -248,13 +248,13 @@ echo "========================================"
 echo ""
 echo "--- Help documents --tmux ---"
 assert_output_contains "--tmux" "--help lists --tmux (en)" \
-    env HOME="$B_HOME" PATH="$B_BIN:$PATH" bash "$TM_EXCLUSIONS" --help
+    env HOME="$B_HOME" PATH="$B_BIN:$PATH" "$TEST_BASH" "$TM_EXCLUSIONS" --help
 assert_output_contains "--tmux" "--help lists --tmux (fr)" \
-    env HOME="$B_HOME" PATH="$B_BIN:$PATH" bash "$TM_EXCLUSIONS" --lang fr --help
+    env HOME="$B_HOME" PATH="$B_BIN:$PATH" "$TEST_BASH" "$TM_EXCLUSIONS" --lang fr --help
 
 : > "$TMUX_CALLS"
 assert_exit_code 0 "--tmux --help exits 0 without launching tmux" \
-    env HOME="$B_HOME" PATH="$STUB_TMUX_DIR:$B_BIN:$PATH" bash "$TM_EXCLUSIONS" --tmux --help
+    env HOME="$B_HOME" PATH="$STUB_TMUX_DIR:$B_BIN:$PATH" "$TEST_BASH" "$TM_EXCLUSIONS" --tmux --help
 assert_true "a help command never launches the tmux interface" test ! -s "$TMUX_CALLS"
 
 # --- Redirected stdout: no tmux, current behavior, exit code preserved ---

@@ -86,9 +86,9 @@ echo "========================================"
 echo ""
 echo "--- Help documents --trace ---"
 assert_output_contains "--trace" "--help lists --trace (en)" \
-    env HOME="$T_HOME" PATH="$T_BIN:$PATH" bash "$TM_EXCLUSIONS" --help
+    env HOME="$T_HOME" PATH="$T_BIN:$PATH" "$TEST_BASH" "$TM_EXCLUSIONS" --help
 assert_output_contains "--trace" "--help lists --trace (fr)" \
-    env HOME="$T_HOME" PATH="$T_BIN:$PATH" bash "$TM_EXCLUSIONS" --lang fr --help
+    env HOME="$T_HOME" PATH="$T_BIN:$PATH" "$TEST_BASH" "$TM_EXCLUSIONS" --lang fr --help
 
 # --- Decisions reach the debug sink in real time ---
 echo ""

@@ -169,7 +169,7 @@ A_PATTERNS="$(grep -hE '^pattern\|' "$A_CONF" "$A_HOME/.config/tm_exclusions/cus
 reset_find_logs
 assert_exit_code 0 \
     "apply run over fake tree exits 0" \
-    env HOME="$A_HOME" TM_EXCLUSIONS_DEFAULT_CONF="$A_CONF" bash "$TM_EXCLUSIONS" -q
+    env HOME="$A_HOME" TM_EXCLUSIONS_DEFAULT_CONF="$A_CONF" "$TEST_BASH" "$TM_EXCLUSIONS" -q
 
 assert_eq 1 "$(find_call_count)" \
     "dynamic scan runs exactly ONE find invocation (not one per pattern)"
@@ -257,7 +257,7 @@ B_PATTERNS="$(grep -hE '^pattern\|' "$REAL_DEFAULT_CONF" "$B_HOME/.config/tm_exc
 reset_find_logs
 assert_exit_code 0 \
     "dry-run with real default.conf over fake tree exits 0" \
-    env HOME="$B_HOME" bash "$TM_EXCLUSIONS" -q --dry-run
+    env HOME="$B_HOME" "$TEST_BASH" "$TM_EXCLUSIONS" -q --dry-run
 
 assert_eq 1 "$(find_call_count)" \
     "dynamic scan runs exactly ONE find invocation with the full catalog"
@@ -287,7 +287,7 @@ assert_true "pruned single find never discovers a match outside the per-pattern 
 reset_find_logs
 assert_exit_code 0 \
     "dry-run with full traversal (TM_EXCLUSIONS_NO_SCAN_PRUNE=1) over fake tree exits 0" \
-    env HOME="$B_HOME" TM_EXCLUSIONS_NO_SCAN_PRUNE=1 bash "$TM_EXCLUSIONS" -q --dry-run
+    env HOME="$B_HOME" TM_EXCLUSIONS_NO_SCAN_PRUNE=1 "$TEST_BASH" "$TM_EXCLUSIONS" -q --dry-run
 assert_eq 1 "$(find_call_count)" \
     "full-traversal scan still runs exactly ONE find invocation"
 sort -u "$FIND_RAW" > "$TEST_DIR/b_raw_full_dirs"

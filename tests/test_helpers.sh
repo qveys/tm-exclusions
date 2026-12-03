@@ -16,6 +16,25 @@ ROOT="${SCRIPT_DIR}"
 # shellcheck disable=SC2034
 TM_EXCLUSIONS="${SCRIPT_DIR}/tm_exclusions.sh"
 
+# Pinned test interpreter: every suite must run under the stock Bash 3.2 the
+# project targets, even when a newer bash comes first in PATH. Prefer
+# /bin/bash (macOS stock, Bash 3.2); fall back to PATH bash where it is
+# missing (Linux CI). Override with TEST_BASH=/path/to/bash.
+# shellcheck disable=SC2034
+if [[ -z "${TEST_BASH:-}" ]]; then
+    if [[ -x /bin/bash ]]; then TEST_BASH=/bin/bash; else TEST_BASH=bash; fi
+fi
+export TEST_BASH
+# Route every bare or VAR=prefixed `bash` call in the suites to TEST_BASH
+# (shell functions also cover `VAR=value bash ...` prefixes; only `env ...`
+# bypasses them, and those call sites use "$TEST_BASH" explicitly). No shim
+# when TEST_BASH is already the PATH bash (defining one would recurse).
+if [[ "$TEST_BASH" != bash ]]; then
+    bash() { "$TEST_BASH" "$@"; }
+fi
+# shellcheck disable=SC2016 # expanded by the inner bash
+printf 'test interpreter: %s (%s)\n' "$TEST_BASH" "$("$TEST_BASH" -c 'echo $BASH_VERSION')" >&2
+
 # Test counters
 TESTS_RUN=0
 TESTS_PASSED=0

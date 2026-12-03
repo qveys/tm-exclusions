@@ -1,6 +1,11 @@
 .PHONY: setup check-hooks help test test-summary lint check-conf check-i18n install uninstall check release tag version auto-patch
 
 SCRIPT = tm_exclusions.sh
+# Pinned test interpreter: suites must run under the stock Bash 3.2 the
+# project targets (/bin/bash on macOS), even when a newer bash comes first
+# in PATH. Falls back to PATH bash where /bin/bash is missing (Linux CI).
+# Override with: make test TEST_BASH=/path/to/bash
+TEST_BASH ?= $(shell if [ -x /bin/bash ]; then echo /bin/bash; else command -v bash; fi)
 # Homebrew bin if writable (typical Apple Silicon), else /usr/local/bin.
 # Override with: make install PREFIX=/some/bin
 PREFIX ?= $(shell \
@@ -101,56 +106,56 @@ version: ## Print the current tm-exclusions version
 # Reference runtime and measurement procedure: CONTRIBUTING.md, “Timing the tests”.
 test: ## Run all test suites
 	@echo "Running smoke tests..."
-	@bash tests/smoke.bats-like.sh
-	@bash tests/test_safety.sh
+	@$(TEST_BASH) tests/smoke.bats-like.sh
+	@$(TEST_BASH) tests/test_safety.sh
 	@echo "Running release logic tests..."
-	@bash tests/test_release_logic.sh
+	@$(TEST_BASH) tests/test_release_logic.sh
 	@echo "Running config validator tests..."
-	@bash tests/test_check_conf.sh
+	@$(TEST_BASH) tests/test_check_conf.sh
 	@echo "Running locale parity checker tests..."
-	@bash tests/test_check_i18n.sh
+	@$(TEST_BASH) tests/test_check_i18n.sh
 	@echo "Running category section tests..."
-	@bash tests/test_categories.sh
+	@$(TEST_BASH) tests/test_categories.sh
 	@echo "Running single-find scan tests..."
-	@bash tests/test_scan_single_find.sh
+	@$(TEST_BASH) tests/test_scan_single_find.sh
 	@echo "Running scan pruning tests..."
-	@bash tests/test_scan_pruning.sh
+	@$(TEST_BASH) tests/test_scan_pruning.sh
 	@echo "Running test-summary runner tests..."
-	@bash tests/test_summary.sh
+	@$(TEST_BASH) tests/test_summary.sh
 	@echo "Running apps inventory tests..."
-	@bash tests/test_apps_inventory.sh
+	@$(TEST_BASH) tests/test_apps_inventory.sh
 	@echo "Running PATH tools inventory tests..."
-	@bash tests/test_path_inventory.sh
+	@$(TEST_BASH) tests/test_path_inventory.sh
 	@echo "Running pre-commit hook tests..."
-	@bash tests/test_pre_commit.sh
+	@$(TEST_BASH) tests/test_pre_commit.sh
 	@echo "Running end-of-run banner tests..."
-	@bash tests/test_end_banner.sh
+	@$(TEST_BASH) tests/test_end_banner.sh
 	@echo "Running add-category scaffolding tests..."
-	@bash tests/test_add_category.sh
+	@$(TEST_BASH) tests/test_add_category.sh
 	@echo "Running loader guard tests..."
-	@bash tests/test_loader_guard.sh
+	@$(TEST_BASH) tests/test_loader_guard.sh
 	@echo "Running temporary-file signal window tests..."
-	@bash tests/test_tmp_signal.sh
+	@$(TEST_BASH) tests/test_tmp_signal.sh
 	@echo "Running optional tmux interface tests..."
-	@bash tests/test_tmux_ui.sh
-	@bash tests/test_status_prefetch.sh
+	@$(TEST_BASH) tests/test_tmux_ui.sh
+	@$(TEST_BASH) tests/test_status_prefetch.sh
 	@echo "Running trace tests..."
-	@bash tests/test_trace.sh
+	@$(TEST_BASH) tests/test_trace.sh
 	@echo "Running home edge case tests..."
-	@bash tests/test_home_edge_cases.sh
+	@$(TEST_BASH) tests/test_home_edge_cases.sh
 	@echo "Running uninstall edge case tests..."
-	@bash tests/test_uninstall_edges.sh
+	@$(TEST_BASH) tests/test_uninstall_edges.sh
 	@echo "Running version display tests..."
-	@bash tests/test_version_display.sh
+	@$(TEST_BASH) tests/test_version_display.sh
 
 test-summary: ## Run all test suites quietly; print totals and only the failures (nonzero on failure)
-	@bash scripts/test-summary.sh
+	@$(TEST_BASH) scripts/test-summary.sh
 
 check-conf: ## Validate the syntax of the repository config/*.conf files
-	@bash scripts/check-conf.sh
+	@$(TEST_BASH) scripts/check-conf.sh
 
 check-i18n: ## Verify locales/en.sh and locales/fr.sh define the same MSG_* keys
-	@bash scripts/check-i18n.sh
+	@$(TEST_BASH) scripts/check-i18n.sh
 
 lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 	@if ! command -v shellcheck >/dev/null 2>&1; then \
@@ -165,7 +170,7 @@ lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 	@shellcheck -x -s bash tests/test_safety.sh
 	@shellcheck -x -s bash tests/smoke.bats-like.sh
 	@shellcheck -x -s bash tests/test_release_logic.sh
-	@for f in locales/*.sh; do bash -n "$$f" || exit 1; done
+	@for f in locales/*.sh; do $(TEST_BASH) -n "$$f" || exit 1; done
 	@shellcheck -x -s sh .githooks/post-checkout
 	@shellcheck -x -s sh .githooks/post-checkout-fallback
 	@shellcheck -x -s sh .githooks/post-merge

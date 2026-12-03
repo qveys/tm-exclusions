@@ -404,9 +404,9 @@ EOF
 
   # Validate on the copy; the real files stay untouched until all of it passes.
   local out rc=0
-  out="$(bash "${WORK}/scripts/check-conf.sh" "$w_conf" 2>&1)" || rc=$?
+  out="$("$BASH" "${WORK}/scripts/check-conf.sh" "$w_conf" 2>&1)" || rc=$?
   if [[ "$rc" -ne 0 ]]; then printf '%s\n' "$out" >&2; die "config validation failed; nothing written"; fi
-  out="$(bash "${WORK}/scripts/check-i18n.sh" "${WORK}/locales/en.sh" "${WORK}/locales/fr.sh" 2>&1)" || rc=$?
+  out="$("$BASH" "${WORK}/scripts/check-i18n.sh" "${WORK}/locales/en.sh" "${WORK}/locales/fr.sh" 2>&1)" || rc=$?
   if [[ "$rc" -ne 0 ]]; then printf '%s\n' "$out" >&2; die "locale parity check failed; nothing written"; fi
 
   diff -u "$s_conf" "$w_conf" || true

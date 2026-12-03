@@ -197,7 +197,7 @@ REPORT_OUT="${TEST_HOME}/tm_exclusions_ci_report.txt"
 rm -f "${REPORT_OUT}"
 assert_exit_code 0 \
     "TM_EXCLUSIONS_REPORT dry-run writes file" \
-    env TM_EXCLUSIONS_REPORT="${REPORT_OUT}" bash "$TM_EXCLUSIONS" --verbose --dry-run
+    env TM_EXCLUSIONS_REPORT="${REPORT_OUT}" "$TEST_BASH" "$TM_EXCLUSIONS" --verbose --dry-run
 
 if [[ ! -f "${REPORT_OUT}" ]]; then
     TESTS_RUN=$((TESTS_RUN + 1))
@@ -215,14 +215,14 @@ assert_output_contains "Host:" \
 
 assert_output_contains "TM_EXCLUSIONS_SKIP_DU=1" \
     "TM_EXCLUSIONS_SKIP_DU=1 skips du section in report output" \
-    env TM_EXCLUSIONS_SKIP_DU=1 bash "$TM_EXCLUSIONS" --verbose --dry-run
+    env TM_EXCLUSIONS_SKIP_DU=1 "$TEST_BASH" "$TM_EXCLUSIONS" --verbose --dry-run
 
 mkdir -p "${TEST_HOME}/Desktop"
 DESK_COPY="${TEST_HOME}/Desktop/tm-exclusions_last_report.txt"
 rm -f "${DESK_COPY}"
 assert_exit_code 0 \
     "TM_EXCLUSIONS_REPORT_DESKTOP=1 writes Desktop copy" \
-    env TM_EXCLUSIONS_REPORT_DESKTOP=1 bash "$TM_EXCLUSIONS" --verbose --dry-run
+    env TM_EXCLUSIONS_REPORT_DESKTOP=1 "$TEST_BASH" "$TM_EXCLUSIONS" --verbose --dry-run
 
 if [[ ! -f "${DESK_COPY}" ]]; then
     TESTS_RUN=$((TESTS_RUN + 1))
@@ -579,7 +579,7 @@ assert_output_contains "Usage:" \
 
 assert_output_contains "Utilisation" \
     "LC_MESSAGES=fr_FR.UTF-8 shows French help (detect_language)" \
-    env LC_ALL= LC_MESSAGES=fr_FR.UTF-8 LANG=C bash "$TM_EXCLUSIONS" --help
+    env LC_ALL= LC_MESSAGES=fr_FR.UTF-8 LANG=C "$TEST_BASH" "$TM_EXCLUSIONS" --help
 
 assert_exit_code 1 \
     "--lang rejects unsupported values" \
@@ -662,7 +662,7 @@ assert_exit_code 1 \
 # Test --edit with multi-word EDITOR
 assert_output_contains "MOCK_EDIT:arg1:" \
     "--edit supports EDITOR with arguments" \
-    env EDITOR="printf MOCK_EDIT:%s:%s arg1" bash "$TM_EXCLUSIONS" --edit
+    env EDITOR="printf MOCK_EDIT:%s:%s arg1" "$TEST_BASH" "$TM_EXCLUSIONS" --edit
 
 # ---- Incompatible options ----
 assert_exit_code 1 \
@@ -738,11 +738,11 @@ EOF
 
 assert_exit_code 0 \
     "TM_EXCLUSIONS_DEFAULT_CONF dry-run exits 0" \
-    env TM_EXCLUSIONS_DEFAULT_CONF="${MINIMAL_CONF}" bash "$TM_EXCLUSIONS" --verbose --dry-run
+    env TM_EXCLUSIONS_DEFAULT_CONF="${MINIMAL_CONF}" "$TEST_BASH" "$TM_EXCLUSIONS" --verbose --dry-run
 
 assert_output_contains "/tmp/tm_exclusions_smoke_path" \
     "TM_EXCLUSIONS_DEFAULT_CONF dry-run uses override file" \
-    env TM_EXCLUSIONS_DEFAULT_CONF="${MINIMAL_CONF}" bash "$TM_EXCLUSIONS" --verbose --dry-run
+    env TM_EXCLUSIONS_DEFAULT_CONF="${MINIMAL_CONF}" "$TEST_BASH" "$TM_EXCLUSIONS" --verbose --dry-run
 
 # ---- Parity harness (#34) ----
 echo ""
@@ -765,7 +765,7 @@ EOF
 
 assert_exit_code 0 \
     "dry-run without prior --init creates custom.conf" \
-    env TM_EXCLUSIONS_DEFAULT_CONF="${MINIMAL_CONF}" bash "$TM_EXCLUSIONS" --verbose --dry-run
+    env TM_EXCLUSIONS_DEFAULT_CONF="${MINIMAL_CONF}" "$TEST_BASH" "$TM_EXCLUSIONS" --verbose --dry-run
 
 if [[ ! -f "${AUTO_HOME}/.config/tm_exclusions/custom.conf" ]]; then
     TESTS_RUN=$((TESTS_RUN + 1))
@@ -1363,7 +1363,7 @@ assert_output_not_contains "Path not found, skipping:" \
 
 # TM_EXCLUSIONS_SKIP_DU=1 keeps the plain line (no size column at all).
 SZ_SD_OUT="${TEST_HOME}/sz-skipdu.txt"
-"${SZ_ENV[@]}" env TM_EXCLUSIONS_SKIP_DU=1 bash "$TM_EXCLUSIONS" --verbose --dry-run > "${SZ_SD_OUT}" 2>&1 || true
+"${SZ_ENV[@]}" env TM_EXCLUSIONS_SKIP_DU=1 "$TEST_BASH" "$TM_EXCLUSIONS" --verbose --dry-run > "${SZ_SD_OUT}" 2>&1 || true
 assert_file_contains "${SZ_SD_OUT}" \
     "Applying exclusion: ${SZ_HOME}/caches/big" \
     "SKIP_DU=1 keeps the plain per-path line (#45)"
@@ -1900,7 +1900,7 @@ assert_output_contains "Unknown setting" \
 
 assert_output_contains "setting (report_path, desktop_report, scan_images)" \
     "--help mentions setting config type" \
-    env HOME="${REPSET_HOME}" bash "$TM_EXCLUSIONS" --help
+    env HOME="${REPSET_HOME}" "$TEST_BASH" "$TM_EXCLUSIONS" --help
 
 cat > "${REPSET_HOME}/.config/tm_exclusions/custom.conf" << 'EOF'
 setting|report_path
@@ -1917,7 +1917,7 @@ setting|report_path|~/Documents/from-config.txt
 EOF
 assert_output_contains "setting|report_path" \
     "--list shows setting|report_path line" \
-    env HOME="${REPSET_HOME}" bash "$TM_EXCLUSIONS" --list
+    env HOME="${REPSET_HOME}" "$TEST_BASH" "$TM_EXCLUSIONS" --list
 
 rm -rf "${REPSET_HOME}"
 
@@ -1931,7 +1931,7 @@ echo "--- Locale loading (#16) ---"
 LOCALE_MISSING_STDERR="$(env TM_EXCLUSIONS_LOCALES_DIR=/nonexistent \
     bash "$TM_EXCLUSIONS" --lang en --help 2>&1 1>/dev/null || true)"
 LOCALE_EXIT=0
-env TM_EXCLUSIONS_LOCALES_DIR=/nonexistent bash "$TM_EXCLUSIONS" --lang en --help >/dev/null 2>&1 || LOCALE_EXIT=$?
+env TM_EXCLUSIONS_LOCALES_DIR=/nonexistent "$TEST_BASH" "$TM_EXCLUSIONS" --lang en --help >/dev/null 2>&1 || LOCALE_EXIT=$?
 
 TESTS_RUN=$((TESTS_RUN + 1))
 if [[ "${EUID}" -eq 0 ]]; then
@@ -1974,19 +1974,19 @@ fi
 REPO_LOCALES_DIR="${SCRIPT_DIR}/locales"
 assert_exit_code 0 \
     "TM_EXCLUSIONS_LOCALES_DIR=<repo>/locales --lang en --help exits 0" \
-    env TM_EXCLUSIONS_LOCALES_DIR="${REPO_LOCALES_DIR}" bash "$TM_EXCLUSIONS" --lang en --help
+    env TM_EXCLUSIONS_LOCALES_DIR="${REPO_LOCALES_DIR}" "$TEST_BASH" "$TM_EXCLUSIONS" --lang en --help
 
 assert_output_contains "Usage:" \
     "TM_EXCLUSIONS_LOCALES_DIR env-var override loads English locale" \
-    env TM_EXCLUSIONS_LOCALES_DIR="${REPO_LOCALES_DIR}" bash "$TM_EXCLUSIONS" --lang en --help
+    env TM_EXCLUSIONS_LOCALES_DIR="${REPO_LOCALES_DIR}" "$TEST_BASH" "$TM_EXCLUSIONS" --lang en --help
 
 assert_exit_code 0 \
     "TM_EXCLUSIONS_LOCALES_DIR=<repo>/locales --lang fr --help exits 0" \
-    env TM_EXCLUSIONS_LOCALES_DIR="${REPO_LOCALES_DIR}" bash "$TM_EXCLUSIONS" --lang fr --help
+    env TM_EXCLUSIONS_LOCALES_DIR="${REPO_LOCALES_DIR}" "$TEST_BASH" "$TM_EXCLUSIONS" --lang fr --help
 
 assert_output_contains "Utilisation" \
     "TM_EXCLUSIONS_LOCALES_DIR env-var override loads French locale" \
-    env TM_EXCLUSIONS_LOCALES_DIR="${REPO_LOCALES_DIR}" bash "$TM_EXCLUSIONS" --lang fr --help
+    env TM_EXCLUSIONS_LOCALES_DIR="${REPO_LOCALES_DIR}" "$TEST_BASH" "$TM_EXCLUSIONS" --lang fr --help
 # ---- Temporary file cleanup and signal trap ----
 echo ""
 echo "--- Temporary file cleanup and signal trap ---"
@@ -1996,7 +1996,7 @@ TMP_HOLD="${CLEANUP_DIR}/tmp"
 mkdir -p "${TMP_HOLD}"
 
 # Normal run leaves no temp files in TMPDIR
-env TMPDIR="${TMP_HOLD}" bash "$TM_EXCLUSIONS" --verbose --dry-run >/dev/null 2>&1
+env TMPDIR="${TMP_HOLD}" "$TEST_BASH" "$TM_EXCLUSIONS" --verbose --dry-run >/dev/null 2>&1
 REMAINING_TMP=$(find "${TMP_HOLD}" -name 'tm_exc_*' 2>/dev/null | wc -l | tr -d ' ')
 TESTS_RUN=$((TESTS_RUN + 1))
 if [[ "${REMAINING_TMP}" -eq 0 ]]; then
@@ -2165,7 +2165,7 @@ mkdir -p "${AS_HOME}/Library/Application Support/Antigravity/User"
 printf '%s\n' '{}' > "${AS_HOME}/Library/Application Support/Antigravity/User/settings.json"
 mkdir -p "${AS_HOME}/Library/Application Support/Antigravity IDE/Code Cache"
 mkdir -p "${AS_HOME}/Library/Application Support/Antigravity IDE/GPUCache"
-AS_OUT="$(env HOME="${AS_HOME}" bash "$TM_EXCLUSIONS" --verbose --dry-run 2>&1)" || true
+AS_OUT="$(env HOME="${AS_HOME}" "$TEST_BASH" "$TM_EXCLUSIONS" --verbose --dry-run 2>&1)" || true
 
 for as_path in \
     "${AS_HOME}/Library/Application Support/Cursor/Cache" \

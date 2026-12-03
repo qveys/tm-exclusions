@@ -87,7 +87,9 @@ for suite in "${suites[@]}"; do
     name="$(basename "$suite")"
     log="$WORK/$name.log"
     rc=0
-    bash "$suite" > "$log" 2>&1 || rc=$?
+    # Same interpreter as this runner (set by the Makefile's TEST_BASH when
+    # run via `make test-summary`; otherwise whoever invoked this script).
+    "$BASH" "$suite" > "$log" 2>&1 || rc=$?
 
     # Prefer the suite's own totals line (test_summary in tests/test_helpers.sh,
     # printed last): counting `  PASS`/`  FAIL` lines would also count one
