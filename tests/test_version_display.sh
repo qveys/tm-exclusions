@@ -179,8 +179,7 @@ copy_script "$TEST_HOME/badlink"
 printf 'gitdir: %s\n' "$TEST_HOME/does-not-exist" > "$TEST_HOME/badlink/.git"
 broken_case badlink "broken gitdir file"
 # An empty .git inside a tagged enclosing repository: git must not discover
-# the enclosing one. No parent ceiling exists for a directory directly under
-# /, so the script disables discovery instead of relying on one.
+# the enclosing one (the parent directory is the discovery ceiling).
 ENCLOSING="$TEST_HOME/enclosing"
 mkdir -p "$ENCLOSING"
 echo "outer" > "$ENCLOSING/outer.txt"

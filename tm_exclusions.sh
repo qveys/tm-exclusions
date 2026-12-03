@@ -4394,16 +4394,17 @@ show_help() {
 display_version() {
     local script_dir="" desc="" rest="" count=0 sha="" dirty="" untagged=""
     script_dir="$(resolve_script_dir)" || script_dir=""
-    if [[ -n "$script_dir" && -e "$script_dir/.git" \
+    # A checkout directly under / is skipped: git still looks at /.git even
+    # with GIT_CEILING_DIRECTORIES=/, so no ceiling could stop it there.
+    if [[ -n "$script_dir" && -n "${script_dir%/*}" && -e "$script_dir/.git" \
         && -f "$script_dir/locales/en.sh" && -f "$script_dir/config/default.conf" ]] \
         && command -v git >/dev/null 2>&1; then
-        # An explicit git dir and work tree disable repository discovery: an
-        # empty .git in the script directory must not make git fall back to an
-        # enclosing, unrelated repository, even when that directory sits
-        # directly under / (where no parent ceiling can be set).
+        # The ceiling stops git at the script directory: an empty .git there
+        # must not make it fall back to an enclosing, unrelated repository.
+        # Discovery (not an explicit --git-dir) keeps git's safe.directory
+        # ownership check and core.worktree.
         desc="$(unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-            git -C "$script_dir" --git-dir="$script_dir/.git" --work-tree="$script_dir" \
-                describe --tags --long --always --dirty --abbrev=7 \
+            GIT_CEILING_DIRECTORIES="${script_dir%/*}" git -C "$script_dir" describe --tags --long --always --dirty --abbrev=7 \
                 --match "v${VERSION}" 2>/dev/null)" || desc=""
         if [[ "$desc" == *-dirty ]]; then
             dirty=", dirty"
