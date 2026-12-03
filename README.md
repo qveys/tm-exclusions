@@ -5,8 +5,8 @@
 <h1 align="center">🛡️ tm-exclusions</h1>
 
 <p align="center">
-  <strong>Reclaim tens of GB from your Time Machine backups — automatically.</strong><br/>
-  A smart macOS exclusion manager for developer machines.
+  <strong>Exclude regenerable developer files from Time Machine backups — automatically.</strong><br/>
+  A macOS exclusion manager for developer machines.
 </p>
 
 <p align="center">
