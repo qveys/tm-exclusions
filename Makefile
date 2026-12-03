@@ -1,4 +1,4 @@
-.PHONY: setup check-hooks help test test-summary lint check-conf check-i18n install uninstall check release tag version auto-patch
+.PHONY: setup check-hooks help test test-summary lint check-conf check-i18n check-site install uninstall check release tag version auto-patch
 
 SCRIPT = tm_exclusions.sh
 # Pinned test interpreter: /bin/bash (Bash 3.2 on macOS, which is what the
@@ -9,7 +9,7 @@ SCRIPT = tm_exclusions.sh
 # exported first in PATH for test recipes only (below). Covers `env`,
 # shebangs, hook internals and tmux panes. Override the interpreter with:
 # make test TEST_BASH=/path/to/bash
-ifneq (,$(filter test test-summary check-conf check-i18n check lint,$(MAKECMDGOALS)))
+ifneq (,$(filter test test-summary check-conf check-i18n check-site check lint,$(MAKECMDGOALS)))
 ifeq ($(origin TEST_BASH),undefined)
 TEST_BASH := $(shell \
   if [ -x /bin/bash ]; then echo /bin/bash; \
@@ -133,6 +133,8 @@ test: ## Run all test suites
 	@$(TEST_BASH) tests/test_check_conf.sh
 	@echo "Running locale parity checker tests..."
 	@$(TEST_BASH) tests/test_check_i18n.sh
+	@echo "Running website build tests..."
+	@$(TEST_BASH) tests/test_site_build.sh
 	@echo "Running test shim security tests..."
 	@$(TEST_BASH) tests/test_shim_security.sh
 	@echo "Running category section tests..."
@@ -178,6 +180,9 @@ check-conf: ## Validate the syntax of the repository config/*.conf files
 check-i18n: ## Verify locales/en.sh and locales/fr.sh define the same MSG_* keys
 	@$(TEST_BASH) scripts/check-i18n.sh
 
+check-site: ## Verify the website language files define the same keys and the site builds
+	@$(TEST_BASH) scripts/build-site.sh --check
+
 lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 	@if ! command -v shellcheck >/dev/null 2>&1; then \
 	  echo "Error: shellcheck is not installed." >&2; \
@@ -202,6 +207,8 @@ lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 	@shellcheck -x -s bash tests/test_check_conf.sh
 	@shellcheck -x -s bash scripts/check-i18n.sh
 	@shellcheck -x -s bash tests/test_check_i18n.sh
+	@shellcheck -x -s bash scripts/build-site.sh
+	@shellcheck -x -s bash tests/test_site_build.sh
 	@shellcheck -x -s bash tests/test_categories.sh
 	@shellcheck -x -s bash tests/test_scan_single_find.sh
 	@shellcheck -x -s bash tests/test_scan_pruning.sh
@@ -266,7 +273,7 @@ uninstall: ## Remove tm-exclusions from PREFIX
 	  echo "Removed."; \
 	fi
 
-check: lint check-conf check-i18n test ## Run all checks (lint + config validation + locale parity + test)
+check: lint check-conf check-i18n check-site test ## Run all checks (lint + config validation + locale parity + website texts + test)
 
 release: ## Cut a release PR — make release VERSION=x.y.z  (run make tag after merge)
 	@test -n "$(VERSION)" || { echo "Usage: make release VERSION=x.y.z" >&2; exit 1; }

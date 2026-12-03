@@ -44,6 +44,25 @@ scripts/add-category.sh --dry-run --name "Deno" \
 
 Drop `--dry-run` to write it (run without `--name`/`--add` in a terminal to be prompted). The script validates the fields (`path`, `pattern`, `prune` or `keep`; no empty value, `|` or newline), refuses an existing category or rule, inserts the `#@Name` section into `config/default.conf` following its layout (`path`/`keep` before the pattern banner, `pattern` before the prune banner, `prune` at the end), and replaces the files only if `scripts/check-conf.sh`, `scripts/check-i18n.sh` and the checks below pass. A leading `~` is written as `$HOME`. Category names are not localized: the CLI prints the `#@` label as written (only "Uncategorized" is translated), so no `locales/*.sh` key is written. The script also bumps `EXPECTED_CATEGORY_COUNT` in `tests/smoke.bats-like.sh` (the single source of the category count) and, unless `--skip-tests` is given, runs `make check` (lint + tests) on a copy of the repository (next to the checkout, or under `$HOME` when the checkout itself is under `TMPDIR` or `/var/folders`) before touching any real file; the two real files are then overwritten in place and restored if anything fails, so they are both updated or both untouched; with `--skip-tests`, run `make check` yourself. Only one run may edit a tree at a time (`.add-category.lock`, taken through an `O_EXCL` guard file because some `mkdir` implementations, e.g. uutils coreutils, are not exclusive under a race). `config/default.conf` and the smoke test must be regular files (symbolic links are refused). Known limit: a signal in the few microseconds between creating the lock and recording its ownership, or a SIGKILL during the final restore, can leave a stale `.add-category.lock` or `.add-category.lock.guard` or an unrestored file; remove them by hand and check `git status`.
 
+## Editing the website
+
+The site at <https://qveys.github.io/tm-exclusions/> is generated: there is **one HTML template** and **one text file per language**, so the pages cannot drift apart.
+
+| File | Role |
+|---|---|
+| `site/src/index.template.html` | Page structure, shared by every language (numbers, commands and technology names live here) |
+| `site/i18n/<code>.lang` | All the text of one language, one `key=value` per line (`fr.lang` is the default, served at `/`; `en.lang` is served at `/en/`) |
+| `site/styles.css`, `site/.nojekyll` | Copied as they are |
+| `scripts/build-site.sh` | Builds `_site/` (git-ignored); Bash and awk only, no other dependency |
+
+- **Change a text**: edit the key in the language file(s) and rebuild with `scripts/build-site.sh`, then open `_site/index.html`. Titles, meta and Open Graph descriptions, `aria-label`s and the language switch come from the same files. Lines starting with `#` are comments. A value is one line; `**bold**`, `` `code` `` and `[text](url)` are the only markup, everything else is HTML-escaped. Write a non-breaking space as `\u00a0`.
+- **Change the structure**: edit the template, using `{{key}}` (text with inline markup), `{{@key}}` (plain text, for attributes) or `{{$name}}` (generated blocks: `lang`, `canonical`, `stylesheet`, `hreflang_links`, `og_locale_alternates`, `lang_links`).
+- **Add a language**: copy `site/i18n/en.lang` to `site/i18n/<code>.lang` (a code such as `nl` or `pt-br`), translate the values, and set `meta.lang_name` (the name shown in the switch, in its own language) and `meta.og_locale` (for example `nl_BE`). The page is published at `/<code>/` and every page gets the link and the `hreflang` alternate automatically.
+- **Check without building**: `make check-site` (or `scripts/build-site.sh --check`). It fails when a language file lacks a key that another defines, when the template uses an unknown key or leaves one unused, or when a value is malformed. `make test` runs it too, so CI enforces it.
+- **A new release** changes numbers that appear in the texts (the current version, the version list and the counts in the results section): update them in **every** language file in the same pull request.
+
+The Pages workflow runs `scripts/build-site.sh` and publishes `_site/`.
+
 ## Commit style
 
 Conventional Commits with a leading emoji, enforced by the local [`commit-msg`](.githooks/commit-msg) hook (active when `core.hooksPath = .githooks`, set up by `make setup`). Examples:

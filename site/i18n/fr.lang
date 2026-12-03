@@ -1,0 +1,128 @@
+# tm-exclusions website text, one key per line: key=value (first "=" splits).
+# Every language file must define exactly the same keys: scripts/build-site.sh checks it.
+# Inline markup in values: **bold**, `code`, [text](url). Write a non-breaking space as \u00a0.
+
+# --- meta ---
+meta.lang_name=Français
+meta.og_locale=fr_FR
+meta.title=tm-exclusions — exclusions Time Machine pour postes de développement
+meta.description=tm-exclusions : outil en ligne de commande Bash qui exclut automatiquement des sauvegardes Time Machine les caches et dépendances régénérables d’un Mac de développeur, avec simulation, protections et rapport détaillé.
+meta.og_description=Un outil Bash, piloté par configuration et testé, qui allège les sauvegardes macOS des données régénérables tout en protégeant les données uniques.
+
+# --- skip link ---
+skip.text=Aller au contenu
+
+# --- language switch ---
+lang.label=Langue
+
+# --- hero ---
+hero.eyebrow.1=Projet open source · outil en ligne de commande macOS
+hero.lead.1=Des sauvegardes Time Machine qui ne contiennent que ce qui compte\u00a0: l’outil écarte automatiquement les caches, dépendances et artefacts de compilation qu’un développeur peut régénérer, et protège explicitement les données uniques.
+install.title=Installer
+install.version=Version actuelle\u00a0: v1.4.1. La version précédente publiée est v1.4.0.
+install.note=`--dry-run` montre ce qui serait exclu, sans rien modifier.
+hero.tags_label=Technologies
+hero.item.1=Licence MIT
+hero.a.1=Code source sur GitHub
+hero.a.2=Voir l’architecture
+
+# --- toc ---
+toc.label=Sommaire
+toc.li.1=Installer
+toc.li.2=Problème
+toc.li.3=Architecture
+toc.li.4=Choix techniques
+toc.li.5=Compétences
+toc.li.6=Résultats
+toc.li.7=Limites
+toc.li.8=Crédits
+
+# --- probleme ---
+probleme.h2.1=Le problème résolu
+probleme.p.1=Sur un Mac de développeur, une part importante de l’espace sauvegardé n’a aucune valeur\u00a0: dossiers `node_modules`, environnements virtuels Python, caches de compilateurs, données dérivées de Xcode, modèles téléchargés… Tout cela se retélécharge ou se reconstruit. Le sauvegarder ralentit Time Machine, remplit le disque de sauvegarde et noie les fichiers réellement importants.
+probleme.p.2=Exclure ces dossiers à la main est fastidieux et risqué\u00a0: ils réapparaissent dans chaque nouveau projet, et une exclusion trop large peut faire perdre des données uniques (machines virtuelles, bases de données locales, sessions d’outils). tm-exclusions automatise ce tri de façon **prévisible, réversible et vérifiable**.
+probleme.h3.1=Prévisualiser
+probleme.p.3=Le mode simulation montre ce qui serait exclu, sans rien modifier.
+probleme.h3.2=Appliquer sans risque
+probleme.p.4=Idempotent\u00a0: une exécution répétée ne refait que le nécessaire.
+probleme.h3.3=Protéger
+probleme.p.5=Une règle de protection empêche toute exclusion d’un chemin, même par un dossier parent.
+probleme.h3.4=Revenir en arrière
+probleme.p.6=Le mode désinstallation retire les exclusions correspondant aux règles configurées.
+
+# --- architecture ---
+architecture.h2.1=Architecture
+architecture.p.1=Un script unique, organisé en étapes successives. Les règles sont décrites dans des fichiers texte simples au format `type|cible|raison`\u00a0; le code ne contient aucune liste de chemins en dur.
+architecture.title.1=Flux d’exécution de tm-exclusions
+architecture.desc.1=Sept étapes verticales : ligne de commande, chargement de la configuration, contrôle des protections, règles statiques, scan dynamique, couche d’accès à Time Machine, puis génération du rapport.
+architecture.step_title.1=1. Ligne de commande
+architecture.step_sub.1=appliquer · simuler · auditer · retirer
+architecture.step_title.2=2. Chargement de la configuration
+architecture.step_sub.2=règles fournies → utilisateur → option
+architecture.step_title.3=3. Contrôle des protections
+architecture.step_sub.3=chemins protégés, conflits signalés
+architecture.step_title.4=4. Règles statiques
+architecture.step_sub.4=chemins connus, motifs génériques étendus
+architecture.step_title.5=5. Scan dynamique
+architecture.step_sub.5=recherche par nom, profondeur 6, filtres
+architecture.step_title.6=6. Accès à Time Machine
+architecture.step_sub.6=vérifier, puis ajouter ou retirer
+architecture.step_title.7=7. Rapport
+architecture.step_sub.7=compteurs, tailles, détail par catégorie
+architecture.figcaption.1=Flux d’une exécution. Toutes les opérations Time Machine passent par l’étape 6, simulée hors macOS pour les tests.
+architecture.item.1=**Configuration fusionnée**\u00a0: catalogue fourni avec l’outil, puis règles personnelles, puis fichier additionnel facultatif. Les préférences suivent la règle «\u00a0la dernière valeur l’emporte\u00a0», les règles s’additionnent, et une protection l’emporte toujours.
+architecture.item.2=**Cinq types de règles**\u00a0: `path` (chemin précis), `pattern` (nom de dossier recherché dans le dossier personnel), `prune` (zone dont les résultats de scan sont ignorés), `keep` (protection) et `setting` (préférence).
+architecture.item.3=**Scan en deux phases**\u00a0: collecte de toutes les correspondances, puis tri et traitement, pour un résultat déterministe et un affichage regroupé.
+architecture.item.4=**Double stratégie d’exclusion**\u00a0: exclusion attachée au dossier pour les chemins inscriptibles par l’utilisateur (y compris hors du dossier personnel), exclusion par chemin fixe avec élévation de privilèges pour les autres chemins système.
+
+# --- choix ---
+choix.h2.1=Choix techniques et pourquoi
+choix.h3.1=Bash 3.2, sans dépendance
+choix.p.1=C’est le shell livré avec macOS\u00a0: l’outil fonctionne sur une machine neuve, sans rien installer. Contrepartie assumée\u00a0: aucune fonctionnalité de Bash\u00a04 (tableaux associatifs, etc.).
+choix.h3.2=Configuration plutôt que code
+choix.p.2=Ajouter un écosystème revient à ajouter une ligne commentée. Un validateur de syntaxe dédié vérifie les fichiers de règles en intégration continue.
+choix.h3.3=Prudence par défaut
+choix.p.3=Les dossiers mixtes (données Docker, machines virtuelles, archives, sessions d’agents) sont livrés désactivés\u00a0: l’utilisateur doit les activer explicitement.
+choix.h3.4=Couche d’abstraction de tmutil
+choix.p.4=Trois fonctions encapsulent tous les appels à Time Machine. Hors macOS, elles simulent le comportement\u00a0: la suite de tests tourne sous Linux sans toucher à aucune sauvegarde.
+choix.h3.5=Échec explicite
+choix.p.5=Un statut d’exclusion inconnu n’autorise jamais d’ajout ni de retrait. Toute erreur, scan incomplet ou conflit de protection produit un code de sortie non nul.
+choix.h3.6=Bilingue français / anglais
+choix.p.6=Les messages vivent dans des tables de traduction séparées, dont la parité des clés est contrôlée automatiquement.
+
+# --- competences ---
+competences.h2.1=Compétences démontrées
+competences.item.1=**Scripting shell robuste et portable**\u00a0: mode strict, guillemets systématiques, gestion des signaux et nettoyage des fichiers temporaires, analyse statique ShellCheck.
+competences.item.2=**Conception orientée sécurité des données**\u00a0: protections prioritaires, résolution des liens symboliques, refus des chemins ambigus, rapports traçables jusqu’à la ligne de configuration source.
+competences.item.3=**Tests automatisés**\u00a0: plusieurs suites (comportement de bout en bout, sécurité, logique de publication, validateurs, catégories) exécutées à chaque modification.
+competences.item.4=**Intégration et livraison continues**\u00a0: GitHub Actions avec actions épinglées par SHA, revue des dépendances, publication de versions et mise à jour automatique d’une formule Homebrew.
+competences.item.5=**Outillage et qualité du dépôt**\u00a0: hooks Git imposant des messages de commit conventionnels, étiquetage et tri automatiques des tickets, journal des modifications tenu à jour.
+competences.item.6=**Expérience utilisateur en terminal**\u00a0: affichage regroupé, barres de progression, couleurs désactivées automatiquement hors terminal interactif, mode silencieux pour l’exécution planifiée.
+
+# --- resultats ---
+resultats.h2.1=Résultats mesurables
+resultats.item.1=vérifications automatisées réussies, réparties en 6 suites
+resultats.item.2=règles actives dans le catalogue fourni
+resultats.item.3=catégories documentées (Node.js, Python, Rust, Xcode…)
+resultats.item.4=versions publiées (1.0.0, 1.2.0, 1.3.0, 1.4.0, 1.4.1)
+resultats.note.1=Sources\u00a0: dernière exécution de l’intégration continue sur la branche principale (commit `4f7def9`, 0\u00a0échec)\u00a0; décompte des lignes `path`, `pattern` et `prune` non commentées de `config/default.conf`\u00a0; catégories listées dans le README\u00a0; versions : GitHub Releases, dernière v1.4.1. Le gain d’espace dépend de chaque machine et n’est pas chiffré ici.
+
+# --- limites ---
+limites.h2.1=Limites connues
+limites.item.1=Réservé à macOS\u00a0: ailleurs, les opérations sont seulement simulées.
+limites.item.2=Le scan dynamique est volontairement limité à une profondeur de 6 dossiers\u00a0; les zones ignorées filtrent les résultats mais ne raccourcissent pas le parcours.
+limites.item.3=Les tailles affichées sont des estimations d’occupation disque, pas une garantie d’économie de sauvegarde (liens physiques, clones APFS).
+limites.item.4=Une protection ajoutée après coup ne supprime pas une exclusion existante\u00a0: le conflit est signalé et doit être levé manuellement.
+limites.item.5=Les chemins système non inscriptibles par l’utilisateur exigent des droits administrateur\u00a0; sans eux, ils sont comptés comme bloqués et l’exécution se termine en erreur.
+limites.item.6=La plupart des exclusions n’apparaissent pas dans les Réglages Système\u00a0; on les vérifie en ligne de commande.
+limites.item.7=La découverte d’images disque est désactivée par défaut et plafonnée à 50 éléments par exécution.
+
+# --- credits ---
+credits.h2.1=Crédits
+credits.item.1=[Time Machine](https://support.apple.com/fr-fr/104984) et son utilitaire en ligne de commande `tmutil`, fournis par Apple avec macOS.
+credits.item.2=[ShellCheck](https://www.shellcheck.net/), analyseur statique utilisé en intégration continue.
+credits.item.3=[Homebrew](https://brew.sh/) pour la distribution, [Shields.io](https://shields.io/) pour les badges et [Icons8](https://icons8.com/) pour l’icône du README.
+
+# --- footer ---
+footer.p.1=tm-exclusions est distribué sous licence MIT. [Code source, documentation et historique sur GitHub](https://github.com/qveys/tm-exclusions).
+footer.p.2=Page statique, sans script ni traceur.

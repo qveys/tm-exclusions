@@ -1,0 +1,128 @@
+# tm-exclusions website text, one key per line: key=value (first "=" splits).
+# Every language file must define exactly the same keys: scripts/build-site.sh checks it.
+# Inline markup in values: **bold**, `code`, [text](url). Write a non-breaking space as \u00a0.
+
+# --- meta ---
+meta.lang_name=English
+meta.og_locale=en_US
+meta.title=tm-exclusions — Time Machine exclusions for developer machines
+meta.description=tm-exclusions: a Bash command-line tool that automatically excludes regenerable caches and dependencies on a developer Mac from Time Machine backups, with a dry-run mode, protections, and a detailed report.
+meta.og_description=A configuration-driven, tested Bash tool that trims regenerable data out of macOS backups while protecting unique data.
+
+# --- skip link ---
+skip.text=Skip to content
+
+# --- language switch ---
+lang.label=Language
+
+# --- hero ---
+hero.eyebrow.1=Open-source project · macOS command-line tool
+hero.lead.1=Time Machine backups that contain only what matters: the tool automatically sets aside caches, dependencies and build artifacts that a developer can regenerate, and it explicitly protects unique data.
+install.title=Install
+install.version=Current version: v1.4.1. The previous published version is v1.4.0.
+install.note=`--dry-run` shows what would be excluded, without changing anything.
+hero.tags_label=Technologies
+hero.item.1=MIT License
+hero.a.1=Source code on GitHub
+hero.a.2=See the architecture
+
+# --- toc ---
+toc.label=Contents
+toc.li.1=Install
+toc.li.2=Problem
+toc.li.3=Architecture
+toc.li.4=Design choices
+toc.li.5=Skills
+toc.li.6=Results
+toc.li.7=Limits
+toc.li.8=Credits
+
+# --- probleme ---
+probleme.h2.1=The problem it solves
+probleme.p.1=On a developer Mac, a large share of what gets backed up has no lasting value: `node_modules` directories, Python virtual environments, compiler caches, Xcode derived data, downloaded models… All of that can be re-downloaded or rebuilt. Backing it up slows Time Machine down, fills the backup disk, and buries the files that actually matter.
+probleme.p.2=Excluding these folders by hand is tedious and risky: they reappear in every new project, and an exclusion that is too broad can drop unique data (virtual machines, local databases, tool sessions). tm-exclusions automates this sorting in a way that is **predictable, reversible and verifiable**.
+probleme.h3.1=Preview
+probleme.p.3=Dry-run mode shows what would be excluded, without changing anything.
+probleme.h3.2=Apply safely
+probleme.p.4=Idempotent: running it again only does what is still needed.
+probleme.h3.3=Protect
+probleme.p.5=A keep rule prevents a path from being excluded, even by a parent directory.
+probleme.h3.4=Undo
+probleme.p.6=Uninstall mode removes the exclusions that match the configured rules.
+
+# --- architecture ---
+architecture.h2.1=Architecture
+architecture.p.1=A single script, organised as a sequence of steps. Rules are described in plain text files in the `type|target|reason` format; the code contains no hard-coded path lists.
+architecture.title.1=tm-exclusions execution flow
+architecture.desc.1=Seven vertical steps: command line, configuration loading, protection checks, static rules, dynamic scan, Time Machine access layer, then report generation.
+architecture.step_title.1=1. Command line
+architecture.step_sub.1=apply · dry-run · audit · uninstall
+architecture.step_title.2=2. Configuration loading
+architecture.step_sub.2=bundled rules → user → optional file
+architecture.step_title.3=3. Protection checks
+architecture.step_sub.3=protected paths, conflicts flagged
+architecture.step_title.4=4. Static rules
+architecture.step_sub.4=known paths, expanded name patterns
+architecture.step_title.5=5. Dynamic scan
+architecture.step_sub.5=name search, depth 6, filters
+architecture.step_title.6=6. Time Machine access
+architecture.step_sub.6=check, then add or remove
+architecture.step_title.7=7. Report
+architecture.step_sub.7=counts, sizes, detail by category
+architecture.figcaption.1=Flow of a run. Every Time Machine operation goes through step 6, which is simulated off macOS for the tests.
+architecture.item.1=**Merged configuration**: the catalog shipped with the tool, then personal rules, then an optional extra file. Preferences follow a last-value-wins rule, rules are added together, and a keep rule always takes precedence.
+architecture.item.2=**Five rule types**: `path` (a specific path), `pattern` (a directory name searched under the home folder), `prune` (a zone whose scan results are ignored), `keep` (protection) and `setting` (a preference).
+architecture.item.3=**Two-phase scan**: collect every match, then sort and process, for a deterministic result and a grouped display.
+architecture.item.4=**Dual exclusion strategy**: a directory-attached exclusion for paths the user can write (including outside the home folder), and a fixed-path exclusion with privilege elevation for other system paths.
+
+# --- choix ---
+choix.h2.1=Design choices, and why
+choix.h3.1=Bash 3.2, no dependencies
+choix.p.1=This is the shell that ships with macOS: the tool runs on a new machine, with nothing else to install. The trade-off is accepted: no Bash 4 features (associative arrays, and so on).
+choix.h3.2=Configuration rather than code
+choix.p.2=Adding an ecosystem means adding a commented line. A dedicated syntax checker validates the rule files in continuous integration.
+choix.h3.3=Cautious by default
+choix.p.3=Mixed folders (Docker data, virtual machines, archives, agent sessions) ship disabled: the user has to turn them on explicitly.
+choix.h3.4=tmutil abstraction layer
+choix.p.4=Three functions wrap every Time Machine call. Off macOS, they simulate the behaviour: the test suite runs under Linux without touching any backup.
+choix.h3.5=Fail explicitly
+choix.p.5=An unknown exclusion status never authorises an add or a removal. Any error, incomplete scan or protection conflict produces a non-zero exit code.
+choix.h3.6=Bilingual French / English
+choix.p.6=Messages live in separate translation tables, whose key parity is checked automatically.
+
+# --- competences ---
+competences.h2.1=Skills demonstrated
+competences.item.1=**Robust, portable shell scripting**: strict mode, systematic quoting, signal handling and temporary-file cleanup, ShellCheck static analysis.
+competences.item.2=**Data-safety-oriented design**: keep rules take priority, symbolic links are resolved, ambiguous paths are refused, and reports trace back to the source configuration line.
+competences.item.3=**Automated tests**: several suites (end-to-end behaviour, safety, release logic, validators, categories) run on every change.
+competences.item.4=**Continuous integration and delivery**: GitHub Actions with SHA-pinned actions, dependency review, version publishing, and automatic updates of a Homebrew formula.
+competences.item.5=**Repository tooling and quality**: Git hooks that enforce conventional commit messages, automatic issue labelling and triage, a changelog kept up to date.
+competences.item.6=**Terminal user experience**: grouped display, progress bars, colours turned off automatically outside an interactive terminal, and a quiet mode for scheduled runs.
+
+# --- resultats ---
+resultats.h2.1=Measurable results
+resultats.item.1=automated checks passed, across 6 suites
+resultats.item.2=active rules in the bundled catalog
+resultats.item.3=documented categories (Node.js, Python, Rust, Xcode…)
+resultats.item.4=published versions (1.0.0, 1.2.0, 1.3.0, 1.4.0, 1.4.1)
+resultats.note.1=Sources: last continuous-integration run on the main branch (commit `4f7def9`, 0 failures); count of uncommented `path`, `pattern` and `prune` lines in `config/default.conf`; categories listed in the README; versions: GitHub Releases, latest v1.4.1. Space saved depends on each machine and is not quantified here.
+
+# --- limites ---
+limites.h2.1=Known limits
+limites.item.1=macOS only: elsewhere, operations are only simulated.
+limites.item.2=The dynamic scan is deliberately limited to a depth of 6 directories; ignored zones filter the results but do not shorten the walk.
+limites.item.3=Displayed sizes are estimates of disk usage, not a guarantee of backup savings (hard links, APFS clones).
+limites.item.4=A keep rule added after the fact does not remove an existing exclusion: the conflict is reported and has to be cleared by hand.
+limites.item.5=System paths the user cannot write require administrator rights; without them, they are counted as blocked and the run exits with an error.
+limites.item.6=Most exclusions do not appear in System Settings; they are checked from the command line.
+limites.item.7=Disk-image discovery is off by default and capped at 50 items per run.
+
+# --- credits ---
+credits.h2.1=Credits
+credits.item.1=[Time Machine](https://support.apple.com/en-us/104984) and its command-line utility `tmutil`, provided by Apple with macOS.
+credits.item.2=[ShellCheck](https://www.shellcheck.net/), the static analyser used in continuous integration.
+credits.item.3=[Homebrew](https://brew.sh/) for distribution, [Shields.io](https://shields.io/) for the badges, and [Icons8](https://icons8.com/) for the README icon.
+
+# --- footer ---
+footer.p.1=tm-exclusions is distributed under the MIT license. [Source code, documentation and history on GitHub](https://github.com/qveys/tm-exclusions).
+footer.p.2=Static page, no scripts or trackers.

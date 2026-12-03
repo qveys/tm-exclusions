@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="{{$lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{@meta.title}}</title>
+  <meta name="description" content="{{@meta.description}}">
+  <meta name="color-scheme" content="light dark">
+  <link rel="canonical" href="{{$canonical}}">
+  {{$hreflang_links}}
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="{{@meta.og_locale}}">
+  {{$og_locale_alternates}}
+  <meta property="og:title" content="{{@meta.title}}">
+  <meta property="og:description" content="{{@meta.og_description}}">
+  <meta property="og:url" content="{{$canonical}}">
+  <meta name="referrer" content="no-referrer">
+  <link rel="stylesheet" href="{{$stylesheet}}">
+</head>
+<body>
+  <a class="skip" href="#contenu">{{skip.text}}</a>
+
+  <nav class="lang" aria-label="{{@lang.label}}">
+    <div class="wrap">
+      {{$lang_links}}
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div class="wrap">
+      <p class="eyebrow">{{hero.eyebrow.1}}</p>
+      <h1>tm-exclusions</h1>
+      <p class="lead">{{hero.lead.1}}</p>
+      <div class="install" id="installer">
+        <h2>{{install.title}}</h2>
+        <p>{{install.version}}</p>
+        <pre><code>brew tap qveys/tools
+brew install tm-exclusions
+tm-exclusions --dry-run</code></pre>
+        <p class="note">{{install.note}}</p>
+      </div>
+      <ul class="tags" aria-label="{{@hero.tags_label}}">
+        <li>Bash 3.2+</li>
+        <li>macOS / tmutil</li>
+        <li>ShellCheck</li>
+        <li>GitHub Actions</li>
+        <li>Homebrew</li>
+        <li>{{hero.item.1}}</li>
+      </ul>
+      <div class="cta">
+        <a href="https://github.com/qveys/tm-exclusions">{{hero.a.1}}</a>
+        <a href="#architecture">{{hero.a.2}}</a>
+      </div>
+    </div>
+  </header>
+
+  <nav class="toc" aria-label="{{@toc.label}}">
+    <div class="wrap">
+      <ul>
+        <li><a href="#installer">{{toc.li.1}}</a></li>
+        <li><a href="#probleme">{{toc.li.2}}</a></li>
+        <li><a href="#architecture">{{toc.li.3}}</a></li>
+        <li><a href="#choix">{{toc.li.4}}</a></li>
+        <li><a href="#competences">{{toc.li.5}}</a></li>
+        <li><a href="#resultats">{{toc.li.6}}</a></li>
+        <li><a href="#limites">{{toc.li.7}}</a></li>
+        <li><a href="#credits">{{toc.li.8}}</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <main id="contenu">
+    <section id="probleme" aria-labelledby="t-probleme">
+      <div class="wrap">
+        <h2 id="t-probleme">{{probleme.h2.1}}</h2>
+        <p>{{probleme.p.1}}</p>
+        <p>{{probleme.p.2}}</p>
+        <div class="grid">
+          <div class="card">
+            <h3>{{probleme.h3.1}}</h3>
+            <p>{{probleme.p.3}}</p>
+          </div>
+          <div class="card">
+            <h3>{{probleme.h3.2}}</h3>
+            <p>{{probleme.p.4}}</p>
+          </div>
+          <div class="card">
+            <h3>{{probleme.h3.3}}</h3>
+            <p>{{probleme.p.5}}</p>
+          </div>
+          <div class="card">
+            <h3>{{probleme.h3.4}}</h3>
+            <p>{{probleme.p.6}}</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture" aria-labelledby="t-architecture">
+      <div class="wrap">
+        <h2 id="t-architecture">{{architecture.h2.1}}</h2>
+        <p>{{architecture.p.1}}</p>
+        <figure class="diagram">
+          <svg viewBox="0 0 320 590" role="img" aria-labelledby="svg-title svg-desc" xmlns="http://www.w3.org/2000/svg">
+            <title id="svg-title">{{architecture.title.1}}</title>
+            <desc id="svg-desc">{{architecture.desc.1}}</desc>
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                <path class="d-head" d="M0 0 L10 5 L0 10 z"/>
+              </marker>
+            </defs>
+
+            <rect class="d-node" x="10" y="10" width="300" height="60" rx="10"/>
+            <text class="d-title" x="24" y="35">{{architecture.step_title.1}}</text>
+            <text class="d-sub" x="24" y="56">{{architecture.step_sub.1}}</text>
+            <line class="d-arrow" x1="160" y1="72" x2="160" y2="88" marker-end="url(#arrow)"/>
+
+            <rect class="d-node" x="10" y="94" width="300" height="60" rx="10"/>
+            <text class="d-title" x="24" y="119">{{architecture.step_title.2}}</text>
+            <text class="d-sub" x="24" y="140">{{architecture.step_sub.2}}</text>
+            <line class="d-arrow" x1="160" y1="156" x2="160" y2="172" marker-end="url(#arrow)"/>
+
+            <rect class="d-node" x="10" y="178" width="300" height="60" rx="10"/>
+            <text class="d-title" x="24" y="203">{{architecture.step_title.3}}</text>
+            <text class="d-sub" x="24" y="224">{{architecture.step_sub.3}}</text>
+            <line class="d-arrow" x1="160" y1="240" x2="160" y2="256" marker-end="url(#arrow)"/>
+
+            <rect class="d-node" x="10" y="262" width="300" height="60" rx="10"/>
+            <text class="d-title" x="24" y="287">{{architecture.step_title.4}}</text>
+            <text class="d-sub" x="24" y="308">{{architecture.step_sub.4}}</text>
+            <line class="d-arrow" x1="160" y1="324" x2="160" y2="340" marker-end="url(#arrow)"/>
+
+            <rect class="d-node" x="10" y="346" width="300" height="60" rx="10"/>
+            <text class="d-title" x="24" y="371">{{architecture.step_title.5}}</text>
+            <text class="d-sub" x="24" y="392">{{architecture.step_sub.5}}</text>
+            <line class="d-arrow" x1="160" y1="408" x2="160" y2="424" marker-end="url(#arrow)"/>
+
+            <rect class="d-node-accent" x="10" y="430" width="300" height="60" rx="10"/>
+            <text class="d-title" x="24" y="455">{{architecture.step_title.6}}</text>
+            <text class="d-sub" x="24" y="476">{{architecture.step_sub.6}}</text>
+            <line class="d-arrow" x1="160" y1="492" x2="160" y2="508" marker-end="url(#arrow)"/>
+
+            <rect class="d-node" x="10" y="514" width="300" height="60" rx="10"/>
+            <text class="d-title" x="24" y="539">{{architecture.step_title.7}}</text>
+            <text class="d-sub" x="24" y="560">{{architecture.step_sub.7}}</text>
+          </svg>
+          <figcaption>{{architecture.figcaption.1}}</figcaption>
+        </figure>
+        <ul class="plain">
+          <li>{{architecture.item.1}}</li>
+          <li>{{architecture.item.2}}</li>
+          <li>{{architecture.item.3}}</li>
+          <li>{{architecture.item.4}}</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="choix" aria-labelledby="t-choix">
+      <div class="wrap">
+        <h2 id="t-choix">{{choix.h2.1}}</h2>
+        <div class="grid">
+          <div class="card">
+            <h3>{{choix.h3.1}}</h3>
+            <p>{{choix.p.1}}</p>
+          </div>
+          <div class="card">
+            <h3>{{choix.h3.2}}</h3>
+            <p>{{choix.p.2}}</p>
+          </div>
+          <div class="card">
+            <h3>{{choix.h3.3}}</h3>
+            <p>{{choix.p.3}}</p>
+          </div>
+          <div class="card">
+            <h3>{{choix.h3.4}}</h3>
+            <p>{{choix.p.4}}</p>
+          </div>
+          <div class="card">
+            <h3>{{choix.h3.5}}</h3>
+            <p>{{choix.p.5}}</p>
+          </div>
+          <div class="card">
+            <h3>{{choix.h3.6}}</h3>
+            <p>{{choix.p.6}}</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="competences" aria-labelledby="t-competences">
+      <div class="wrap">
+        <h2 id="t-competences">{{competences.h2.1}}</h2>
+        <ul class="plain">
+          <li>{{competences.item.1}}</li>
+          <li>{{competences.item.2}}</li>
+          <li>{{competences.item.3}}</li>
+          <li>{{competences.item.4}}</li>
+          <li>{{competences.item.5}}</li>
+          <li>{{competences.item.6}}</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="resultats" aria-labelledby="t-resultats">
+      <div class="wrap">
+        <h2 id="t-resultats">{{resultats.h2.1}}</h2>
+        <ul class="stats">
+          <li><strong>454</strong><span>{{resultats.item.1}}</span></li>
+          <li><strong>115</strong><span>{{resultats.item.2}}</span></li>
+          <li><strong>17</strong><span>{{resultats.item.3}}</span></li>
+          <li><strong>5</strong><span>{{resultats.item.4}}</span></li>
+        </ul>
+        <p class="note">{{resultats.note.1}}</p>
+      </div>
+    </section>
+
+    <section id="limites" aria-labelledby="t-limites">
+      <div class="wrap">
+        <h2 id="t-limites">{{limites.h2.1}}</h2>
+        <ul class="plain limits">
+          <li>{{limites.item.1}}</li>
+          <li>{{limites.item.2}}</li>
+          <li>{{limites.item.3}}</li>
+          <li>{{limites.item.4}}</li>
+          <li>{{limites.item.5}}</li>
+          <li>{{limites.item.6}}</li>
+          <li>{{limites.item.7}}</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="credits" aria-labelledby="t-credits">
+      <div class="wrap">
+        <h2 id="t-credits">{{credits.h2.1}}</h2>
+        <ul class="plain">
+          <li>{{credits.item.1}}</li>
+          <li>{{credits.item.2}}</li>
+          <li>{{credits.item.3}}</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p>{{footer.p.1}}</p>
+      <p>{{footer.p.2}}</p>
+    </div>
+  </footer>
+</body>
+</html>

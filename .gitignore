@@ -33,3 +33,6 @@ docs/superpowers/
 
 # Graphify generated knowledge graph (rebuild with `graphify update .`)
 graphify-out/
+
+# Website build output (scripts/build-site.sh)
+/_site/

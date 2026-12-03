@@ -1,0 +1,358 @@
+#!/usr/bin/env bash
+# scripts/build-site.sh
+#
+# Builds the static website from one HTML template and one text file per
+# language, so the pages cannot drift apart:
+#
+#   site/src/index.template.html   the page structure (language-neutral)
+#   site/i18n/<code>.lang          the texts of one language, key=value lines
+#   site/styles.css, .nojekyll     copied as they are (every top-level file)
+#
+# Output (default _site/): the default language (fr) at index.html, every
+# other language at <code>/index.html, plus the copied static files.
+#
+# Template placeholders:
+#   {{key}}    text from the language file; inline markup **bold**, `code`
+#              and [text](url) is converted, everything else is HTML-escaped
+#   {{@key}}   plain text from the language file, HTML-escaped (attributes)
+#   {{$name}}  generated block: lang, canonical, stylesheet, hreflang_links,
+#              og_locale_alternates, lang_links
+#
+# The build fails when the language files do not define exactly the same
+# keys, when the template uses an unknown key or leaves one unused, or when a
+# value is malformed. It only needs Bash 3.2+ and POSIX awk, like the rest of
+# the project.
+#
+# Exit status: 0 = built / consistent, 1 = consistency or build error,
+#              2 = usage error.
+set -euo pipefail
+
+ROOT="$(
+    source_dir="$(dirname -- "${BASH_SOURCE[0]}")" || exit 1
+    [[ "$source_dir" != -* ]] || source_dir="./$source_dir"
+    CDPATH='' cd -P -- "${source_dir}/.." >/dev/null 2>&1 && pwd
+)"
+
+DEFAULT_LANG="fr"
+BASE_URL="https://qveys.github.io/tm-exclusions/"
+SITE_DIR="${TM_SITE_DIR:-${ROOT}/site}"
+OUT_DIR="${ROOT}/_site"
+CHECK_ONLY=0
+CUSTOM_OUT=0
+
+usage() {
+    cat <<EOF
+Usage: $(basename "$0") [--check] [--out DIR] [--base-url URL]
+
+Build the static website from site/src/index.template.html and the text
+files site/i18n/<code>.lang into _site/ (default language: ${DEFAULT_LANG}).
+
+  --check          validate and render into a temporary directory, write nothing
+  --out DIR        output directory (must not exist or be empty)
+  --base-url URL   public URL of the site root (default ${BASE_URL})
+  -h, --help       show this help
+
+Environment: TM_SITE_DIR overrides the source directory (default site/).
+Exit status: 0 OK, 1 consistency or build error, 2 usage error.
+EOF
+}
+
+die() { printf 'build-site: error: %s\n' "$*" >&2; exit 1; }
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --check) CHECK_ONLY=1 ;;
+        --out)
+            [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+            OUT_DIR="$2"; CUSTOM_OUT=1; shift ;;
+        --base-url)
+            [[ $# -ge 2 ]] || { usage >&2; exit 2; }
+            BASE_URL="$2"; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+    shift
+done
+case "$BASE_URL" in */) ;; *) BASE_URL="${BASE_URL}/" ;; esac
+
+TEMPLATE="${SITE_DIR}/src/index.template.html"
+I18N_DIR="${SITE_DIR}/i18n"
+[[ -f "$TEMPLATE" ]] || die "template not found: ${TEMPLATE}"
+[[ -d "$I18N_DIR" ]] || die "language directory not found: ${I18N_DIR}"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+# Builtin {{$name}} blocks the script generates itself.
+BUILTINS="lang canonical stylesheet hreflang_links og_locale_alternates lang_links"
+# Keys read by the script itself, so the template does not have to use them.
+SCRIPT_KEYS="meta.lang_name meta.og_locale"
+
+# --- Language discovery -----------------------------------------------------
+LANGS=()
+for f in "${I18N_DIR}"/*.lang; do
+    [[ -f "$f" ]] || continue
+    code="$(basename "$f" .lang)"
+    [[ "$code" =~ ^[a-z]{2,3}(-[A-Za-z0-9]+)?$ ]] \
+        || die "${f}: file name must be a language code such as fr or pt-br"
+    LANGS+=("$code")
+done
+[[ ${#LANGS[@]} -gt 0 ]] || die "no language file in ${I18N_DIR}"
+[[ -f "${I18N_DIR}/${DEFAULT_LANG}.lang" ]] \
+    || die "default language file missing: ${I18N_DIR}/${DEFAULT_LANG}.lang"
+# Default language first, the others in alphabetical order (stable output).
+SORTED_LANGS=("$DEFAULT_LANG")
+for code in "${LANGS[@]}"; do
+    [[ "$code" == "$DEFAULT_LANG" ]] || SORTED_LANGS+=("$code")
+done
+LANGS=("${SORTED_LANGS[@]}")
+
+# Format check of one language file; writes its sorted key list.
+# Rules: blank lines and lines starting with # are ignored; every other line is
+# key=value with key in [a-z0-9][a-z0-9._-]*, a non-empty value, no trailing
+# space, no carriage return, no duplicate key.
+lint_lang_file() { # <file> <keys-out>
+    local f="$1" keys="$2" rc=0
+    awk -v file="$f" '
+        /^[[:space:]]*(#|$)/ { next }
+        {
+            if ($0 ~ /\r/) { err(NR, "carriage return (use LF line endings)"); next }
+            eq = index($0, "=")
+            if (eq == 0) { err(NR, "expected key=value"); next }
+            key = substr($0, 1, eq - 1); val = substr($0, eq + 1)
+            if (key !~ /^[a-z0-9][a-z0-9._-]*$/) { err(NR, "invalid key \"" key "\""); next }
+            if (val == "")            { err(NR, "empty value for " key); next }
+            if (val ~ /[[:space:]]$/) { err(NR, "trailing space in value of " key); next }
+            if (key in seen)          { err(NR, "duplicate key " key " (first on line " seen[key] ")"); next }
+            seen[key] = NR
+            print key
+        }
+        function err(n, msg) { printf "%s:%d: error: %s\n", file, n, msg > "/dev/stderr"; bad = 1 }
+        END { exit bad }
+    ' "$f" > "${keys}.raw" || rc=$?
+    [[ $rc -eq 0 ]] || return 1
+    LC_ALL=C sort "${keys}.raw" > "$keys"
+}
+
+# Value of one key in one language file (first "=" splits).
+lang_value() { # <file> <key>
+    awk -v k="$2" '
+        /^[[:space:]]*(#|$)/ { next }
+        { eq = index($0, "="); if (substr($0, 1, eq - 1) == k) { print substr($0, eq + 1); exit } }
+    ' "$1"
+}
+
+# --- Consistency checks -----------------------------------------------------
+ERRORS=0
+for code in "${LANGS[@]}"; do
+    lint_lang_file "${I18N_DIR}/${code}.lang" "${TMP}/keys.${code}" || ERRORS=1
+done
+[[ $ERRORS -eq 0 ]] || exit 1
+
+for code in "${LANGS[@]}"; do
+    [[ "$code" == "$DEFAULT_LANG" ]] && continue
+    missing="$(LC_ALL=C comm -23 "${TMP}/keys.${DEFAULT_LANG}" "${TMP}/keys.${code}")"
+    extra="$(LC_ALL=C comm -13 "${TMP}/keys.${DEFAULT_LANG}" "${TMP}/keys.${code}")"
+    while IFS= read -r k; do
+        [[ -n "$k" ]] || continue
+        printf '%s: error: key %s is missing (defined in %s.lang)\n' \
+            "${I18N_DIR}/${code}.lang" "$k" "$DEFAULT_LANG" >&2
+        ERRORS=1
+    done <<< "$missing"
+    while IFS= read -r k; do
+        [[ -n "$k" ]] || continue
+        printf '%s: error: key %s is not defined in %s.lang\n' \
+            "${I18N_DIR}/${code}.lang" "$k" "$DEFAULT_LANG" >&2
+        ERRORS=1
+    done <<< "$extra"
+done
+
+# Placeholders used by the template.
+{ grep -o '{{[^}]*}}' "$TEMPLATE" || true; } | sed 's/^{{//; s/}}$//' | LC_ALL=C sort -u > "${TMP}/placeholders"
+: > "${TMP}/used.keys"
+while IFS= read -r p; do
+    [[ -n "$p" ]] || continue
+    case "$p" in
+        '$'*)
+            name="${p#\$}"
+            case " ${BUILTINS} " in
+                *" ${name} "*) ;;
+                *) printf '%s: error: unknown builtin {{$%s}}\n' "$TEMPLATE" "$name" >&2; ERRORS=1 ;;
+            esac ;;
+        *)
+            printf '%s\n' "${p#@}" >> "${TMP}/used.keys" ;;
+    esac
+done < "${TMP}/placeholders"
+LC_ALL=C sort -u "${TMP}/used.keys" -o "${TMP}/used.keys"
+
+while IFS= read -r k; do
+    [[ -n "$k" ]] || continue
+    printf '%s: error: template uses key %s, which %s.lang does not define\n' \
+        "$TEMPLATE" "$k" "$DEFAULT_LANG" >&2
+    ERRORS=1
+done <<< "$(LC_ALL=C comm -23 "${TMP}/used.keys" "${TMP}/keys.${DEFAULT_LANG}")"
+
+for k in $SCRIPT_KEYS; do printf '%s\n' "$k" >> "${TMP}/used.keys"; done
+LC_ALL=C sort -u "${TMP}/used.keys" -o "${TMP}/used.keys"
+while IFS= read -r k; do
+    [[ -n "$k" ]] || continue
+    printf '%s: error: key %s is never used by the template\n' \
+        "${I18N_DIR}/${DEFAULT_LANG}.lang" "$k" >&2
+    ERRORS=1
+done <<< "$(LC_ALL=C comm -13 "${TMP}/used.keys" "${TMP}/keys.${DEFAULT_LANG}")"
+
+for code in "${LANGS[@]}"; do
+    for k in $SCRIPT_KEYS; do
+        grep -qx "$k" "${TMP}/keys.${code}" \
+            || { printf '%s: error: required key %s is missing\n' "${I18N_DIR}/${code}.lang" "$k" >&2; ERRORS=1; }
+    done
+done
+[[ $ERRORS -eq 0 ]] || exit 1
+
+# --- Renderer ---------------------------------------------------------------
+cat > "${TMP}/render.awk" <<'AWK'
+# Reads a language file, then the template, and writes the page to stdout.
+# Generated blocks come from the environment (T_LANG, T_CANONICAL, ...).
+function esc(s) {
+    gsub(/&/, "\\&amp;", s); gsub(/</, "\\&lt;", s)
+    gsub(/>/, "\\&gt;", s);  gsub(/"/, "\\&quot;", s)
+    return s
+}
+function plain(s) {
+    gsub(/\\u00a0/, "\001", s)
+    s = esc(s)
+    gsub(/\001/, "\\&nbsp;", s)
+    return s
+}
+function rich(key, s,    pre, post, idx, m, t, u) {
+    s = plain(s)
+    while (match(s, /`[^`]+`/)) {
+        pre = substr(s, 1, RSTART - 1); m = substr(s, RSTART + 1, RLENGTH - 2); post = substr(s, RSTART + RLENGTH)
+        s = pre "<code>" m "</code>" post
+    }
+    while (match(s, /\*\*[^*]+\*\*/)) {
+        pre = substr(s, 1, RSTART - 1); m = substr(s, RSTART + 2, RLENGTH - 4); post = substr(s, RSTART + RLENGTH)
+        s = pre "<strong>" m "</strong>" post
+    }
+    while (match(s, /\[[^]]+\]\([^)]+\)/)) {
+        pre = substr(s, 1, RSTART - 1); m = substr(s, RSTART, RLENGTH); post = substr(s, RSTART + RLENGTH)
+        idx = index(m, "](")
+        t = substr(m, 2, idx - 2); u = substr(m, idx + 2, length(m) - idx - 2)
+        s = pre "<a href=\"" u "\">" t "</a>" post
+    }
+    if (s ~ /\*\*/ || s ~ /`/ || s ~ /\[[^]]*\]\(/) {
+        printf "%s: error: unbalanced inline markup in %s\n", FILENAME, key > "/dev/stderr"; bad = 1
+    }
+    return s
+}
+function block(text, indent,    n, parts, i, out) {
+    n = split(text, parts, "\n"); out = parts[1]
+    for (i = 2; i <= n; i++) out = out "\n" indent parts[i]
+    return out
+}
+function builtin(name, indent) {
+    if (name == "lang") return ENVIRON["T_LANG"]
+    if (name == "canonical") return ENVIRON["T_CANONICAL"]
+    if (name == "stylesheet") return ENVIRON["T_STYLESHEET"]
+    if (name == "hreflang_links") return block(ENVIRON["T_HREFLANG_LINKS"], indent)
+    if (name == "og_locale_alternates") return block(ENVIRON["T_OG_ALTERNATES"], indent)
+    if (name == "lang_links") return block(ENVIRON["T_LANG_LINKS"], indent)
+    printf "%s: error: unknown builtin %s\n", FILENAME, name > "/dev/stderr"; bad = 1
+    return ""
+}
+NR == FNR {
+    if ($0 ~ /^[[:space:]]*(#|$)/) next
+    eq = index($0, "="); T[substr($0, 1, eq - 1)] = substr($0, eq + 1)
+    next
+}
+{
+    line = $0; res = ""
+    match(line, /^[[:space:]]*/); indent = substr(line, 1, RLENGTH)
+    while (match(line, /\{\{[^}]*\}\}/)) {
+        name = substr(line, RSTART + 2, RLENGTH - 4)
+        res = res substr(line, 1, RSTART - 1)
+        line = substr(line, RSTART + RLENGTH)
+        c = substr(name, 1, 1)
+        if (c == "$") res = res builtin(substr(name, 2), indent)
+        else {
+            raw = (c == "@") ? substr(name, 2) : name
+            if (!(raw in T)) { printf "%s:%d: error: no text for key %s\n", FILENAME, FNR, raw > "/dev/stderr"; bad = 1 }
+            else res = res ((c == "@") ? plain(T[raw]) : rich(raw, T[raw]))
+        }
+    }
+    print res line
+}
+END { exit bad }
+AWK
+
+# Relative href from the page of <from> to the page of <to>.
+rel_href() { # <from-code> <to-code>
+    local from="$1" to="$2"
+    if [[ "$from" == "$DEFAULT_LANG" ]]; then
+        if [[ "$to" == "$DEFAULT_LANG" ]]; then printf './'; else printf '%s/' "$to"; fi
+    elif [[ "$to" == "$from" ]]; then printf './'
+    elif [[ "$to" == "$DEFAULT_LANG" ]]; then printf '../'
+    else printf '../%s/' "$to"
+    fi
+}
+
+page_url() { # <code>
+    if [[ "$1" == "$DEFAULT_LANG" ]]; then printf '%s' "$BASE_URL"; else printf '%s%s/' "$BASE_URL" "$1"; fi
+}
+
+# Shared block that does not depend on the page being rendered.
+HREFLANG_LINKS=""
+for code in "${LANGS[@]}"; do
+    HREFLANG_LINKS="${HREFLANG_LINKS}${HREFLANG_LINKS:+$'\n'}<link rel=\"alternate\" hreflang=\"${code}\" href=\"$(page_url "$code")\">"
+done
+HREFLANG_LINKS="${HREFLANG_LINKS}"$'\n'"<link rel=\"alternate\" hreflang=\"x-default\" href=\"$(page_url "$DEFAULT_LANG")\">"
+
+render_page() { # <code> <output-file>
+    local code="$1" out="$2" other og_alts="" links="" name stylesheet
+    for other in "${LANGS[@]}"; do
+        if [[ "$other" != "$code" ]]; then
+            og_alts="${og_alts}${og_alts:+$'\n'}<meta property=\"og:locale:alternate\" content=\"$(lang_value "${I18N_DIR}/${other}.lang" meta.og_locale)\">"
+        fi
+        name="$(lang_value "${I18N_DIR}/${other}.lang" meta.lang_name)"
+        links="${links}${links:+$'\n'}<a href=\"$(rel_href "$code" "$other")\" hreflang=\"${other}\" lang=\"${other}\""
+        [[ "$other" == "$code" ]] && links="${links} aria-current=\"page\""
+        links="${links}>${name}</a>"
+    done
+    if [[ "$code" == "$DEFAULT_LANG" ]]; then stylesheet="styles.css"; else stylesheet="../styles.css"; fi
+    mkdir -p "$(dirname -- "$out")"
+    T_LANG="$code" T_CANONICAL="$(page_url "$code")" T_STYLESHEET="$stylesheet" \
+    T_HREFLANG_LINKS="$HREFLANG_LINKS" T_OG_ALTERNATES="$og_alts" T_LANG_LINKS="$links" \
+        awk -f "${TMP}/render.awk" "${I18N_DIR}/${code}.lang" "$TEMPLATE" > "$out" \
+        || die "rendering ${code} failed"
+    if grep -q '{{' "$out"; then die "${code}: unresolved placeholder left in the output"; fi
+}
+
+# --- Output directory -------------------------------------------------------
+if [[ $CHECK_ONLY -eq 1 ]]; then
+    OUT_DIR="${TMP}/out"
+elif [[ $CUSTOM_OUT -eq 0 ]]; then
+    # Only the repository's own _site is ever wiped.
+    rm -rf "${ROOT}/_site"
+elif [[ -e "$OUT_DIR" ]] && { [[ ! -d "$OUT_DIR" ]] || [[ -n "$(ls -A "$OUT_DIR")" ]]; }; then
+    die "--out ${OUT_DIR} exists and is not an empty directory; refusing to overwrite it"
+fi
+mkdir -p "$OUT_DIR"
+
+for code in "${LANGS[@]}"; do
+    if [[ "$code" == "$DEFAULT_LANG" ]]; then
+        render_page "$code" "${OUT_DIR}/index.html"
+    else
+        render_page "$code" "${OUT_DIR}/${code}/index.html"
+    fi
+done
+
+# Static files at the top of site/ (styles.css, .nojekyll, ...), copied as is.
+find "$SITE_DIR" -maxdepth 1 -type f -exec cp {} "$OUT_DIR"/ \;
+[[ -f "${OUT_DIR}/styles.css" ]] || die "styles.css missing from ${SITE_DIR}"
+
+if [[ $CHECK_ONLY -eq 1 ]]; then
+    printf 'site OK: %s languages (%s), %s keys each\n' \
+        "${#LANGS[@]}" "${LANGS[*]}" "$(wc -l < "${TMP}/keys.${DEFAULT_LANG}" | tr -d ' ')"
+else
+    printf 'site built in %s: %s languages (%s)\n' "$OUT_DIR" "${#LANGS[@]}" "${LANGS[*]}"
+fi
