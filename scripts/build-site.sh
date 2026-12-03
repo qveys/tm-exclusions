@@ -142,6 +142,22 @@ lang_value() { # <file> <key>
     ' "$1"
 }
 
+# Same escaping as the renderer's plain(): HTML-escape, and \u00a0 -> &nbsp;.
+html_plain() {
+    printf '%s' "$1" | awk '
+        {
+            s = $0
+            gsub(/\\u00a0/, "\001", s)
+            gsub(/&/, "\\&amp;", s)
+            gsub(/</, "\\&lt;", s)
+            gsub(/>/, "\\&gt;", s)
+            gsub(/"/, "\\&quot;", s)
+            gsub(/\001/, "\\&nbsp;", s)
+            printf "%s", s
+        }
+    '
+}
+
 # --- Consistency checks -----------------------------------------------------
 ERRORS=0
 for code in "${LANGS[@]}"; do
@@ -207,6 +223,28 @@ for code in "${LANGS[@]}"; do
             || { printf '%s: error: required key %s is missing\n' "${I18N_DIR}/${code}.lang" "$k" >&2; ERRORS=1; }
     done
 done
+# Template delimiter syntax: every {{ ... }} must be well-formed (no nesting,
+# closed on the same line). Translations may contain a literal '{{'.
+awk -v file="$TEMPLATE" '
+{
+    line = $0
+    while (match(line, /\{\{/)) {
+        rest = substr(line, RSTART + 2)
+        if (!match(rest, /^[^}]*\}\}/)) {
+            printf "%s:%d: error: unclosed placeholder\n", file, NR > "/dev/stderr"
+            bad = 1
+            break
+        }
+        line = substr(line, 1, RSTART - 1) substr(rest, RSTART + RLENGTH)
+    }
+    if (line ~ /\}\}/) {
+        printf "%s:%d: error: stray placeholder closer\n", file, NR > "/dev/stderr"
+        bad = 1
+    }
+}
+END { exit bad }
+' "$TEMPLATE" || ERRORS=1
+
 [[ $ERRORS -eq 0 ]] || exit 1
 
 # --- Renderer ---------------------------------------------------------------
@@ -224,11 +262,14 @@ function plain(s) {
     gsub(/\001/, "\\&nbsp;", s)
     return s
 }
-function rich(key, s,    pre, post, idx, m, t, u) {
+function rich(key, s,    pre, post, idx, m, t, u, n, i, token, codes) {
     s = plain(s)
+    # Hold code spans aside so **bold** and [links](url) inside them stay literal.
+    n = 0
     while (match(s, /`[^`]+`/)) {
         pre = substr(s, 1, RSTART - 1); m = substr(s, RSTART + 1, RLENGTH - 2); post = substr(s, RSTART + RLENGTH)
-        s = pre "<code>" m "</code>" post
+        n++; codes[n] = m
+        s = pre "\002" n "\003" post
     }
     while (match(s, /\*\*[^*]+\*\*/)) {
         pre = substr(s, 1, RSTART - 1); m = substr(s, RSTART + 2, RLENGTH - 4); post = substr(s, RSTART + RLENGTH)
@@ -242,6 +283,12 @@ function rich(key, s,    pre, post, idx, m, t, u) {
     }
     if (s ~ /\*\*/ || s ~ /`/ || s ~ /\[[^]]*\]\(/) {
         printf "%s: error: unbalanced inline markup in %s\n", FILENAME, key > "/dev/stderr"; bad = 1
+    }
+    for (i = 1; i <= n; i++) {
+        token = "\002" i "\003"
+        idx = index(s, token)
+        if (idx)
+            s = substr(s, 1, idx - 1) "<code>" codes[i] "</code>" substr(s, idx + length(token))
     }
     return s
 }
@@ -311,9 +358,9 @@ render_page() { # <code> <output-file>
     local code="$1" out="$2" other og_alts="" links="" name stylesheet
     for other in "${LANGS[@]}"; do
         if [[ "$other" != "$code" ]]; then
-            og_alts="${og_alts}${og_alts:+$'\n'}<meta property=\"og:locale:alternate\" content=\"$(lang_value "${I18N_DIR}/${other}.lang" meta.og_locale)\">"
+            og_alts="${og_alts}${og_alts:+$'\n'}<meta property=\"og:locale:alternate\" content=\"$(html_plain "$(lang_value "${I18N_DIR}/${other}.lang" meta.og_locale)")\">"
         fi
-        name="$(lang_value "${I18N_DIR}/${other}.lang" meta.lang_name)"
+        name="$(html_plain "$(lang_value "${I18N_DIR}/${other}.lang" meta.lang_name)")"
         links="${links}${links:+$'\n'}<a href=\"$(rel_href "$code" "$other")\" hreflang=\"${other}\" lang=\"${other}\""
         [[ "$other" == "$code" ]] && links="${links} aria-current=\"page\""
         links="${links}>${name}</a>"
@@ -324,7 +371,6 @@ render_page() { # <code> <output-file>
     T_HREFLANG_LINKS="$HREFLANG_LINKS" T_OG_ALTERNATES="$og_alts" T_LANG_LINKS="$links" \
         awk -f "${TMP}/render.awk" "${I18N_DIR}/${code}.lang" "$TEMPLATE" > "$out" \
         || die "rendering ${code} failed"
-    if grep -q '{{' "$out"; then die "${code}: unresolved placeholder left in the output"; fi
 }
 
 # --- Output directory -------------------------------------------------------
