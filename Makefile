@@ -9,13 +9,21 @@ SCRIPT = tm_exclusions.sh
 # exported first in PATH for test recipes only (below). Covers `env`,
 # shebangs, hook internals and tmux panes. Override the interpreter with:
 # make test TEST_BASH=/path/to/bash
-TEST_BASH ?= $(shell if [ -x /bin/bash ]; then echo /bin/bash; else command -v bash; fi)
 ifneq (,$(filter test test-summary check-conf check-i18n check lint,$(MAKECMDGOALS)))
+ifeq ($(origin TEST_BASH),undefined)
+TEST_BASH := $(shell \
+  if [ -x /bin/bash ]; then echo /bin/bash; \
+  else \
+    path=$$(command -v bash) || exit 1; \
+    case "$$path" in (/*) ;; (*) path="$$PWD/$$path";; esac; \
+    printf '%s\n' "$$path"; \
+  fi)
+endif
 _TEST_SHIM_WANT = $(or $(TEST_SHIM_DIR),)
 TEST_SHIM_DIR := $(shell TEST_BASH="$(TEST_BASH)" TEST_SHIM_DIR="$(_TEST_SHIM_WANT)" "$(TEST_BASH)" scripts/test-shim.sh)
 $(if $(TEST_SHIM_DIR),,$(error test shim setup failed — see scripts/test-shim.sh output above))
 export PATH := $(TEST_SHIM_DIR):$(PATH)
-export TEST_SHIM_DIR
+export TEST_BASH TEST_SHIM_DIR
 endif
 # Homebrew bin if writable (typical Apple Silicon), else /usr/local/bin.
 # Override with: make install PREFIX=/some/bin

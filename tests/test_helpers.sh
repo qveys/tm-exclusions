@@ -22,7 +22,12 @@ TM_EXCLUSIONS="${SCRIPT_DIR}/tm_exclusions.sh"
 # below). Override with TEST_BASH=/path/to/bash.
 # shellcheck disable=SC2034
 if [[ -z "${TEST_BASH:-}" ]]; then
-    if [[ -x /bin/bash ]]; then TEST_BASH=/bin/bash; else TEST_BASH=bash; fi
+    if [[ -x /bin/bash ]]; then
+        TEST_BASH=/bin/bash
+    else
+        TEST_BASH="$(command -v bash)" || exit 1
+        [[ "$TEST_BASH" = /* ]] || TEST_BASH="$PWD/$TEST_BASH"
+    fi
 fi
 export TEST_BASH
 # A `bash` symlink to the pinned interpreter (scripts/test-shim.sh: per-user
@@ -40,8 +45,8 @@ TEST_SHIM_DIR="$(TEST_BASH="$_shim_bash" TEST_SHIM_DIR="$_shim_want" \
     "$_shim_bash" "$SCRIPT_DIR/scripts/test-shim.sh")" \
     || { printf 'test_helpers.sh: test shim setup failed\n' >&2; exit 1; }
 export TEST_SHIM_DIR
-case ":${PATH}:" in
-    *":${TEST_SHIM_DIR}:"*) ;;
+case "${PATH}" in
+    "${TEST_SHIM_DIR}"|"${TEST_SHIM_DIR}":*) ;;
     *) PATH="${TEST_SHIM_DIR}:${PATH}"; export PATH ;;
 esac
 # shellcheck disable=SC2016 # expanded by the inner bash
