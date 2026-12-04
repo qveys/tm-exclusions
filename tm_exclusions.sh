@@ -4185,8 +4185,9 @@ generate_report() {
             ui_print_inventory "$inv"
         fi
     else
-        # Not collected: no du, no brew, no PATH survey (#152). One line in the
-        # saved report says how to get it; the terminal summary stays silent.
+        # Not collected: no per-app du, no `brew list`, no PATH survey (#152).
+        # `brew --cache` still runs later, for cache discovery. One line in the
+        # saved report says how to enable the inventory; the terminal stays silent.
         inv="=== Inventory (informational) ===
 (not collected: add --inventory or setting|inventory|true to include it)"
     fi
