@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths:
       - "site/**"
+      - "docs/assets/**"
       - "scripts/build-site.sh"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
