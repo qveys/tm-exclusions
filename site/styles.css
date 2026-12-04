@@ -293,6 +293,27 @@ footer {
   font-size: 0.92rem;
 }
 
+.demo {
+  margin: 1.5rem 0 0;
+  max-width: 100%;
+}
+
+.demo img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.demo figcaption {
+  margin: 0.5rem 0 0;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
 .install {
   margin-top: 1.5rem;
 }

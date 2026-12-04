@@ -17,6 +17,10 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/qveys/tm-exclusions?style=flat-square" alt="License"/></a>
 </p>
 
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="Animated terminal recording of tm-exclusions: a dry-run would exclude 16 regenerable paths and keep 4.4G out of Time Machine backups, then a real run marks them as excluded." width="800"/>
+</p>
+
 ---
 
 ## 🤔 Why?

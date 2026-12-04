@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Documentation
+
+- **Animated terminal demo** on the README and the website: a 25-second recording of `--version`, a `--dry-run` (16 paths, 4.4G that would be excluded) and an apply, plus a `tmutil isexcluded` check. The GIF lives in `docs/assets/demo.gif` and is copied into `_site/assets/` by `scripts/build-site.sh`. Regenerated with `docs/demo/generate.sh` (sources and notes in `docs/demo/`).
+
 ### Changes
 
 - **The report inventory is opt-in** ([#152](https://github.com/qveys/tm-exclusions/issues/152)): the `=== Inventory (informational) ===` section (installed applications with sizes, Homebrew casks and formulae, PATH tools; about 270 lines, a `du` per `.app`) is no longer collected or printed by default. Add `--inventory`, or `setting|inventory|true` in a config file, to get it as before (the flag always enables it; `TM_EXCLUSIONS_SKIP_INVENTORY=1` still wins). The saved report keeps the section heading with one line saying how to enable it, interactive runs print no inventory block, and no `du` per application, `brew list` or PATH scan runs, so default runs are faster (`brew --cache` still runs on every run for cache discovery, outside the inventory). `setting|inventory` accepts `true`/`1`/`yes` and `false`/`0`/`no` (an invalid value warns and is ignored; `scripts/check-conf.sh` validates it too). Option A of the issue; the Opportunities idea (option B) is not part of this change. English and French `--help` list the new flag. Covered by `tests/test_apps_inventory.sh`, `tests/test_path_inventory.sh` and `tests/smoke.bats-like.sh`.

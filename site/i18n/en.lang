@@ -25,6 +25,8 @@ hero.tags_label=Technologies
 hero.item.1=MIT License
 hero.a.1=Source code on GitHub
 hero.a.2=See the architecture
+hero.demo_alt=Animated terminal recording of tm-exclusions: a dry-run would exclude 16 regenerable paths and keep 4.4G out of Time Machine backups, then a real run marks them as excluded.
+hero.demo_caption=A dry-run, then an apply: 16 paths excluded, 4.4G kept out of Time Machine.
 
 # --- toc ---
 toc.label=Contents

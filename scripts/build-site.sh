@@ -7,16 +7,18 @@
 #   site/src/index.template.html   the page structure (language-neutral)
 #   site/i18n/<code>.lang          the texts of one language, key=value lines
 #   site/styles.css, .nojekyll     copied as they are (every top-level file)
+#   docs/assets/*                  copied into _site/assets/
 #
 # Output (default _site/): the default language (fr) at index.html, every
-# other language at <code>/index.html, plus the copied static files.
+# other language at <code>/index.html, plus the copied static files and
+# docs/assets/ (as assets/).
 #
 # Template placeholders:
 #   {{key}}    text from the language file; inline markup **bold**, `code`
 #              and [text](url) is converted, everything else is HTML-escaped
 #   {{@key}}   plain text from the language file, HTML-escaped (attributes)
 #   {{$name}}  generated block: lang, canonical, stylesheet, hreflang_links,
-#              og_locale_alternates, lang_links
+#              og_locale_alternates, lang_links, asset_prefix
 #
 # The build fails when the language files do not define exactly the same
 # keys, when the template uses an unknown key or leaves one unused, or when a
@@ -84,7 +86,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 # Builtin {{$name}} blocks the script generates itself.
-BUILTINS="lang canonical stylesheet hreflang_links og_locale_alternates lang_links"
+BUILTINS="lang canonical stylesheet asset_prefix hreflang_links og_locale_alternates lang_links"
 # Keys read by the script itself, so the template does not have to use them.
 SCRIPT_KEYS="meta.lang_name meta.og_locale"
 
@@ -301,6 +303,7 @@ function builtin(name, indent) {
     if (name == "lang") return ENVIRON["T_LANG"]
     if (name == "canonical") return ENVIRON["T_CANONICAL"]
     if (name == "stylesheet") return ENVIRON["T_STYLESHEET"]
+    if (name == "asset_prefix") return ENVIRON["T_ASSET_PREFIX"]
     if (name == "hreflang_links") return block(ENVIRON["T_HREFLANG_LINKS"], indent)
     if (name == "og_locale_alternates") return block(ENVIRON["T_OG_ALTERNATES"], indent)
     if (name == "lang_links") return block(ENVIRON["T_LANG_LINKS"], indent)
@@ -355,7 +358,7 @@ done
 HREFLANG_LINKS="${HREFLANG_LINKS}"$'\n'"<link rel=\"alternate\" hreflang=\"x-default\" href=\"$(page_url "$DEFAULT_LANG")\">"
 
 render_page() { # <code> <output-file>
-    local code="$1" out="$2" other og_alts="" links="" name stylesheet
+    local code="$1" out="$2" other og_alts="" links="" name stylesheet asset_prefix
     for other in "${LANGS[@]}"; do
         if [[ "$other" != "$code" ]]; then
             og_alts="${og_alts}${og_alts:+$'\n'}<meta property=\"og:locale:alternate\" content=\"$(html_plain "$(lang_value "${I18N_DIR}/${other}.lang" meta.og_locale)")\">"
@@ -365,9 +368,16 @@ render_page() { # <code> <output-file>
         [[ "$other" == "$code" ]] && links="${links} aria-current=\"page\""
         links="${links}>${name}</a>"
     done
-    if [[ "$code" == "$DEFAULT_LANG" ]]; then stylesheet="styles.css"; else stylesheet="../styles.css"; fi
+    if [[ "$code" == "$DEFAULT_LANG" ]]; then
+        stylesheet="styles.css"
+        asset_prefix=""
+    else
+        stylesheet="../styles.css"
+        asset_prefix="../"
+    fi
     mkdir -p "$(dirname -- "$out")"
     T_LANG="$code" T_CANONICAL="$(page_url "$code")" T_STYLESHEET="$stylesheet" \
+    T_ASSET_PREFIX="$asset_prefix" \
     T_HREFLANG_LINKS="$HREFLANG_LINKS" T_OG_ALTERNATES="$og_alts" T_LANG_LINKS="$links" \
         awk -f "${TMP}/render.awk" "${I18N_DIR}/${code}.lang" "$TEMPLATE" > "$out" \
         || die "rendering ${code} failed"
@@ -395,6 +405,13 @@ done
 # Static files at the top of site/ (styles.css, .nojekyll, ...), copied as is.
 find "$SITE_DIR" -maxdepth 1 -type f -exec cp {} "$OUT_DIR"/ \;
 [[ -f "${OUT_DIR}/styles.css" ]] || die "styles.css missing from ${SITE_DIR}"
+
+# Shared assets (demo GIF, …) live in docs/assets/ so the README can use the
+# same files. Copied into _site/assets/ for GitHub Pages.
+ASSETS_SRC="${ROOT}/docs/assets"
+[[ -f "${ASSETS_SRC}/demo.gif" ]] || die "demo GIF missing: ${ASSETS_SRC}/demo.gif"
+mkdir -p "${OUT_DIR}/assets"
+find "$ASSETS_SRC" -maxdepth 1 -type f -exec cp {} "${OUT_DIR}/assets"/ \;
 
 if [[ $CHECK_ONLY -eq 1 ]]; then
     printf 'site OK: %s languages (%s), %s keys each\n' \

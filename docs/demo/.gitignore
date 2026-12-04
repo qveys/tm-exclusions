@@ -1,0 +1,5 @@
+# Local recording helpers and sandbox (not committed).
+bin/
+sandbox-bin/
+state/
+still-dry-run.png
