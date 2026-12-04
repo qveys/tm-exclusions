@@ -159,7 +159,7 @@ check_line() {
             report "$file" "$num" "path traversal ('..') not allowed in report_path: ${reason}"
           fi
           ;;
-        scan_images|desktop_report)
+        scan_images|desktop_report|inventory)
           case "$reason" in
             true|1|yes|false|0|no) ;;
             *)
@@ -168,7 +168,7 @@ check_line() {
           esac
           ;;
         *)
-          report "$file" "$num" "unknown setting '${target}' (expected report_path, scan_images or desktop_report)"
+          report "$file" "$num" "unknown setting '${target}' (expected report_path, scan_images, desktop_report or inventory)"
           ;;
       esac
       ;;

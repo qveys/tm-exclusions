@@ -112,6 +112,7 @@ assert_file_contains "$TEST_HOME/help" "config" "--help mentions config manageme
 assert_file_contains "$TEST_HOME/help" "--force" "--help mentions --force"
 
 assert_file_contains "$TEST_HOME/help" "--desktop-report" "--help mentions --desktop-report"
+assert_file_contains "$TEST_HOME/help" "--inventory" "--help mentions --inventory"
 
 # ---- Version ----
 echo ""
@@ -410,7 +411,7 @@ BREW_ENV=(env -u TM_EXCLUSIONS_SKIP_INVENTORY TM_EXCLUSIONS_SKIP_DU=1 PATH="${BR
 # otherwise hold the capture pipe open for up to 55 s per run.
 BREW_OUT="${TEST_HOME}/brew-out.txt"
 BREW_RC=0
-"${BREW_ENV[@]}" bash "$TM_EXCLUSIONS" --verbose --dry-run > "${BREW_OUT}" 2>&1 || BREW_RC=$?
+"${BREW_ENV[@]}" bash "$TM_EXCLUSIONS" --inventory --verbose --dry-run > "${BREW_OUT}" 2>&1 || BREW_RC=$?
 assert_eq 0 "${BREW_RC}" "brew present: --verbose --dry-run exits 0 with inventory enabled"
 assert_file_contains "${BREW_OUT}" "Homebrew casks (9):" \
     "brew present: casks listed with their count"
@@ -465,7 +466,7 @@ chmod +x "${NOBREW_BIN}/"*
 NOBREW_OUT="${TEST_HOME}/nobrew-out.txt"
 NOBREW_RC=0
 env -u TM_EXCLUSIONS_SKIP_INVENTORY TM_EXCLUSIONS_SKIP_DU=1 HOME="${TEST_HOME}" PATH="${TEST_SHIM_DIR}:${NOBREW_BIN}:/usr/bin:/bin" \
-    bash "$TM_EXCLUSIONS" --verbose --dry-run > "${NOBREW_OUT}" 2>&1 || NOBREW_RC=$?
+    bash "$TM_EXCLUSIONS" --inventory --verbose --dry-run > "${NOBREW_OUT}" 2>&1 || NOBREW_RC=$?
 assert_eq 0 "${NOBREW_RC}" "brew absent: --verbose --dry-run exits 0"
 assert_file_contains "${NOBREW_OUT}" "brew not found in PATH" \
     "brew absent: friendly notice is shown"
@@ -475,11 +476,23 @@ assert_file_lacks_regex "${NOBREW_OUT}" "Homebrew casks \(" \
 # TM_EXCLUSIONS_SKIP_INVENTORY=1 still wins when brew is present.
 SKIPINV_OUT="${TEST_HOME}/skipinv-out.txt"
 env TM_EXCLUSIONS_SKIP_DU=1 PATH="${BREW_BIN}:${PATH}" \
-    bash "$TM_EXCLUSIONS" --verbose --dry-run > "${SKIPINV_OUT}" 2>&1 || true
+    bash "$TM_EXCLUSIONS" --inventory --verbose --dry-run > "${SKIPINV_OUT}" 2>&1 || true
 assert_file_contains "${SKIPINV_OUT}" "(skipped: TM_EXCLUSIONS_SKIP_INVENTORY=1)" \
     "skip flag: inventory skipped even with brew present"
 assert_file_lacks_regex "${SKIPINV_OUT}" "Homebrew casks \(" \
     "skip flag: no cask list when inventory is skipped"
+
+# The inventory is opt-in (#152): without --inventory, brew is never listed.
+DEFINV_OUT="${TEST_HOME}/definv-out.txt"
+DEFINV_REPORT="${TEST_HOME}/definv-report.txt"
+env -u TM_EXCLUSIONS_SKIP_INVENTORY TM_EXCLUSIONS_SKIP_DU=1 PATH="${BREW_BIN}:${PATH}" TM_EXCLUSIONS_REPORT="${DEFINV_REPORT}" \
+    bash "$TM_EXCLUSIONS" --verbose --dry-run > "${DEFINV_OUT}" 2>&1 || true
+assert_file_lacks_regex "${DEFINV_OUT}" "Homebrew casks \(|Homebrew formulas \(" \
+    "default run: no Homebrew lists on stdout"
+assert_file_lacks_regex "${DEFINV_REPORT}" "Homebrew casks \(|Homebrew formulas \(|brew not found" \
+    "default run: no Homebrew lists in the saved report"
+assert_file_contains "${DEFINV_REPORT}" "(not collected: add --inventory or setting|inventory|true to include it)" \
+    "default run: the report says how to get the inventory"
 
 # Unit: the wrapper never splits a name nor leaves a trailing comma.
 # shellcheck disable=SC2016
@@ -1907,7 +1920,7 @@ assert_output_contains "Unknown setting" \
     env HOME="${REPSET_HOME}" TM_EXCLUSIONS_DEFAULT_CONF="${REPSET_DEFAULT}" \
         bash "$TM_EXCLUSIONS" --verbose --dry-run
 
-assert_output_contains "setting (report_path, desktop_report, scan_images)" \
+assert_output_contains "setting (report_path, desktop_report, scan_images, inventory)" \
     "--help mentions setting config type" \
     env HOME="${REPSET_HOME}" bash "$TM_EXCLUSIONS" --help
 

@@ -322,7 +322,7 @@ run_cli_to() {
 echo ""
 echo "--- Report integration (fake HOME, fake du) ---"
 : > "$DU_CALLS"; : > "$DU_ARGS"
-run_cli_to "$TEST_DIR/out-en" bash "$TM_EXCLUSIONS" --verbose --report-only
+run_cli_to "$TEST_DIR/out-en" bash "$TM_EXCLUSIONS" --inventory --verbose --report-only
 assert_true "report lists the ~/Applications bundle with its size" \
     grep -qF "$(printf '42M\t%s' "$USR/Mine.app")" "$TM_EXCLUSIONS_REPORT"
 assert_true "report lists a depth-2 bundle with spaces" \
@@ -337,16 +337,55 @@ assert_eq "1" "$(grep -c -- '^-sh -H -- ' "$DU_CALLS" || true)" \
     "report run uses one grouped du -sh -H call for the inventory"
 
 : > "$DU_CALLS"; : > "$DU_ARGS"
-run_cli_to "$TEST_DIR/out-fr" bash "$TM_EXCLUSIONS" --lang fr --verbose --report-only
+run_cli_to "$TEST_DIR/out-fr" bash "$TM_EXCLUSIONS" --inventory --lang fr --verbose --report-only
 assert_true "--lang fr report uses the localized header" \
     grep -q "Applications installées (" "$TM_EXCLUSIONS_REPORT"
 assert_true "--lang fr stdout shows the applications inventory" \
     grep -qF "Mine.app" "$TEST_DIR/out-fr"
 
 echo ""
+echo "--- The inventory is opt-in (#152) ---"
+CUSTOM="$HOME/.config/tm_exclusions/custom.conf"
+: > "$DU_CALLS"; : > "$DU_ARGS"
+run_cli_to "$TEST_DIR/out-default" bash "$TM_EXCLUSIONS" --verbose --report-only
+assert_true "default report does not list applications" not grep -qF "Mine.app" "$TM_EXCLUSIONS_REPORT"
+assert_true "default report keeps the section title with a hint" \
+    grep -q "^(not collected: add --inventory or setting|inventory|true to include it)" "$TM_EXCLUSIONS_REPORT"
+assert_true "default report has no top-level /Applications count" not grep -q "^/Applications (top-level): " "$TM_EXCLUSIONS_REPORT"
+assert_true "default stdout does not list applications" not grep -qF "Mine.app" "$TEST_DIR/out-default"
+assert_eq "0" "$(du_call_count)" "default run never calls du for the inventory"
+
+: > "$DU_CALLS"; : > "$DU_ARGS"
+printf 'setting|inventory|true\n' > "$CUSTOM"
+run_cli_to "$TEST_DIR/out-setting" bash "$TM_EXCLUSIONS" --verbose --report-only
+assert_true "setting|inventory|true lists applications" \
+    grep -qF "$(printf '42M\t%s' "$USR/Mine.app")" "$TM_EXCLUSIONS_REPORT"
+printf 'setting|inventory|false\n' > "$CUSTOM"
+run_cli_to "$TEST_DIR/out-setting-off" bash "$TM_EXCLUSIONS" --verbose --report-only
+assert_true "setting|inventory|false keeps it off" not grep -qF "Mine.app" "$TM_EXCLUSIONS_REPORT"
+run_cli_to "$TEST_DIR/out-setting-off-flag" bash "$TM_EXCLUSIONS" --inventory --verbose --report-only
+assert_true "--inventory overrides setting|inventory|false" grep -qF "Mine.app" "$TM_EXCLUSIONS_REPORT"
+printf 'setting|inventory|true\n' > "$CUSTOM"
+TM_EXCLUSIONS_SKIP_INVENTORY=1 run_cli_to "$TEST_DIR/out-setting-skip" bash "$TM_EXCLUSIONS" --verbose --report-only
+assert_true "TM_EXCLUSIONS_SKIP_INVENTORY=1 still wins over setting|inventory|true" \
+    grep -q "skipped: TM_EXCLUSIONS_SKIP_INVENTORY=1" "$TM_EXCLUSIONS_REPORT"
+printf 'setting|inventory|maybe\n' > "$CUSTOM"
+run_cli_to "$TEST_DIR/out-setting-bad" bash "$TM_EXCLUSIONS" --verbose --report-only
+assert_true "invalid inventory value warns and keeps it off" \
+    grep -q "Invalid inventory value 'maybe'" "$TEST_DIR/out-setting-bad"
+assert_true "invalid inventory value does not enable it" not grep -qF "Mine.app" "$TM_EXCLUSIONS_REPORT"
+: > "$CUSTOM"
+assert_true "--help documents --inventory" grep -q -- "--inventory" <<EOF
+$(bash "$TM_EXCLUSIONS" --help)
+EOF
+assert_true "--help (fr) documents --inventory" grep -q -- "--inventory" <<EOF
+$(bash "$TM_EXCLUSIONS" --lang fr --help)
+EOF
+
+echo ""
 echo "--- TM_EXCLUSIONS_SKIP_INVENTORY=1 ---"
 : > "$DU_CALLS"; : > "$DU_ARGS"
-TM_EXCLUSIONS_SKIP_INVENTORY=1 run_cli_to "$TEST_DIR/out-skip" bash "$TM_EXCLUSIONS" --verbose --report-only
+TM_EXCLUSIONS_SKIP_INVENTORY=1 run_cli_to "$TEST_DIR/out-skip" bash "$TM_EXCLUSIONS" --inventory --verbose --report-only
 assert_true "skipped inventory does not list applications" \
     not grep -qF "Mine.app" "$TM_EXCLUSIONS_REPORT"
 assert_true "skipped inventory states it was skipped" \
@@ -357,7 +396,7 @@ echo ""
 echo "--- Missing ~/Applications ---"
 rm -rf "$USR"
 : > "$DU_CALLS"; : > "$DU_ARGS"
-run_cli_to "$TEST_DIR/out-nousr" bash "$TM_EXCLUSIONS" --verbose --report-only
+run_cli_to "$TEST_DIR/out-nousr" bash "$TM_EXCLUSIONS" --inventory --verbose --report-only
 assert_true "report still generated without ~/Applications" \
     grep -q "=== Inventory (informational) ===" "$TM_EXCLUSIONS_REPORT"
 assert_true "no ~/Applications entries when the folder is missing" \
