@@ -2,23 +2,46 @@
 # Builds the fake macOS-looking sandbox used by the demo recording.
 # Usage: setup-sandbox.sh <demo-root>      (creates /Users/quentin via sudo)
 # TM_REPO must point at the tm-exclusions checkout (used for the tm-exclusions
-# symlink). Linux-oriented: it needs fallocate or truncate, and passwordless
-# sudo to create /Users/quentin.
+# symlink). Linux-only: it needs a way to allocate real file bytes, and
+# passwordless sudo to create /Users/quentin. It refuses to run on macOS and
+# refuses to touch a /Users/quentin that this script did not create.
 set -euo pipefail
 DEMO="${1:?demo root}"
 FAKEHOME=/Users/quentin
-sudo -n rm -rf "$FAKEHOME"
-sudo -n mkdir -p "$FAKEHOME"
-sudo -n chown "$(id -u):$(id -g)" /Users "$FAKEHOME" 2>/dev/null \
-    || sudo -n chown "$(id -u):$(id -g)" "$FAKEHOME"
+MARKER=".tm-exclusions-demo-sandbox"
 
-# blob <path> <size>: real allocated bytes so `du` reports honest sizes
+if [[ "$(uname -s 2>/dev/null)" == Darwin ]]; then
+    printf 'setup-sandbox.sh: error: refusing to create %s on macOS\n' "$FAKEHOME" >&2
+    exit 1
+fi
+
+# Only replace a leftover from a previous run of this script. A real account
+# or any other directory at this path is left untouched.
+if [[ -e "$FAKEHOME" ]]; then
+    if [[ ! -f "${FAKEHOME}/${MARKER}" ]]; then
+        printf 'setup-sandbox.sh: error: %s already exists and was not created by this script; refusing to touch it\n' "$FAKEHOME" >&2
+        exit 1
+    fi
+    sudo -n rm -rf "$FAKEHOME"
+fi
+
+# Create /Users if needed, but never change its owner.
+if [[ ! -d /Users ]]; then
+    sudo -n mkdir -p /Users
+fi
+sudo -n mkdir -p "$FAKEHOME"
+sudo -n chown "$(id -u):$(id -g)" "$FAKEHOME"
+: > "${FAKEHOME}/${MARKER}"
+
+# blob <path> <size>: real allocated bytes so `du` reports honest sizes.
+# Prefer fallocate; otherwise write zeroes (truncate would make a sparse file
+# and `du -sk` would under-report the demo sizes).
 blob() {
     mkdir -p "$(dirname "$1")"
     if command -v fallocate >/dev/null 2>&1; then
         fallocate -l "$2" "$1"
     else
-        truncate -s "$2" "$1"
+        dd if=/dev/zero of="$1" bs="$2" count=1 2>/dev/null
     fi
 }
 # pkgs <dir> <count> <size>: many small package folders

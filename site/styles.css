@@ -298,6 +298,22 @@ footer {
   max-width: 100%;
 }
 
+.demo details {
+  max-width: 100%;
+}
+
+.demo summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.92rem;
+  margin-bottom: 0.5rem;
+}
+
+.demo summary:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .demo img {
   display: block;
   width: 100%;

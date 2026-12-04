@@ -27,6 +27,7 @@ hero.a.1=Code source sur GitHub
 hero.a.2=Voir l’architecture
 hero.demo_alt=Enregistrement animé d’un terminal montrant tm-exclusions\u00a0: un essai à blanc exclurait 16 chemins régénérables et retirerait 4,4\u00a0Go des sauvegardes Time Machine, puis une exécution réelle les marque comme exclus.
 hero.demo_caption=Un essai à blanc, puis une application\u00a0: 16 chemins exclus, 4,4\u00a0Go laissés hors de Time Machine.
+hero.demo_toggle=Démonstration dans le terminal (masquer ou afficher)
 
 # --- toc ---
 toc.label=Sommaire

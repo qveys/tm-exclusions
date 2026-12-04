@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerates docs/assets/demo.gif (and a local still-dry-run.png) from a
+# Regenerates docs/assets/demo.gif (and docs/assets/still-dry-run.png) from a
 # tm-exclusions checkout. See docs/demo/README.md.
 #
 # Needs: vhs, ttyd, ffmpeg, Chrome/Chromium, passwordless sudo (to create
@@ -14,7 +14,15 @@ HERE="$(
     CDPATH='' cd -P -- "$source_dir" >/dev/null 2>&1 && pwd
 )"
 ROOT="$(CDPATH='' cd -P -- "${HERE}/../.." >/dev/null 2>&1 && pwd)"
-export TM_REPO="${1:-$ROOT}"
+
+REPO="${1:-$ROOT}"
+# A relative argument is resolved from the caller's working directory, before
+# this script changes directory; otherwise the tm-exclusions symlink breaks.
+if ! TM_REPO="$(CDPATH='' cd -P -- "$REPO" >/dev/null 2>&1 && pwd)"; then
+    printf 'generate.sh: error: checkout not found: %s\n' "$REPO" >&2
+    exit 1
+fi
+export TM_REPO
 [[ -f "${TM_REPO}/tm_exclusions.sh" ]] || {
     printf 'generate.sh: error: tm_exclusions.sh not found in %s\n' "$TM_REPO" >&2
     exit 1
@@ -34,7 +42,16 @@ command -v ttyd >/dev/null 2>&1 || {
     exit 1
 }
 
+# Remove only a sandbox this script created (the marker file is the proof).
+cleanup_sandbox() {
+    if [[ -f /Users/quentin/.tm-exclusions-demo-sandbox ]]; then
+        sudo -n rm -rf /Users/quentin
+    fi
+}
+
 "${HERE}/setup-sandbox.sh" "$HERE"
+trap cleanup_sandbox EXIT
+
 cd "$HERE"
 # Sanitised env: the recorded shell must not inherit the host environment
 # (NO_COLOR would disable the UI, and secrets must never reach the recording).
@@ -46,11 +63,13 @@ env -i \
     DEMO_ROOT="${HERE}" \
     VHS_NO_SANDBOX=true \
     vhs demo.tape
-sudo -n rm -rf /Users/quentin
 mkdir -p "${ROOT}/docs/assets"
 mv -f demo.gif "${ROOT}/docs/assets/demo.gif"
 printf 'wrote %s\n' "${ROOT}/docs/assets/demo.gif"
 ls -l "${ROOT}/docs/assets/demo.gif"
 if [[ -f still-dry-run.png ]]; then
-    ls -l still-dry-run.png
+    mv -f still-dry-run.png "${ROOT}/docs/assets/still-dry-run.png"
+    printf 'wrote %s\n' "${ROOT}/docs/assets/still-dry-run.png"
+    ls -l "${ROOT}/docs/assets/still-dry-run.png"
 fi
+# trap removes the sandbox on EXIT, including after a vhs failure.

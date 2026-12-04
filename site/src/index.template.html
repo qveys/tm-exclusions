@@ -40,7 +40,13 @@ tm-exclusions --dry-run</code></pre>
         <p class="note">{{install.note}}</p>
       </div>
       <figure class="demo">
-        <img src="{{$asset_prefix}}assets/demo.gif" width="1000" height="640" alt="{{@hero.demo_alt}}" decoding="async">
+        <details open>
+          <summary>{{hero.demo_toggle}}</summary>
+          <picture>
+            <source srcset="{{$asset_prefix}}assets/still-dry-run.png" media="(prefers-reduced-motion: reduce)">
+            <img src="{{$asset_prefix}}assets/demo.gif" width="1000" height="640" alt="{{@hero.demo_alt}}" decoding="async">
+          </picture>
+        </details>
         <figcaption>{{hero.demo_caption}}</figcaption>
       </figure>
       <ul class="tags" aria-label="{{@hero.tags_label}}">

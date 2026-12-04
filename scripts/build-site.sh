@@ -410,6 +410,7 @@ find "$SITE_DIR" -maxdepth 1 -type f -exec cp {} "$OUT_DIR"/ \;
 # same files. Copied into _site/assets/ for GitHub Pages.
 ASSETS_SRC="${ROOT}/docs/assets"
 [[ -f "${ASSETS_SRC}/demo.gif" ]] || die "demo GIF missing: ${ASSETS_SRC}/demo.gif"
+[[ -f "${ASSETS_SRC}/still-dry-run.png" ]] || die "demo still missing: ${ASSETS_SRC}/still-dry-run.png"
 mkdir -p "${OUT_DIR}/assets"
 find "$ASSETS_SRC" -maxdepth 1 -type f -exec cp {} "${OUT_DIR}/assets"/ \;
 
