@@ -380,6 +380,8 @@ printf 'setting|inventory|true\n' > "$CUSTOM"
 printf 'setting|inventory|false\n' > "$EXTRA"
 TM_EXCLUSIONS_EXTRA_CONF="$EXTRA" run_cli_to "$TEST_DIR/out-later-off" bash "$TM_EXCLUSIONS" --verbose --report-only
 assert_true "a later config file with inventory=false wins over an earlier true" \
+    grep -q "^(not collected: add --inventory or setting|inventory|true to include it)" "$TM_EXCLUSIONS_REPORT"
+assert_true "a later false does not list applications" \
     not grep -qF "Mine.app" "$TM_EXCLUSIONS_REPORT"
 printf 'setting|inventory|false\n' > "$CUSTOM"
 printf 'setting|inventory|true\n' > "$EXTRA"
