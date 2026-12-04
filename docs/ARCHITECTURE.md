@@ -142,7 +142,7 @@ When stdin is not a TTY at startup and there is no **passwordless sudo** cache (
 
 After either privileged route, the tool reads the status of the path passed to `sudo` again. An unreadable status reports `ERROR`. If the path is still excluded, its parent must be confirmed excluded and the child's sticky exclusion attribute must be confirmed absent. In this case the tool uses the successful command's exit status as evidence of fixed-path removal, because `tmutil isexcluded` cannot distinguish a fixed-path entry from inheritance.
 
-After a successful `sudo tmutil removeexclusion -p`, `tm_verify_fixed_removal()` uses unprivileged `xattr` to check for a sticky exclusion when both the item and its parent still report `Excluded`. If `xattr` cannot read the item (for example, `Permission denied` on a mode `000` item), `--uninstall` reports `ERROR` even though the removal command succeeded. The error repeats on each run while the item remains unreadable and the parent remains excluded.
+After a successful `sudo tmutil removeexclusion -p`, `tm_verify_fixed_removal()` invokes `xattr` without an additional `sudo` to check for a sticky exclusion when both the item and its parent still report `Excluded`. If `xattr` cannot read the item (for example, `Permission denied` on a mode `000` item), `--uninstall` reports `ERROR` even though the removal command succeeded. The error repeats whenever a run again succeeds at the privileged removal and reaches this check while the item remains unreadable and the parent remains excluded; a run without usable sudo reports `BLOCKED` for the privileged step instead.
 
 ### tmutil Wrappers
 
