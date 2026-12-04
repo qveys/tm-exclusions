@@ -509,6 +509,16 @@ assert_true "--quiet report has no PATH tools survey" not grep -qF "[dev]" "$TM_
 assert_true "--quiet report has no PATH tools header" not grep -q "Command-line tools on PATH" "$TM_EXCLUSIONS_REPORT"
 
 : > "$TOOL_CALLS"
+run_cli_to "$TEST_DIR/out-default" env PATH="${TEST_SHIM_DIR}:$CLI_PATH" bash "$TM_EXCLUSIONS" --verbose --report-only
+assert_true "default report keeps the inventory heading with the opt-in hint" \
+    grep -q "^(not collected: add --inventory" "$TM_EXCLUSIONS_REPORT"
+assert_true "default report has no PATH tools survey" not grep -qF "[dev]" "$TM_EXCLUSIONS_REPORT"
+assert_true "default report has no PATH tools header" not grep -q "Command-line tools on PATH" "$TM_EXCLUSIONS_REPORT"
+assert_true "default report has no PATH directory count line" not grep -q "^PATH: [0-9]* existing directories" "$TM_EXCLUSIONS_REPORT"
+assert_true "default stdout has no PATH tools survey" not grep -qF "[dev]" "$TEST_DIR/out-default"
+assert_eq "0" "$(tool_calls_on "$DEV")" "default run: no find/ls on a PATH directory"
+
+: > "$TOOL_CALLS"
 TM_EXCLUSIONS_SKIP_INVENTORY=1 run_cli_to "$TEST_DIR/out-skip" env PATH="${TEST_SHIM_DIR}:$CLI_PATH" bash "$TM_EXCLUSIONS" --inventory --verbose --report-only
 assert_true "SKIP_INVENTORY=1 report has no PATH tools survey" not grep -qF "[dev]" "$TM_EXCLUSIONS_REPORT"
 assert_true "SKIP_INVENTORY=1 report states it was skipped" \

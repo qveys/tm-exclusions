@@ -374,6 +374,18 @@ run_cli_to "$TEST_DIR/out-setting-bad" bash "$TM_EXCLUSIONS" --verbose --report-
 assert_true "invalid inventory value warns and keeps it off" \
     grep -q "Invalid inventory value 'maybe'" "$TEST_DIR/out-setting-bad"
 assert_true "invalid inventory value does not enable it" not grep -qF "Mine.app" "$TM_EXCLUSIONS_REPORT"
+# A later config file wins over an earlier one (custom.conf, then TM_EXCLUSIONS_EXTRA_CONF).
+EXTRA="$TEST_DIR/extra.conf"
+printf 'setting|inventory|true\n' > "$CUSTOM"
+printf 'setting|inventory|false\n' > "$EXTRA"
+TM_EXCLUSIONS_EXTRA_CONF="$EXTRA" run_cli_to "$TEST_DIR/out-later-off" bash "$TM_EXCLUSIONS" --verbose --report-only
+assert_true "a later config file with inventory=false wins over an earlier true" \
+    not grep -qF "Mine.app" "$TM_EXCLUSIONS_REPORT"
+printf 'setting|inventory|false\n' > "$CUSTOM"
+printf 'setting|inventory|true\n' > "$EXTRA"
+TM_EXCLUSIONS_EXTRA_CONF="$EXTRA" run_cli_to "$TEST_DIR/out-later-on" bash "$TM_EXCLUSIONS" --verbose --report-only
+assert_true "a later config file with inventory=true wins over an earlier false" \
+    grep -qF "Mine.app" "$TM_EXCLUSIONS_REPORT"
 : > "$CUSTOM"
 assert_true "--help documents --inventory" grep -q -- "--inventory" <<EOF
 $(bash "$TM_EXCLUSIONS" --help)

@@ -445,6 +445,8 @@ setting|desktop_report|true
 3. Config `setting|…` lines
 4. Built-in default: `~/.config/tm_exclusions/last_report.txt` (Desktop copy off)
 
+The `inventory` setting has its own order (highest first): `TM_EXCLUSIONS_SKIP_INVENTORY=1` (always skips it), then `--inventory` (always enables it, even over `setting|inventory|false`), then `setting|inventory` in config (last file wins), then the built-in default (off).
+
 The report lists installed apps, `PATH` directories and project paths, so the saved file and the Desktop copy are readable by their owner only (mode `0600`). An existing file you own is set to `0600` on the next write, even when it is read-only (`0444`).
 
 `--add` accepts `path`, `pattern`, `prune`, and `keep`. Add `setting` lines with `--edit` or by editing `custom.conf`.
