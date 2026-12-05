@@ -16,6 +16,7 @@ Total: `45` labels.
 Single source of truth for auto-labeling rules used by `.github/workflows/triage.yml`.
 
 Schema:
+
 - `groups.<Prefix>.match`: `any` (all matching rules) or `first` (first matching rule only)
 - `groups.<Prefix>.rules[]`: `{ "suffix", "patterns" }`
 - `extras[]`: additional conditional labels via `when` (`actor_contains`, `text_matches`, `pr_path_matches`)

@@ -34,6 +34,18 @@ Use `time bash tests/test_tmux_ui.sh` to measure a single suite. The tmux fixtur
 
 Skip it for one commit with `git commit --no-verify`. There is no one-line permanent opt-out: any `make` invocation (even `make help`) sets `core.hooksPath` back to `.githooks` — reporting on stderr a different local value it replaces — and the fallback hooks installed by `make setup` in `.git/hooks` restore it on the next commit, checkout or merge, so `git config --unset core.hooksPath` only lasts until then. `TM_EXCLUSIONS_NO_HOOKS=1 make …` skips the automatic `make` bootstrap (an explicit `make setup` still installs the hooks); to disable the hooks for a clone, unset `core.hooksPath`, export `TM_EXCLUSIONS_NO_HOOKS=1` and delete the fallbacks in `$(git rev-parse --git-common-dir)/hooks`.
 
+## Optional documentation and workflow checks
+
+These are **not** part of `make check`, so a contributor without the tools can still run the full local gate. CI runs them after installing pinned binaries. If you have the tools, run them before a documentation or workflow change:
+
+```bash
+make lint-workflows   # actionlint — brew install actionlint
+make lint-docs        # markdownlint-cli2 — brew install markdownlint-cli2
+make check-links      # lychee (network) — brew install lychee
+```
+
+`make check-links` uses `lychee.toml` (429 is accepted so badge CDNs do not flake). If `GITHUB_TOKEN` is unset, the target reuses `gh auth token` when the GitHub CLI is logged in, which avoids rate limits on `github.com` links. A `.lycheecache` file is written in the checkout (gitignored) to speed up later runs.
+
 ## Adding an exclusion category
 
 ```bash
@@ -69,7 +81,7 @@ The Pages workflow runs `scripts/build-site.sh` and publishes `_site/`.
 
 Conventional Commits with a leading emoji, enforced by the local [`commit-msg`](.githooks/commit-msg) hook (active when `core.hooksPath = .githooks`, set up by `make setup`). Examples:
 
-```
+```text
 ✨ feat(config): expand default catalog to N rules
 🐛 fix(scan): handle paths with spaces under $HOME
 📝 docs: clarify uninstall semantics
@@ -89,7 +101,7 @@ git config --global tag.gpgsign true
 1. Fork and branch from `master` (`feat/<topic>`, `fix/<topic>`, `chore/<topic>`).
 2. Run `make check` before pushing.
 3. Open the PR against `master`. The PR template walks you through the checklist.
-4. CI must be green: ShellCheck, smoke tests, dependency review, label/title normalization.
+4. CI must be green: ShellCheck, smoke tests, actionlint, markdownlint, dependency review, and label/title normalization. The lychee link check runs on pull requests that touch documentation (and once a week on `master`).
 5. Squash merges only.
 
 ## Releasing (maintainer)

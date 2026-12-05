@@ -36,3 +36,6 @@ graphify-out/
 
 # Website build output (scripts/build-site.sh)
 /_site/
+
+# lychee link-check cache (make check-links / CI)
+.lycheecache

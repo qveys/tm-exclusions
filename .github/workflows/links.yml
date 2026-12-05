@@ -1,0 +1,109 @@
+name: Link check
+
+# Run on pull requests and pushes that touch documentation, and once a week
+# so links in untouched files are still watched. Path filters keep ordinary
+# code PRs from depending on the network.
+on:
+  push:
+    branches: [master]
+    paths:
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - "SECURITY.md"
+      - "CODE_OF_CONDUCT.md"
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - "CHANGELOG.md"
+      - "docs/**"
+      - ".github/**/*.md"
+      - "lychee.toml"
+      - "Makefile"
+      - ".github/workflows/links.yml"
+  pull_request:
+    branches: [master]
+    paths:
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - "SECURITY.md"
+      - "CODE_OF_CONDUCT.md"
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - "CHANGELOG.md"
+      - "docs/**"
+      - ".github/**/*.md"
+      - "lychee.toml"
+      - "Makefile"
+      - ".github/workflows/links.yml"
+  schedule:
+    # Monday 05:23 Europe/Brussels (04:23 UTC in winter).
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: links-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lychee:
+    name: lychee
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, linux, hostinger]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install lychee
+        env:
+          LYCHEE_VERSION: "0.24.2"
+          LYCHEE_SHA256_AMD64: "1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a"
+          LYCHEE_SHA256_ARM64: "91a7bd65685da41b90ccb9bc867a3d649a7818042dae04ff405e55a25bddee4c"
+        run: |
+          case "$(uname -m)" in
+            x86_64|amd64)
+              target=x86_64-unknown-linux-gnu
+              sha="$LYCHEE_SHA256_AMD64"
+              ;;
+            aarch64|arm64)
+              target=aarch64-unknown-linux-gnu
+              sha="$LYCHEE_SHA256_ARM64"
+              ;;
+            *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+          dest="${RUNNER_TEMP}/lychee-v${LYCHEE_VERSION}"
+          mkdir -p "$dest"
+          archive="$dest/lychee.tar.gz"
+          curl -fsSL "https://github.com/lycheeverse/lychee/releases/download/lychee-v${LYCHEE_VERSION}/lychee-${target}.tar.gz" \
+            -o "$archive"
+          echo "${sha}  ${archive}" | sha256sum -c
+          tar -xzf "$archive" -C "$dest"
+          # Release archives are either a bare binary or a single top-level directory.
+          bin=$(find "$dest" -type f -name lychee | head -n1)
+          test -n "$bin"
+          chmod +x "$bin"
+          dirname "$bin" >> "$GITHUB_PATH"
+          "$bin" --version
+
+      - name: Restore lychee cache
+        run: |
+          cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/tm-exclusions"
+          mkdir -p "$cache_dir"
+          if [ -f "$cache_dir/lycheecache" ]; then
+            cp "$cache_dir/lycheecache" .lycheecache
+          fi
+
+      - name: Check Markdown links
+        env:
+          # Used by lychee to avoid GitHub API rate limits on issue and repo links.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: make check-links
+
+      - name: Save lychee cache
+        if: always()
+        run: |
+          cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/tm-exclusions"
+          mkdir -p "$cache_dir"
+          if [ -f .lycheecache ]; then
+            cp .lycheecache "$cache_dir/lycheecache"
+          fi

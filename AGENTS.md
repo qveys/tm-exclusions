@@ -3,17 +3,20 @@
 This file provides guidance to AI agentic LLM CLI tools when working with code in this repository.
 
 ## Project overview
+
 - `tm-exclusions` is a Bash CLI (`tm_exclusions.sh`) for managing macOS Time Machine exclusions for regenerable developer data. User-visible strings live in `locales/{en,fr}.sh`, sourced at runtime.
 - It is config-driven: built-in rules come from the resolved default config (`resolve_default_conf()` in `tm_exclusions.sh` — e.g. `config/default.conf` in a repo checkout, `.../share/tm-exclusions/default.conf` when installed, or `$TM_EXCLUSIONS_DEFAULT_CONF` when set); user rules come from `~/.config/tm_exclusions/custom.conf`.
 - Behavior and docs must stay aligned: when implementation changes, update `README.md`, tests in `tests/`, and `docs/ARCHITECTURE.md` when architectural behavior changes.
 
 ## Maintainer docs
+
 - **`docs/PACKAGING.md`** — `make install` vs Homebrew, tap release automation.
 - **`docs/I18N.md`** — English/French strings in `locales/{en,fr}.sh`, sourced at runtime.
 - **`docs/DEV_TOOLING.md`** — `.cursor` / `AGENTS.md` vs archived `.claude/`.
 - Root **`CLAUDE.md`** — stub for Claude Code; points here.
 
 ## Core development commands
+
 - Show available make targets and manage the dev environment:
   - `make help`
   - `make version`
@@ -23,6 +26,10 @@ This file provides guidance to AI agentic LLM CLI tools when working with code i
   - `make check`
 - Lint shell scripts:
   - `make lint`
+- Optional documentation and workflow linters (not part of `make check`; each target fails with an install hint if the tool is missing, typically `brew install …`):
+  - `make lint-workflows` (actionlint)
+  - `make lint-docs` (markdownlint-cli2)
+  - `make check-links` (lychee, network)
 - Validate config file syntax (`type|target|reason`, `$HOME` usage, path traversal):
   - `make check-conf`
   - `bash scripts/check-conf.sh [file ...]` (defaults to `config/*.conf`; exit 1 on syntax errors)
@@ -45,10 +52,12 @@ This file provides guidance to AI agentic LLM CLI tools when working with code i
   - `bash tm_exclusions.sh --dry-run`
 
 ## Single-test / focused validation workflow
+
 - There is no native per-test selector in `tests/smoke.bats-like.sh` (it runs end-to-end smoke checks).
 - For focused validation of one behavior, run the CLI command for that behavior directly (example: `bash tm_exclusions.sh --lang fr --help`) and/or execute a small isolated scenario with a temporary `HOME`.
 
 ## Architecture map (big picture)
+
 - Entrypoint: `main()` in `tm_exclusions.sh`.
   - Pre-scans args for early language/quiet behavior.
   - Parses args into mode (`apply`, `dry-run`, `report-only`, `uninstall`) or config subcommands (`--init`, `--add`, `--list`, `--edit`).
@@ -68,6 +77,7 @@ This file provides guidance to AI agentic LLM CLI tools when working with code i
   - Uninstall mode safely removes matched exclusions and supports `--force` for paths that no longer exist.
 
 ## Constraints and repo-specific rules
+
 - Bash compatibility target is Bash 3.2+ (stock macOS). Avoid Bash 4+ features.
 - Keep quoting strict and portable shell style consistent with current script.
 - Config file format is `type|target|reason`; supported types are `path`, `pattern`, `prune`, `keep`, and `setting`.
@@ -81,10 +91,13 @@ This file provides guidance to AI agentic LLM CLI tools when working with code i
 ## Agent skills
 
 ### Issue tracker
+
 Issues and specs live in GitHub Issues (`qveys/tm-exclusions`, via `gh`). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
+
 Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
 
 ### Domain docs
+
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.

@@ -6,7 +6,7 @@
 
 ## Control Flow
 
-```
+```text
 main()
   ├── Pre-scan args for --lang and --quiet
   ├── detect_language()
@@ -29,6 +29,7 @@ main()
 ## Config Merge Order
 
 Configuration is loaded and merged in this order:
+
 1. **Default rules** — resolved by `resolve_default_conf()`: if **`TM_EXCLUSIONS_DEFAULT_CONF`** is set, its value is used as the rules file path and resolution stops (absolute path recommended; relative paths are passed through as-is). Otherwise, fallback checks in order: repo-relative `config/default.conf`, `../share/tm-exclusions/default.conf` beside the installed binary, `/usr/local/share/tm-exclusions/default.conf`, `/opt/homebrew/share/tm-exclusions/default.conf`, `/usr/share/tm-exclusions/default.conf`.
 2. `~/.config/tm_exclusions/custom.conf` — user-defined rules
 3. (optional) `$TM_EXCLUSIONS_EXTRA_CONF` — additional additive config file
@@ -72,6 +73,7 @@ The aggregated results are sorted lexically (`LC_ALL=C sort`) by the complete pa
 A temporary file (`kept_file`) tracks all paths that have been kept. This file is seeded with `CONF_PATHS` (static exclusions) at the start, so dynamic candidates falling under a static rule (e.g., `~/.npm/_npx/X/node_modules` under `~/.npm`) are also pruned. Each path that passes validation is appended to the kept-file before applying the exclusion, ensuring later matches in the same scan see it as already covered.
 
 **Helper functions**  
+
 - `path_under(descendant, ancestor)`: Returns 0 if `descendant` is the same as or under `ancestor`. Uses a quoted case pattern so paths with glob metacharacters (`*`, `[`, `?`) are matched literally.
 - `is_covered_by_kept(check, kept_file)`: Returns 0 if `check` is covered by any entry in the kept-paths file (i.e., if any kept path is a prefix of `check`).
 
@@ -120,6 +122,7 @@ Package-manager reinstalls often leave a sibling of a catalogued cache (e.g. `~/
 For the static pass, `apply_static_paths()` indexes the first category and rule context for each path once, then processes `CONF_PATHS` in order. Duplicate paths keep the first rule's metadata. Report lines record rule context events in processing order, and `generate_report()` counts them in first-seen order.
 
 Static, dynamic and discovered paths share `process_path()`. For each path:
+
 1. Reject keep-protected paths and ancestors; then check if the path exists on disk. If not, skip it.
 2. Check `tmutil isexcluded`: 0 = excluded, 1 = included, 2 = unknown/error. Unknown status is an error and never permits a mutation; excluded paths are recorded as already excluded.
 3. If not excluded, call `tmutil addexclusion` (or simulate in dry-run).
@@ -158,6 +161,7 @@ A background **sudo credential refresh** loop may start when a privileged path (
 ### Cleanup and Signal Traps
 
 The tool traps `EXIT`, `INT` (SIGINT), `TERM` (SIGTERM), and `HUP` (SIGHUP) via `cleanup()` and `on_signal()`:
+
 - **Temporary file tracking**: All temporary files (dynamic scanning, disk inspection, space journal) are created by `make_tmp_file` inside one private work directory (`mktemp -d`, created on first use by `ensure_tmp_dir`) held in `TMP_DIR` and removed on normal completion or when receiving an interruption signal (only the exact `tm_exc_work.XXXXXX` path returned by `mktemp -d`; a `TMPDIR` containing a control character such as a newline falls back to `/tmp`, and `TMPDIR` is resolved once to its physical path so a symbolic link retargeted meanwhile cannot strand the directory). Around that single `mktemp -d`, `INT`/`TERM`/`HUP` are switched atomically to a recorder (the `mktemp` child ignores them), then the normal handlers are restored and a recorded signal is replayed to them (cleanup, exit `128+n`): no signal is lost and none can leave a loose `tm_exc_*` entry in `TMPDIR` (covered by `tests/test_tmp_signal.sh`).
 - **Sudo keepalive**: The background `sudo -n -v` keepalive loop is automatically terminated on exit or signal to prevent orphan background processes.
 - **Signal propagation**: On trapped signals, cleanup executes and the signal is re-delivered to the process to preserve standard POSIX exit status.
@@ -229,6 +233,7 @@ unix-socket limit; a longer `TMPDIR` keeps the normal single-pane run instead):
   normal progress/status view. When the run ends it records the exit status,
   then keeps the summary on screen and waits for a keypress before closing the
   session (skipped when stdin is not a TTY or `TM_EXCLUSIONS_TMUX_NO_HOLD=1`).
+
 - **Bottom pane** — `tail -n +1 -f -- "$TM_EXCLUSIONS_TMUX_LOG"` over the run's
   debug log (`TMP_DIR/debug.log`). The inner run appends to that file as FD 5,
   so the pane shows a live trace: `log_info` lines plus one `trace_log` event
@@ -316,9 +321,11 @@ Events are emitted where the decision is made, not when the batch is flushed:
 
 - `process_path()` traces its final decision for each path, including a traced
   `KEEP`, `SKIP` (absent, not excluded, covered) and every `ERROR`.
+
 - `scan_dynamic_patterns()` traces the scan start (root, pattern count, prune
   zone count), each discovered match (`MATCH`), each prune decision (`PRUNE`),
   and the end counters.
+
 - `tm_add_exclusion()` / `tm_remove_exclusion()` trace the exact `tmutil`
   invocation (including `sudo … -p` and the simulated non-macOS case).
 
@@ -364,6 +371,7 @@ The next paragraph describes the journal and aggregation of the figure formerly 
 `generate_report()` computes the "space excluded" figure once (`excl_space_display()` → `SPACE_EXCL_DISP`) and hands it to both the report counters and the interactive banner `ui_summary()`, so they always show the same text. `process_path()` records each newly excluded path (apply, `--dry-run` and `--report-only`) through `excl_track_path()` as one `<normalized path><TAB><KiB, KiB! when partial, or empty>` line appended to a temporary file (`EXCL_FILE`, removed by the exit trap): the normalized path and size come from `path_size_column()` (`PATH_SIZE_NP`/`PATH_SIZE_KB`), nothing is concatenated in a shell variable (quadratic in Bash 3.2) and no `cd`, stat or cache lookup happens at that point; `du_track_path()` only normalizes each path once and appends it; `finalize_du_paths()` collapses duplicates and descendants in a single awk pass before the du summary is built. `excl_space_compute()` then aggregates in one pass without running `du`: awk builds `<ASCII-lowercased path>/<0x01><KiB>` keys, `LC_ALL=C sort` orders them (an ancestor sorts right before its descendants) and a second awk walks them with a stack of open ancestors (O(n log n); 6000 independent paths aggregate in well under a second on Bash 3.2). An entry is *measured* when its size is complete, *partial* when `du` exited non-zero but printed a size, and *unmeasured* when no size was read; a partial entry contributes its known KiB to the lower bound and also counts as one unmeasured path. Nesting only prevents double counting: a complete ancestor covers all its descendants; for a partial or unmeasured ancestor, the subtree counts once with the larger of the ancestor's own figure and the sum of its disjoint descendants' figures, so a partially readable 3M parent plus a readable 8M child shows `≥ 8.0M (partial, …)`, and `unknown` only when no figure at all was read. For duplicate folded paths, a complete figure is preferred to a partial one, then the largest figure. Ancestors are decided by path prefix with ASCII case folded (`Cache` / `cache/Child` on default case-insensitive APFS count once; a boundary is a `/`, so `foo` is not an ancestor of `foo-bar`); entries with the same folded path count once. Unreadable sizes (and names containing a newline, which the newline-delimited set cannot hold) are counted as unmeasured, partial sizes as both a known contribution and an unmeasured path: the figure becomes `≥ <total of the known, non-overlapping figures> (partial, …)` or `unknown` when no figure was read, never a false total. Labels: `MSG_UI_SPACE_EXCLUDED`, `MSG_UI_SPACE_SIMULATED` (`--dry-run`, with a "simulated" note), `MSG_UI_SPACE_NEEDED` (`--report-only`, unless `--dry-run` is also set: the simulated label is tested first); the figure is hidden in uninstall mode and with `TM_EXCLUSIONS_SKIP_DU=1`. The report file is written before the banner so the banner only advertises a file that exists. `format_size_kb()` promotes a value that would round to `1024.0` to the next unit (`1048575K` → `1.0G`). `--quiet` never prints the banner (`ui_summary()` also guards on it) and its stdout gains no line (it only benefits from the `format_size_kb` boundary fix): the new-this-run and blocked lines are stripped from the quiet stdout report and kept in the report file (the excluded-on-disk line stays). A `du` that exits non-zero but printed a size (unreadable children) is recorded with a `!` marker (`du_size_kb path mark`); per-path columns, the disk-usage section and the space figures all reuse that same recorded figure (#55, #147), the space figures as a lower bound. `DU_SIZES` lines split at the last tab, so tabs in paths are safe; names with a newline skip `du` (`-`) and count as unmeasured — decided by `size_path_unsafe()` (size computation only, never called by the keep/exclusion/uninstall guards; `normalize_path()` is untouched): raw name with a newline, or — when a symlink or `..` is in the path — a physical resolution (`cd -P && pwd -P` with an `x` sentinel) containing one — or failing: a link/`..` path whose resolution fails is unmeasured, never measured through the raw path — e.g. an alias to `small<LF>`, which `$(...)` would otherwise collapse onto the neighbouring `small`. Ordinary paths are decided with builtins only (no subshell, no `cd`); there is no memo — `process_path` decides once per processed path into `SIZE_UNSAFE_NOW`, so an alias redirected between two rules is re-decided. The excluded-paths list reuses the normalized path and size `path_size_column` already computed (no second normalization, no extra lookup), so the dry-run cost in `cd -P` resolutions equals master's. `format_size_kb value floor` truncates for the `≥` lower bound. In `--dry-run` no mutation (`addexclusion`/`removeexclusion`) is issued, but the read-only status lookup (`isexcluded`) still runs. The verification tip is a real, `printf %q`-quoted path (`EXCL_FIRST_PATH`, else `TIP_PATH`).
 
 Known limits of the space figure (#44), deliberately not hardened — it is a display value only: no exclusion, protection (`keep`) or uninstall decision reads it (it is computed in `generate_report()` and only printed in the banner and the report):
+
 - It is the sum of the sizes of the *tracked paths*, minus overlap by path prefix (ASCII case folded). It does **not** detect aliases or hard links between different paths: a link to a file and its target are two measurements (`du -sk` measures the link itself), and two hard links to one file listed as separate paths are summed twice. Non-ASCII case differences (é/É) are not folded, and the case folding assumes the default macOS volumes (case-insensitive): on a case-sensitive volume, two rules targeting two paths that differ only by case are counted as one (undercount).
 - In apply mode, a path that inherits an exclusion already set on its parent is not *newly excluded*, so the order of application can change the displayed lower bound.
 - It assumes a stable tree while the run lasts: moving, re-linking or redirecting directories or symbolic links between two rules can distort it (double counting or omission). A link retargeted during `addexclusion` keeps the size of its previous target, and a path deleted after being measured stays counted.
@@ -373,6 +381,7 @@ Known limits of the space figure (#44), deliberately not hardened — it is a di
 ## Report Generation
 
 After processing all paths, a human-readable report is saved; stdout receives a compact summary by default or the full plain report with `--verbose` / `--quiet`. The default file is `~/.config/tm_exclusions/last_report.txt`. The report includes:
+
 - Hostname, user, program version, timestamp, and mode
 - Counts: checked, newly excluded, already excluded, skipped, errors
 - **Inventory** (opt-in, #152: `--inventory` or `setting|inventory|true`; without it nothing is collected and the report has a one-line notice under the same heading): `/Applications` item count, installed `.app` bundles of `/Applications` and `~/Applications` (up to two levels deep, symbolic links followed, bundles not descended into; NUL-separated) with their `du -sh -H` size from one grouped `du` pass (`list_app_bundles()`, `build_apps_inventory()`; none found → localized notice), installed Homebrew casks and CLI formulae **listed by name** in blocks wrapped to the terminal width (report standard 80 otherwise, no trailing commas) when `brew` exists — a friendly notice is shown when it does not — plus PATH directory stats and a **CLI tools survey** of the PATH directories (`list_path_dirs()`, `list_dir_executables()`, `build_path_tools_inventory()`): standard system directories (`TM_EXCLUSIONS_SYSTEM_PATHS`, default `/bin:/sbin:/usr/bin:/usr/sbin`) are summarised by binary count, every other directory lists its executable names in wrapped blocks; empty/relative/missing/duplicate entries are ignored and each directory is read in one shell-glob pass (symbolic-link tools counted). The survey is also skipped by `--quiet`. **`TM_EXCLUSIONS_SKIP_INVENTORY=1`** still skips the block even when it is requested (`brew list` and `du` over apps can be slow).
@@ -419,6 +428,7 @@ Paths are **deduplicated** before `apply_extra_paths()` runs (after the pattern 
 ## Uninstall Behavior
 
 `--uninstall` reverses applied exclusions:
+
 - Iterates through the same static paths and dynamic patterns
 - For each, calls `tmutil removeexclusion` instead of `addexclusion`
 - Respects `--dry-run` and `--force`
@@ -449,6 +459,7 @@ are localized.
 Tests are shell-based smoke tests in `tests/smoke.bats-like.sh` using helpers from `tests/test_helpers.sh`.
 
 Tests validate:
+
 - CLI flags and exit codes
 - Help and version output
 - Dry-run and report-only modes
@@ -463,6 +474,7 @@ Smoke and safety tests inject fake `tmutil`, `brew` and `sudo` commands and use 
 ## Future Work (v2)
 
 Possible follow-ups:
+
 - **Watch mode**: detect new regenerable directories and re-apply
 - **Heavier inventory** (recursive scans, tool versions) — intentionally capped today for speed; the PATH survey lists top-level executables only
 
@@ -554,6 +566,7 @@ The `TM_EXCLUSIONS_EXTRA_CONF` loader requires the value to be **both a regular 
 ### Catalog invariants
 
 The smoke test suite (`tests/smoke.bats-like.sh`) guards these catalog invariants:
+
 - ≥ 100 active rules (path/pattern/prune lines).
 - The number of distinct `#@` category labels equals `EXPECTED_CATEGORY_COUNT` in the smoke test (a single constant that `scripts/add-category.sh` bumps).
 - Three section banners present (`# ── STATIC EXCLUSIONS (path) ──`, `# ── DYNAMIC SCAN PATTERNS (pattern) ──`, `# ── SCAN PRUNE ZONES (prune) ──`); the smoke test matches them by prefix.

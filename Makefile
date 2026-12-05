@@ -1,4 +1,4 @@
-.PHONY: setup check-hooks help test test-summary lint check-conf check-i18n check-site install uninstall check release tag version auto-patch
+.PHONY: setup check-hooks help test test-summary lint lint-workflows lint-docs check-links check-conf check-i18n check-site install uninstall check release tag version auto-patch
 
 SCRIPT = tm_exclusions.sh
 # Pinned test interpreter: /bin/bash (Bash 3.2 on macOS, which is what the
@@ -115,7 +115,7 @@ check-hooks: ## Verify that the local Git hooks are active; exit 1 if not
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | \
-		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
+		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 version: ## Print the current tm-exclusions version
 	@version="$$(sed -n 's/^readonly VERSION="\([^"]*\)"/\1/p' $(SCRIPT))"; \
@@ -234,6 +234,48 @@ lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 	@shellcheck -x -s bash docs/demo/setup-sandbox.sh
 	@shellcheck -x -s bash docs/demo/generate-social-preview.sh
 	@echo "ShellCheck passed."
+
+# Markdown files checked by markdownlint-cli2 (via .markdownlint-cli2.jsonc)
+# and by lychee (via lychee.toml). Globs are passed quoted so lychee expands them.
+MARKDOWN_LINK_INPUTS = README.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md AGENTS.md CLAUDE.md CHANGELOG.md '.github/**/*.md' 'docs/**/*.md'
+
+lint-workflows: ## Lint GitHub Actions workflows with actionlint
+	@if ! command -v actionlint >/dev/null 2>&1; then \
+	  echo "Error: actionlint is not installed." >&2; \
+	  echo "Install it with: brew install actionlint" >&2; \
+	  echo "Or see https://github.com/rhysd/actionlint#download" >&2; \
+	  exit 1; \
+	fi
+	@echo "Running actionlint..."
+	@actionlint
+	@echo "actionlint passed."
+
+lint-docs: ## Lint Markdown files with markdownlint-cli2
+	@if ! command -v markdownlint-cli2 >/dev/null 2>&1; then \
+	  echo "Error: markdownlint-cli2 is not installed." >&2; \
+	  echo "Install it with: brew install markdownlint-cli2" >&2; \
+	  echo "Or: npm install -g markdownlint-cli2@0.24.2" >&2; \
+	  echo "Or see https://github.com/DavidAnson/markdownlint-cli2#install" >&2; \
+	  exit 1; \
+	fi
+	@echo "Running markdownlint-cli2..."
+	@markdownlint-cli2
+	@echo "markdownlint-cli2 passed."
+
+check-links: ## Check Markdown links with lychee (network; not part of make check)
+	@if ! command -v lychee >/dev/null 2>&1; then \
+	  echo "Error: lychee is not installed." >&2; \
+	  echo "Install it with: brew install lychee" >&2; \
+	  echo "Or see https://github.com/lycheeverse/lychee#installation" >&2; \
+	  exit 1; \
+	fi
+	@if [ -z "$$GITHUB_TOKEN" ] && command -v gh >/dev/null 2>&1; then \
+	  GITHUB_TOKEN=$$(gh auth token 2>/dev/null) || true; \
+	  export GITHUB_TOKEN; \
+	fi
+	@echo "Checking Markdown links with lychee..."
+	@lychee --cache --max-cache-age 7d $(MARKDOWN_LINK_INPUTS)
+	@echo "lychee passed."
 
 install: setup ## Install tm-exclusions to PREFIX (Homebrew bin if writable, else /usr/local/bin)
 	@echo "Installing $(INSTALL_NAME) to $(PREFIX)..."

@@ -39,7 +39,7 @@ The sizes in the demo (about 4.4G excluded) come from allocated files in the
 sandbox, measured by the tool itself. The final `tmutil isexcluded` line is
 answered by the stub.
 
-# Regenerating the social preview
+## Regenerating the social preview
 
 `docs/assets/social-preview.png` is the 1280×640 image used as the GitHub
 social preview and as the Open Graph / Twitter image on the website. Rebuild

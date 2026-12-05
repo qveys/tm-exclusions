@@ -14,6 +14,8 @@ Title: emoji + Conventional Commits, e.g. "✨ feat(config): add Foo cache rule"
 <!-- How did you verify this? Tick what applies and add specifics. -->
 
 - [ ] `make lint` passes
+- [ ] `make lint-workflows` / `make lint-docs` pass when you have the tools (required in CI)
+- [ ] `make check-links` passes when the change touches documentation
 - [ ] `make test` passes (smoke tests, `--dry-run` only)
 - [ ] Tested manually on macOS (`tm-exclusions --dry-run`)
 - [ ] No new external runtime dependencies
