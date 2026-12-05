@@ -211,7 +211,7 @@ assert_file_lacks_regex "$OUT" '📊' "quiet prints no banner glyph"
 B_RULES="$B_HOME/rules"
 # shellcheck disable=SC2016
 printf 'path|$HOME/c/sz1023|a\npath|$HOME/c/sz1024|b\n' > "$B_RULES"
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329 # invoked indirectly via assert_exit_code
 cli_run() {
     local out="$1"
     shift
@@ -221,7 +221,7 @@ cli_run() {
         bash "$TM_EXCLUSIONS" "$@" > "$out" 2>&1
 }
 # stdout only (stderr carries a non-macOS notice on Linux runners).
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329 # invoked indirectly via assert_exit_code
 cli_stdout() {
     local out="$1"
     shift
