@@ -722,6 +722,47 @@ for operation in edit create; do
 done
 
 # ---------------------------------------------------------------------------
+# 10. Dispatch input validation — reject a bad tag before checkout uses it.
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- Dispatch tag validation (release.yml) ---"
+
+# The validate step must appear in the file before the checkout step that
+# uses inputs.tag as ref.
+_validate_line="$(grep -n "name: Validate dispatch tag" "$WORKFLOW" | head -1 | cut -d: -f1)"
+_checkout_line="$(grep -n "uses: actions/checkout@" "$WORKFLOW" | head -1 | cut -d: -f1)"
+assert_true "Validate dispatch tag is present in release.yml" \
+    test -n "$_validate_line"
+assert_true "Validate dispatch tag runs before checkout" \
+    test "$_validate_line" -lt "$_checkout_line"
+assert_true "the tag is passed through env, not inlined in run:" \
+    grep -q "INPUT_TAG: \${{ inputs.tag }}" "$WORKFLOW"
+
+awk '
+    /^      - name: Validate dispatch tag$/ { step = 1; next }
+    step && /^        run: \|$/ { body = 1; next }
+    body && /^      - / { exit }
+    body { sub(/^          /, ""); print }
+' "$WORKFLOW" > "$WORK/validate-tag.sh"
+assert_true "the validate-tag step can be extracted from release.yml" \
+    test -s "$WORK/validate-tag.sh"
+
+_run_validate() {
+    local tag="$1"
+    local rc=0
+    INPUT_TAG="$tag" bash -e "$WORK/validate-tag.sh" >/dev/null 2>&1 || rc=$?
+    printf '%s' "$rc"
+}
+
+assert_eq 0 "$(_run_validate v1.4.1)" "v1.4.1 is accepted"
+assert_eq 0 "$(_run_validate v10.20.30)" "v10.20.30 is accepted"
+assert_eq 1 "$(_run_validate 1.4.1)" "a tag without v is rejected"
+assert_eq 1 "$(_run_validate v1.4)" "an incomplete semver is rejected"
+assert_eq 1 "$(_run_validate 'v1.4.1-rc.1')" "a pre-release suffix is rejected"
+assert_eq 1 "$(_run_validate 'v1.4.1;echo pwned')" "a tag with a shell metacharacter is rejected"
+assert_eq 1 "$(_run_validate '')" "an empty tag is rejected"
+
+# ---------------------------------------------------------------------------
 # 10. Signed release commit — `make release` publishes a signed commit
 #
 # GitHub rejects unsigned commits on the protected branches, and the release

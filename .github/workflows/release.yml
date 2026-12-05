@@ -27,6 +27,18 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Reject a hand-typed tag before checkout uses it as ref (OSPS-BR-01.04).
+      # The value is only read from env, never interpolated into the shell script.
+      - name: Validate dispatch tag
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if ! printf '%s' "$INPUT_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::tag must match vX.Y.Z (for example v1.4.1)"
+            exit 1
+          fi
+
       - name: Generate Housekeeper App Token
         id: app-token
         if: ${{ env.HAS_APP_KEY != '' }}

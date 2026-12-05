@@ -33,6 +33,23 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Validate hand-typed dispatch inputs before they are used (OSPS-BR-01.04).
+      # Values are only read from env, never interpolated into the shell script.
+      - name: Validate dispatch inputs
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          AUTO_PATCH_THRESHOLD: ${{ inputs.threshold }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if ! printf '%s' "$AUTO_PATCH_THRESHOLD" | grep -Eq '^[1-9][0-9]*$'; then
+            echo "::error::threshold must be a positive integer"
+            exit 1
+          fi
+          if [ "$DRY_RUN" != "true" ] && [ "$DRY_RUN" != "false" ]; then
+            echo "::error::dry_run must be true or false"
+            exit 1
+          fi
+
       - name: Generate Housekeeper App Token
         id: app-token
         if: ${{ env.HAS_APP_KEY != '' }}
