@@ -36,7 +36,7 @@ Skip it for one commit with `git commit --no-verify`. There is no one-line perma
 
 ## Optional documentation and workflow checks
 
-These are **not** part of `make check`, so a contributor without the tools can still run the full local gate. CI runs them after installing pinned binaries. If you have the tools, run them before a documentation or workflow change:
+These are **not** part of `make check`, so a contributor without the tools can still run the full local gate. CI runs them after installing pinned binaries: actionlint and markdownlint in [`.github/workflows/lint.yml`](.github/workflows/lint.yml), and lychee in [`.github/workflows/links.yml`](.github/workflows/links.yml). If you have the tools, run them before a documentation or workflow change:
 
 ```bash
 make lint-workflows   # actionlint — brew install actionlint
@@ -101,7 +101,7 @@ git config --global tag.gpgsign true
 1. Fork and branch from `master` (`feat/<topic>`, `fix/<topic>`, `chore/<topic>`).
 2. Run `make check` before pushing.
 3. Open the PR against `master`. The PR template walks you through the checklist.
-4. CI must be green: ShellCheck, smoke tests, actionlint, markdownlint, dependency review, and label/title normalization. The lychee link check runs on pull requests that touch documentation (and once a week on `master`).
+4. CI must be green: ShellCheck and smoke tests ([`ci.yml`](.github/workflows/ci.yml)), actionlint and markdownlint ([`lint.yml`](.github/workflows/lint.yml)), dependency review, and label/title normalization. The lychee link check ([`links.yml`](.github/workflows/links.yml)) runs on pull requests that touch documentation (and once a week on `master`).
 5. Squash merges only.
 
 ## Releasing (maintainer)

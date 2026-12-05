@@ -54,7 +54,7 @@ All notable changes to this project will be documented in this file.
 
 ### CI and automation
 
-- **actionlint, markdownlint-cli2 and lychee** now run in CI (`make lint-workflows`, `make lint-docs`, `make check-links`). The first two run on every pull request; the link check runs when documentation changes, and once a week on `master`. They are not part of `make check`.
+- **actionlint, markdownlint-cli2 and lychee** now run in CI (`make lint-workflows`, `make lint-docs`, `make check-links`). actionlint and markdownlint live in `.github/workflows/lint.yml` and run on every pull request; the link check lives in `.github/workflows/links.yml`, runs when documentation changes, and once a week on `master`. They are not part of `make check`.
 
 ## v1.4.1
 
