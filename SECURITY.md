@@ -169,12 +169,33 @@ gh attestation verify SHA256SUMS \
   --source-ref refs/tags/vX.Y.Z
 ```
 
-To verify against the Sigstore bundle attached to the release, instead of the attestations API (useful if you are not logged in to `gh`), add the same `--source-ref` for the case above:
+To verify against the Sigstore bundle attached to the release, instead of the attestations API (useful if you are not logged in to `gh`), add the same `--source-ref` for the case above. The workflow attests the archive and `SHA256SUMS` together and uploads a single bundle named `tm-exclusions-vX.Y.Z.tar.gz.intoto.jsonl`; use that file for both subjects.
+
+`gh release download` works on this public repository without a login since [GitHub CLI 2.96.0](https://github.com/cli/cli/releases/tag/v2.96.0). On an earlier `gh`, download the assets with `curl` instead:
+
+```bash
+base=https://github.com/qveys/tm-exclusions/releases/download/vX.Y.Z
+curl -fsSL -O "$base/tm-exclusions-vX.Y.Z.tar.gz"
+curl -fsSL -O "$base/SHA256SUMS"
+curl -fsSL -O "$base/tm-exclusions-vX.Y.Z.tar.gz.intoto.jsonl"
+```
+
+With GitHub CLI 2.96.0 or later (or when you are already logged in):
 
 ```bash
 gh release download vX.Y.Z -R qveys/tm-exclusions \
   --pattern 'tm-exclusions-vX.Y.Z.tar.gz.intoto.jsonl'
+```
+
+Then verify both subjects against that same bundle:
+
+```bash
 gh attestation verify tm-exclusions-vX.Y.Z.tar.gz \
+  -R qveys/tm-exclusions \
+  --signer-workflow qveys/tm-exclusions/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z \
+  --bundle tm-exclusions-vX.Y.Z.tar.gz.intoto.jsonl
+gh attestation verify SHA256SUMS \
   -R qveys/tm-exclusions \
   --signer-workflow qveys/tm-exclusions/.github/workflows/release.yml \
   --source-ref refs/tags/vX.Y.Z \

@@ -585,6 +585,17 @@ else
     printf "%b  FAIL%b release.yml skips a tap update when the tag is older\n" "$RED" "$NC"
 fi
 
+TESTS_RUN=$((TESTS_RUN + 1))
+_skip_line="$(grep -n "Skipping tap update" "$WORKFLOW" | head -1 | cut -d: -f1)"
+_formula_line="$(grep -n "test -f Formula/tm-exclusions.rb" "$WORKFLOW" | head -1 | cut -d: -f1)"
+if [[ -n "$_skip_line" && -n "$_formula_line" && "$_skip_line" -lt "$_formula_line" ]]; then
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+    printf "%b  PASS%b the repo formula is checked only after the tap version skip\n" "$GREEN" "$NC"
+else
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+    printf "%b  FAIL%b the repo formula is checked only after the tap version skip (skip=%s formula=%s)\n" "$RED" "$NC" "$_skip_line" "$_formula_line"
+fi
+
 # ---------------------------------------------------------------------------
 # 7. Regression — full copy + patch sequence end-to-end
 # ---------------------------------------------------------------------------
@@ -789,7 +800,7 @@ for operation in edit create; do
             expected+=(--draft)
         fi
         expected+=(--title "tm-exclusions v1.2.3")
-        if [[ "$notes" = true ]]; then
+        if [[ "$operation" = create && "$notes" = true ]]; then
             expected+=(--notes-file release_notes.md)
         elif [[ "$operation" = create ]]; then
             expected+=(--generate-notes)

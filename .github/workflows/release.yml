@@ -113,7 +113,8 @@ jobs:
           # An already-published tag (workflow_dispatch re-sync) is only edited.
           if [ "$HAS_NOTES" = "true" ]; then
             if gh release view "$TAG" >/dev/null 2>&1; then
-              gh release edit "$TAG" --title "tm-exclusions $TAG" --notes-file release_notes.md
+              # Keep existing notes on a backfill; only set notes when creating.
+              gh release edit "$TAG" --title "tm-exclusions $TAG"
             else
               gh release create "$TAG" --draft --title "tm-exclusions $TAG" --notes-file release_notes.md
             fi
@@ -202,8 +203,8 @@ jobs:
             exit 1
           fi
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/qveys/homebrew-tools.git" tap
-          test -f Formula/tm-exclusions.rb || { echo "ERROR: Formula/tm-exclusions.rb missing in this repo"; exit 1; }
-          # Do not roll the tap back when backfilling attested assets on an older tag.
+          # Do not roll the tap back when backfilling attested assets on an older tag
+          # (including tags such as v1.0.0 that have no Formula/ in this repo).
           current="$(sed -n 's/^  version "\(.*\)"/\1/p' tap/Formula/tm-exclusions.rb | head -n1)"
           if [ -n "$current" ]; then
             newest="$(printf '%s\n' "$current" "$VERSION" | sort -V | tail -n1)"
@@ -212,6 +213,7 @@ jobs:
               exit 0
             fi
           fi
+          test -f Formula/tm-exclusions.rb || { echo "ERROR: Formula/tm-exclusions.rb missing in this repo"; exit 1; }
           # Fully sync the formula from this repo so the install stanza never drifts from
           # what the released tarball actually ships (see docs/PACKAGING.md).
           install -m 644 Formula/tm-exclusions.rb tap/Formula/tm-exclusions.rb
