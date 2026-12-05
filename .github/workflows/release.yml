@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: [self-hosted, linux, hostinger]
+    runs-on: ubuntu-latest
     steps:
       - name: Generate Housekeeper App Token
         id: app-token
