@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to re-sync to the tap and refresh attested assets (e.g. v1.2.0)"
+        description: "Existing release tag to refresh attested assets (e.g. v1.2.0). The tap is updated only if this tag is current or newer."
         required: true
         type: string
 
@@ -134,8 +134,10 @@ jobs:
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
+          set -euo pipefail
           ARCHIVE="tm-exclusions-${TAG}.tar.gz"
           # gzip -n omits the timestamp so the archive is reproducible.
+          # pipefail (also the Ubuntu runner default) fails the step if git archive errors.
           git archive --format=tar --prefix="tm-exclusions-${TAG}/" HEAD \
             | gzip -n > "$ARCHIVE"
           # sha256sum is on the Ubuntu runner; shasum is what macOS provides
@@ -201,6 +203,15 @@ jobs:
           fi
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/qveys/homebrew-tools.git" tap
           test -f Formula/tm-exclusions.rb || { echo "ERROR: Formula/tm-exclusions.rb missing in this repo"; exit 1; }
+          # Do not roll the tap back when backfilling attested assets on an older tag.
+          current="$(sed -n 's/^  version "\(.*\)"/\1/p' tap/Formula/tm-exclusions.rb | head -n1)"
+          if [ -n "$current" ]; then
+            newest="$(printf '%s\n' "$current" "$VERSION" | sort -V | tail -n1)"
+            if [ "$VERSION" != "$newest" ]; then
+              echo "Skipping tap update: ${TAG} is older than the formula already on the tap (v${current})."
+              exit 0
+            fi
+          fi
           # Fully sync the formula from this repo so the install stanza never drifts from
           # what the released tarball actually ships (see docs/PACKAGING.md).
           install -m 644 Formula/tm-exclusions.rb tap/Formula/tm-exclusions.rb

@@ -529,6 +529,62 @@ else
     printf "%b  FAIL%b release.yml has no PAT fallback and no continue-on-error on the tap token step\n" "$RED" "$NC"
 fi
 
+# A backfill of an older tag must not roll the Homebrew formula backwards.
+cat > "$WORK/skip-older.sh" <<'SKIP'
+current="$(sed -n 's/^  version "\(.*\)"/\1/p' "$1" | head -n1)"
+if [ -n "$current" ]; then
+    newest="$(printf '%s\n' "$current" "$VERSION" | sort -V | tail -n1)"
+    if [ "$VERSION" != "$newest" ]; then
+        echo "Skipping tap update: ${TAG} is older than the formula already on the tap (v${current})."
+        exit 0
+    fi
+fi
+echo "would update"
+SKIP
+printf '%s\n' '  version "1.4.1"' > "$WORK/tap-version.rb"
+
+TESTS_RUN=$((TESTS_RUN + 1))
+_rc_old=0
+_out_old="$(TAG=v1.3.0 VERSION=1.3.0 bash "$WORK/skip-older.sh" "$WORK/tap-version.rb")" || _rc_old=$?
+if [[ "$_rc_old" -eq 0 ]] && grep -q "Skipping tap update: v1.3.0" <<<"$_out_old" && ! grep -q "would update" <<<"$_out_old"; then
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+    printf "%b  PASS%b An older tag skips the tap update\n" "$GREEN" "$NC"
+else
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+    printf "%b  FAIL%b An older tag skips the tap update (rc=%d output: '%s')\n" "$RED" "$NC" "$_rc_old" "$_out_old"
+fi
+
+TESTS_RUN=$((TESTS_RUN + 1))
+_rc_cur=0
+_out_cur="$(TAG=v1.4.1 VERSION=1.4.1 bash "$WORK/skip-older.sh" "$WORK/tap-version.rb")" || _rc_cur=$?
+if [[ "$_rc_cur" -eq 0 ]] && grep -q "would update" <<<"$_out_cur"; then
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+    printf "%b  PASS%b The current tag still updates the tap\n" "$GREEN" "$NC"
+else
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+    printf "%b  FAIL%b The current tag still updates the tap (rc=%d output: '%s')\n" "$RED" "$NC" "$_rc_cur" "$_out_cur"
+fi
+
+TESTS_RUN=$((TESTS_RUN + 1))
+_rc_new=0
+_out_new="$(TAG=v1.5.0 VERSION=1.5.0 bash "$WORK/skip-older.sh" "$WORK/tap-version.rb")" || _rc_new=$?
+if [[ "$_rc_new" -eq 0 ]] && grep -q "would update" <<<"$_out_new"; then
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+    printf "%b  PASS%b A newer tag still updates the tap\n" "$GREEN" "$NC"
+else
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+    printf "%b  FAIL%b A newer tag still updates the tap (rc=%d output: '%s')\n" "$RED" "$NC" "$_rc_new" "$_out_new"
+fi
+
+TESTS_RUN=$((TESTS_RUN + 1))
+if grep -q "Skipping tap update" "$WORKFLOW" && grep -q "sort -V" "$WORKFLOW"; then
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+    printf "%b  PASS%b release.yml skips a tap update when the tag is older\n" "$GREEN" "$NC"
+else
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+    printf "%b  FAIL%b release.yml skips a tap update when the tag is older\n" "$RED" "$NC"
+fi
+
 # ---------------------------------------------------------------------------
 # 7. Regression — full copy + patch sequence end-to-end
 # ---------------------------------------------------------------------------
@@ -861,8 +917,13 @@ assert_true "the Sigstore bundle is uploaded as *.intoto.jsonl" \
     grep -qF 'BUNDLE_ASSET="${ARCHIVE}.intoto.jsonl"' "$WORKFLOW"
 assert_true "new releases are created as drafts" \
     grep -qF -- '--draft --title' "$WORKFLOW"
+# shellcheck disable=SC2016
 assert_true "the release is published only after the attested assets are uploaded" \
-    grep -qF -- '--draft=false' "$WORKFLOW"
+    bash -c 'awk "
+        /^          gh release upload / { upload = NR }
+        /^          gh release edit .*--draft=false/ { publish = NR }
+        END { exit !(upload && publish > upload) }
+    " "$1"' _ "$WORKFLOW"
 
 awk '
     /^      - name: Build signed release assets$/ { step = 1; next }
@@ -872,6 +933,8 @@ awk '
 ' "$WORKFLOW" > "$WORK/build-assets.sh"
 assert_true "the build-assets step can be extracted from release.yml" \
     test -s "$WORK/build-assets.sh"
+assert_true "the build-assets step enables pipefail before git archive" \
+    grep -q "set -euo pipefail" "$WORK/build-assets.sh"
 
 _assets_out="${WORK}/assets-output"
 : > "$_assets_out"

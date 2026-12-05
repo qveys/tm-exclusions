@@ -105,12 +105,27 @@ Expected output (the file name matches the tag you downloaded):
 tm-exclusions-vX.Y.Z.tar.gz: OK
 ```
 
+Confirm the archive is that version, not an older attested tarball renamed to the same file name:
+
+```bash
+tar -xOf tm-exclusions-vX.Y.Z.tar.gz tm-exclusions-vX.Y.Z/tm_exclusions.sh   | sed -n 's/^readonly VERSION="\([^"]*\)"/\1/p'
+```
+
+Expected output:
+
+```text
+X.Y.Z
+```
+
 ### Check the provenance and the signer identity
 
-Use GitHub CLI 2.102 or later (`gh attestation verify`). Pass `--signer-workflow` so verification accepts only attestations minted by this project's release workflow, not by any other workflow in the repository:
+Use GitHub CLI 2.102 or later (`gh attestation verify`). Pass `--signer-workflow` so verification accepts only attestations minted by this project's release workflow, not by any other workflow in the repository. Verify both the archive and `SHA256SUMS` (a replaced sums file would not have a valid attestation):
 
 ```bash
 gh attestation verify tm-exclusions-vX.Y.Z.tar.gz \
+  -R qveys/tm-exclusions \
+  --signer-workflow qveys/tm-exclusions/.github/workflows/release.yml
+gh attestation verify SHA256SUMS \
   -R qveys/tm-exclusions \
   --signer-workflow qveys/tm-exclusions/.github/workflows/release.yml
 ```
@@ -134,16 +149,27 @@ The following policy criteria will be enforced:
 The following 1 attestation matched the policy criteria
 ```
 
-The digest must match the SHA-256 in `SHA256SUMS`. The expected signer identity is the workflow `.github/workflows/release.yml` at the tagged ref `refs/tags/vX.Y.Z` (for example `refs/tags/v1.4.2`). To also pin that git ref:
+The digest must match the SHA-256 in `SHA256SUMS`. The expected signer identity is the workflow `.github/workflows/release.yml`.
+
+Pin the git ref that **triggered** the workflow — this is not always the tag:
+
+- For a release published by pushing the tag, add `--source-ref refs/tags/vX.Y.Z` (for example `refs/tags/v1.4.2`).
+- For assets refreshed with **Actions → Release → Run workflow**, the attestation records the branch you launched from (usually `refs/heads/master`), even though the job checks out the tag. Use `--source-ref refs/heads/master` (or that branch). Do not pass `--source-ref refs/tags/vX.Y.Z` in that case: a genuine archive would fail. Identify the tag from the `VERSION` file in the archive and from the checksum file name, not from the source ref.
+
+Example for a tag-push release:
 
 ```bash
 gh attestation verify tm-exclusions-vX.Y.Z.tar.gz \
   -R qveys/tm-exclusions \
   --signer-workflow qveys/tm-exclusions/.github/workflows/release.yml \
   --source-ref refs/tags/vX.Y.Z
+gh attestation verify SHA256SUMS \
+  -R qveys/tm-exclusions \
+  --signer-workflow qveys/tm-exclusions/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z
 ```
 
-To verify against the Sigstore bundle attached to the release, instead of the attestations API (useful if you are not logged in to `gh`):
+To verify against the Sigstore bundle attached to the release, instead of the attestations API (useful if you are not logged in to `gh`), add the same `--source-ref` for the case above:
 
 ```bash
 gh release download vX.Y.Z -R qveys/tm-exclusions \
@@ -151,6 +177,7 @@ gh release download vX.Y.Z -R qveys/tm-exclusions \
 gh attestation verify tm-exclusions-vX.Y.Z.tar.gz \
   -R qveys/tm-exclusions \
   --signer-workflow qveys/tm-exclusions/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z \
   --bundle tm-exclusions-vX.Y.Z.tar.gz.intoto.jsonl
 ```
 
