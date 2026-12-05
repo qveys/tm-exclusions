@@ -6,8 +6,8 @@
 # Run: bash tests/test_add_category.sh
 
 # Config targets are literal "$HOME/..." strings, never meant to expand;
-# `unchanged` is only called indirectly through assert_true.
-# shellcheck disable=SC2016,SC2088,SC2329
+# helpers such as unchanged are only called indirectly through assert_true.
+# shellcheck disable=SC2016,SC2088,SC2317,SC2329 # invoked indirectly via assert_true
 
 set -euo pipefail
 

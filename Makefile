@@ -190,7 +190,7 @@ lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 	  echo "Or see https://github.com/koalaman/shellcheck#installing" >&2; \
 	  exit 1; \
 	fi
-	@echo "Running ShellCheck..."
+	@echo "Running ShellCheck $$(shellcheck --version | awk '/^version:/{print $$2}')..."
 	@shellcheck -x -s bash $(SCRIPT)
 	@shellcheck -x -s bash tests/test_helpers.sh
 	@shellcheck -x -s bash tests/test_safety.sh

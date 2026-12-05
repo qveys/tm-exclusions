@@ -154,8 +154,8 @@ list_lines() {
 du_arg_count() { tr -cd '\0' < "$DU_ARGS" | wc -c | tr -d '[:space:]'; }
 
 # True when the fake du received exactly this path as one argument (called
-# through assert_true, which shellcheck cannot follow).
-# shellcheck disable=SC2329
+# through assert_true, which ShellCheck cannot follow).
+# shellcheck disable=SC2317,SC2329 # invoked indirectly via assert_true
 du_got_arg() {
     local want="$1" a
     while IFS= read -r -d '' a; do

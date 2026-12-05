@@ -22,13 +22,28 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Always install a pinned official binary. The runner may already have
+      # some other ShellCheck on PATH (today 0.11.x); skipping the install let
+      # local `make lint` (e.g. apt 0.10.0) and CI drift apart.
       - name: Install ShellCheck
+        env:
+          SHELLCHECK_VERSION: "0.11.0"
         run: |
-          if ! command -v shellcheck >/dev/null 2>&1; then
-            sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a --force-confdef --force-confold
-            sudo apt-get update
-            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y shellcheck
+          case "$(uname -m)" in
+            x86_64|amd64) arch=x86_64 ;;
+            aarch64|arm64) arch=aarch64 ;;
+            *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+          if ! command -v xz >/dev/null 2>&1; then
+            sudo DEBIAN_FRONTEND=noninteractive apt-get update
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y xz-utils
           fi
+          dest="${RUNNER_TEMP}/shellcheck-v${SHELLCHECK_VERSION}"
+          mkdir -p "$dest"
+          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.${arch}.tar.xz" \
+            | tar -xJ -C "$dest" --strip-components=1
+          echo "$dest" >> "$GITHUB_PATH"
+          "$dest/shellcheck" --version
 
       - name: Run ShellCheck
         run: make lint

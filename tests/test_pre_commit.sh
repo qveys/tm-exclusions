@@ -114,16 +114,16 @@ run_hook() {
 }
 
 # Predicates below are invoked indirectly through assert_true.
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329 # invoked indirectly via assert_true
 out_has() {
     case "$HOOK_OUT" in *"$1"*) return 0 ;; esac
     return 1
 }
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329 # invoked indirectly via assert_true
 sc_called() { # sc_called <dialect> <file>: shellcheck was run on <file> with -x -s <dialect>
     grep -Eq -- "^ARGS: -x -s $1 -P SCRIPTDIR -P .* -- $2\$" "$STUB_LOG"
 }
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329 # invoked indirectly via assert_true
 log_has() { grep -Fq -- "$1" "$STUB_LOG"; }
 
 # Create a repo with the hook, check-conf and two locale files committed.
@@ -433,7 +433,7 @@ run_make() {
     shift
     MK_ERR="$(cd "$repo" && PATH="$ORIG_PATH" make "$@" 2>&1 >/dev/null)" || true
 }
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329 # invoked indirectly via assert_true
 mk_err_has() {
     case "$MK_ERR" in *"$1"*) return 0 ;; esac
     return 1

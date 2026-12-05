@@ -76,7 +76,9 @@ SH_FILES=()
 LOCALE_FILES=()
 CONF_FILES=()
 while IFS= read -r -d '' f; do
-  [ -f "$IDX/$f" ] && [ ! -L "$IDX/$f" ] || continue
+  if [ ! -f "$IDX/$f" ] || [ -L "$IDX/$f" ]; then
+    continue
+  fi
   classify "$f"
   case "$KIND" in
     locale) LOCALE_FILES+=("$f") ;;
