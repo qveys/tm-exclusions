@@ -31,3 +31,22 @@ updates:
       - "⏱️ Effort: Small"
       - "🔥 Priority: Low"
 
+  - package-ecosystem: "npm"
+    directory: "/.github/tools/markdownlint"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Europe/Paris"
+    target-branch: "master"
+    open-pull-requests-limit: 5
+    commit-message:
+      # Must match EMOJI + type for commit-lint (CC_PATTERN in .githooks/commit-format.sh).
+      prefix: "🤖 ci"
+      include: "scope"
+    labels:
+      - "📦 Type: Dependency"
+      - "🧩 Area: CI"
+      - "🤖 Source: Dependabot"
+      - "⏱️ Effort: Small"
+      - "🔥 Priority: Low"

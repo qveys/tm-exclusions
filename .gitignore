@@ -39,3 +39,6 @@ graphify-out/
 
 # lychee link-check cache (make check-links / CI)
 .lycheecache
+
+# npm install trees (CI tooling under .github/tools/)
+node_modules/

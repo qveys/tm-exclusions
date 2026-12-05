@@ -28,10 +28,12 @@ jobs:
       - name: Install ShellCheck
         env:
           SHELLCHECK_VERSION: "0.11.0"
+          SHELLCHECK_SHA256_X86_64: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
+          SHELLCHECK_SHA256_AARCH64: "12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588"
         run: |
           case "$(uname -m)" in
-            x86_64|amd64) arch=x86_64 ;;
-            aarch64|arm64) arch=aarch64 ;;
+            x86_64|amd64) arch=x86_64; sha="$SHELLCHECK_SHA256_X86_64" ;;
+            aarch64|arm64) arch=aarch64; sha="$SHELLCHECK_SHA256_AARCH64" ;;
             *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
           esac
           if ! command -v xz >/dev/null 2>&1; then
@@ -40,8 +42,11 @@ jobs:
           fi
           dest="${RUNNER_TEMP}/shellcheck-v${SHELLCHECK_VERSION}"
           mkdir -p "$dest"
+          archive="$dest/shellcheck.tar.xz"
           curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.${arch}.tar.xz" \
-            | tar -xJ -C "$dest" --strip-components=1
+            -o "$archive"
+          echo "${sha}  ${archive}" | sha256sum -c
+          tar -xJ -C "$dest" --strip-components=1 -f "$archive"
           echo "$dest" >> "$GITHUB_PATH"
           "$dest/shellcheck" --version
 

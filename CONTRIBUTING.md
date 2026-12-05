@@ -36,7 +36,7 @@ Skip it for one commit with `git commit --no-verify`. There is no one-line perma
 
 ## Optional documentation and workflow checks
 
-These are **not** part of `make check`, so a contributor without the tools can still run the full local gate. CI runs them after installing pinned binaries: actionlint and markdownlint in [`.github/workflows/lint.yml`](.github/workflows/lint.yml), and lychee in [`.github/workflows/links.yml`](.github/workflows/links.yml). If you have the tools, run them before a documentation or workflow change:
+These are **not** part of `make check`, so a contributor without the tools can still run the full local gate. CI runs them after installing pinned binaries: actionlint and markdownlint in [`.github/workflows/lint.yml`](.github/workflows/lint.yml) (markdownlint-cli2 via `npm ci` and the lockfile in [`.github/tools/markdownlint`](.github/tools/markdownlint)), and lychee in [`.github/workflows/links.yml`](.github/workflows/links.yml). If you have the tools, run them before a documentation or workflow change:
 
 ```bash
 make lint-workflows   # actionlint — brew install actionlint

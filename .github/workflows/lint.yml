@@ -52,15 +52,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Prefer a runner-provided Node 22+ (markdownlint-cli2 0.24.2 requires it);
-      # otherwise install a pinned official Node binary, then a pinned markdownlint-cli2.
+      # Prefer a runner-provided Node 22+ (markdownlint-cli2 requires it);
+      # otherwise install a pinned official Node binary. markdownlint-cli2
+      # itself is installed from the lockfile in .github/tools/markdownlint.
       - name: Install markdownlint-cli2
         env:
           NODE_VERSION: "22.23.5"
           NODE_SHA256_X64: "cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8"
           NODE_SHA256_ARM64: "2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09"
-          MARKDOWNLINT_CLI2_VERSION: "0.24.2"
-          MARKDOWNLINT_CLI2_SHA1: "2f9dd97a17fd693e86eb1d3894239e27d0731a96"
         run: |
           need_node=1
           if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
@@ -85,13 +84,8 @@ jobs:
             echo "$dest/bin" >> "$GITHUB_PATH"
             export PATH="$dest/bin:$PATH"
           fi
-          prefix="${RUNNER_TEMP}/markdownlint-cli2"
-          mkdir -p "$prefix"
-          tarball="$prefix/markdownlint-cli2-${MARKDOWNLINT_CLI2_VERSION}.tgz"
-          curl -fsSL "https://registry.npmjs.org/markdownlint-cli2/-/markdownlint-cli2-${MARKDOWNLINT_CLI2_VERSION}.tgz" \
-            -o "$tarball"
-          echo "${MARKDOWNLINT_CLI2_SHA1}  ${tarball}" | sha1sum -c
-          npm install --ignore-scripts --prefix "$prefix" "$tarball"
+          prefix="${GITHUB_WORKSPACE}/.github/tools/markdownlint"
+          npm ci --ignore-scripts --prefix "$prefix"
           echo "$prefix/node_modules/.bin" >> "$GITHUB_PATH"
           "$prefix/node_modules/.bin/markdownlint-cli2" --version
 

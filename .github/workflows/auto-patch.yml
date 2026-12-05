@@ -25,12 +25,13 @@ concurrency:
   group: auto-patch
   cancel-in-progress: false
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   check-auto-patch:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Generate Housekeeper App Token
         id: app-token
