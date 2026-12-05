@@ -108,18 +108,21 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
           HAS_NOTES: ${{ steps.notes.outputs.has_notes }}
         run: |
+          # New releases stay drafts until the attested assets have been
+          # uploaded, so a signing failure never publishes an unsigned release.
+          # An already-published tag (workflow_dispatch re-sync) is only edited.
           if [ "$HAS_NOTES" = "true" ]; then
             if gh release view "$TAG" >/dev/null 2>&1; then
               gh release edit "$TAG" --title "tm-exclusions $TAG" --notes-file release_notes.md
             else
-              gh release create "$TAG" --title "tm-exclusions $TAG" --notes-file release_notes.md
+              gh release create "$TAG" --draft --title "tm-exclusions $TAG" --notes-file release_notes.md
             fi
           else
             if gh release view "$TAG" >/dev/null 2>&1; then
               # Keep the published notes when the changelog has no new entry.
               gh release edit "$TAG" --title "tm-exclusions $TAG"
             else
-              gh release create "$TAG" --title "tm-exclusions $TAG" --generate-notes
+              gh release create "$TAG" --draft --title "tm-exclusions $TAG" --generate-notes
             fi
           fi
 
@@ -135,7 +138,13 @@ jobs:
           # gzip -n omits the timestamp so the archive is reproducible.
           git archive --format=tar --prefix="tm-exclusions-${TAG}/" HEAD \
             | gzip -n > "$ARCHIVE"
-          sha256sum "$ARCHIVE" > SHA256SUMS
+          # sha256sum is on the Ubuntu runner; shasum is what macOS provides
+          # when this step is extracted and run by the test suite.
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$ARCHIVE" > SHA256SUMS
+          else
+            shasum -a 256 "$ARCHIVE" > SHA256SUMS
+          fi
           echo "archive=$ARCHIVE" >> "$GITHUB_OUTPUT"
 
       - name: Attest build provenance
@@ -156,6 +165,13 @@ jobs:
           BUNDLE_ASSET="${ARCHIVE}.intoto.jsonl"
           cp "$BUNDLE" "$BUNDLE_ASSET"
           gh release upload "$TAG" "$ARCHIVE" SHA256SUMS "$BUNDLE_ASSET" --clobber
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          gh release edit "$TAG" --draft=false
 
       - name: Compute tarball SHA256
         id: sha256

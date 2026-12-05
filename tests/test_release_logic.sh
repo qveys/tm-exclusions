@@ -728,7 +728,11 @@ for operation in edit create; do
     for notes in true false; do
         view_status=0
         [[ "$operation" = edit ]] || view_status=1
-        expected=(release "$operation" v1.2.3 --title "tm-exclusions v1.2.3")
+        expected=(release "$operation" v1.2.3)
+        if [[ "$operation" = create ]]; then
+            expected+=(--draft)
+        fi
+        expected+=(--title "tm-exclusions v1.2.3")
         if [[ "$notes" = true ]]; then
             expected+=(--notes-file release_notes.md)
         elif [[ "$operation" = create ]]; then
@@ -855,6 +859,10 @@ assert_true "Homebrew SHA256 is still computed from archive/refs/tags" \
 # shellcheck disable=SC2016
 assert_true "the Sigstore bundle is uploaded as *.intoto.jsonl" \
     grep -qF 'BUNDLE_ASSET="${ARCHIVE}.intoto.jsonl"' "$WORKFLOW"
+assert_true "new releases are created as drafts" \
+    grep -qF -- '--draft --title' "$WORKFLOW"
+assert_true "the release is published only after the attested assets are uploaded" \
+    grep -qF -- '--draft=false' "$WORKFLOW"
 
 awk '
     /^      - name: Build signed release assets$/ { step = 1; next }
@@ -869,12 +877,21 @@ _assets_out="${WORK}/assets-output"
 : > "$_assets_out"
 _assets_dir="${WORK}/assets-run"
 mkdir -p "$_assets_dir"
-# Run the extracted script from a temp dir, with GIT_DIR pointing at this
-# checkout, so git archive sees the real tree without dirtying it.
+# Build an isolated git fixture so this test does not depend on a .git
+# directory in the tree under test (add-category.sh runs make check on a
+# source-only copy, and linked worktrees have a .git file, not a directory).
+_fixture="${WORK}/archive-fixture"
+mkdir -p "$_fixture"
+printf '%s\n' '#!/bin/bash' 'echo tm-exclusions' > "$_fixture/tm_exclusions.sh"
+git -C "$_fixture" init -q
+git -C "$_fixture" config user.name "tm-exclusions-test"
+git -C "$_fixture" config user.email "test@example.com"
+git -C "$_fixture" add tm_exclusions.sh
+git -C "$_fixture" commit -q --no-gpg-sign -m "fixture"
 _build_rc=0
 _build_out="$(
     cd "$_assets_dir" || exit 1
-    GIT_DIR="${SCRIPT_DIR}/.git" \
+    GIT_DIR="${_fixture}/.git" \
     TAG=v0.0.0-test \
     GITHUB_OUTPUT="$_assets_out" \
     bash -e "$WORK/build-assets.sh" 2>&1
@@ -891,6 +908,6 @@ assert_true "the archive contains the CLI under the tag prefix" \
     bash -c 'tar -tzf "$1" | grep -q "^tm-exclusions-v0.0.0-test/tm_exclusions.sh$"' _ "${_assets_dir}/tm-exclusions-v0.0.0-test.tar.gz"
 # shellcheck disable=SC2016
 assert_true "SHA256SUMS verifies the tarball" \
-    bash -c 'cd "$1" && sha256sum -c SHA256SUMS --strict' _ "$_assets_dir"
+    bash -c 'cd "$1" || exit 1; if command -v sha256sum >/dev/null 2>&1; then sha256sum -c SHA256SUMS --strict; else shasum -a 256 -c SHA256SUMS; fi' _ "$_assets_dir"
 
 test_summary
