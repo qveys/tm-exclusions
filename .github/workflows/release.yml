@@ -1,8 +1,8 @@
 name: Release
 
 # On tag v*, create/update GitHub Release with notes from CHANGELOG.md
-# and bump Formula/tm-exclusions.rb in qveys/homebrew-tools.
-# Repository secret: HOMEBREW_TOKEN — PAT with repo scope on qveys/homebrew-tools
+# and bump Formula/tm-exclusions.rb in qveys/homebrew-tools using a
+# per-job token minted by the Housekeeper App (installed on the tap).
 
 on:
   push:
@@ -46,29 +46,24 @@ jobs:
         if: ${{ env.HAS_APP_KEY != '' }}
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ secrets.HOUSEKEEPER_APP_ID || '4537342' }}
+          client-id: ${{ vars.HOUSEKEEPER_CLIENT_ID || 'Iv23lit6RUopXahrI5WB' }}
           private-key: ${{ secrets.HOUSEKEEPER_PRIVATE_KEY }}
           permission-contents: write
         env:
           HAS_APP_KEY: ${{ secrets.HOUSEKEEPER_PRIVATE_KEY }}
 
-      # Token scoped to the tap only, minted by the same App. It expires with the
-      # job, so no long-lived PAT has to sit in a secret. continue-on-error keeps
-      # the PAT fallback usable when the App is not installed on the tap (the tap
-      # step fails loudly when neither token is available).
+      # Token scoped to the tap only, minted by the Housekeeper App. It expires
+      # with the job. If the App cannot mint a token, this step fails the job;
+      # there is no long-lived PAT fallback.
       - name: Generate tap App Token
         id: tap-token
-        if: ${{ env.HAS_APP_KEY != '' }}
-        continue-on-error: true
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ secrets.HOUSEKEEPER_APP_ID || '4537342' }}
+          client-id: ${{ vars.HOUSEKEEPER_CLIENT_ID || 'Iv23lit6RUopXahrI5WB' }}
           private-key: ${{ secrets.HOUSEKEEPER_PRIVATE_KEY }}
           owner: qveys
           repositories: homebrew-tools
           permission-contents: write
-        env:
-          HAS_APP_KEY: ${{ secrets.HOUSEKEEPER_PRIVATE_KEY }}
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -138,21 +133,16 @@ jobs:
 
       - name: Update Homebrew tap
         env:
-          APP_TOKEN: ${{ steps.tap-token.outputs.token }}
-          HOMEBREW_TOKEN: ${{ secrets.HOMEBREW_TOKEN || secrets.RELEASE_TOKEN }}
+          TAP_TOKEN: ${{ steps.tap-token.outputs.token }}
           VERSION: ${{ steps.version.outputs.version }}
           TAG: ${{ steps.version.outputs.tag }}
           URL: ${{ steps.sha256.outputs.url }}
           SHA256: ${{ steps.sha256.outputs.sha256 }}
         run: |
-          # App token first (per-job, tap-scoped); the PAT stays a fallback for
-          # when the App is not installed on the tap.
-          TAP_TOKEN="${APP_TOKEN:-}"
-          if [ -z "${TAP_TOKEN}" ]; then TAP_TOKEN="${HOMEBREW_TOKEN:-}"; fi
           if [ -z "${TAP_TOKEN:-}" ]; then
             # Never exit 0 here: a green run with an un-bumped tap means `brew install`
             # keeps serving the previous version with nobody noticing.
-            echo "::error::No tap token: HOMEBREW_TOKEN (or RELEASE_TOKEN) is not set and the App token step failed — the tap was NOT updated for ${TAG}. Install the App on qveys/homebrew-tools or add the secret, then re-run: Actions -> Release -> Run workflow -> tag: ${TAG}."
+            echo "::error::No tap App token: the Housekeeper App could not mint a token for qveys/homebrew-tools — the tap was NOT updated for ${TAG}. Check the App installation on that repository, then re-run: Actions -> Release -> Run workflow -> tag: ${TAG}."
             exit 1
           fi
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/qveys/homebrew-tools.git" tap

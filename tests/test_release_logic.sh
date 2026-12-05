@@ -7,8 +7,9 @@
 #   3. Local formula existence check — exits 1 with an error message when the file is absent
 #   4. Formula copy step — `install -m 644` fully replaces the tap formula with the repo copy
 #   5. sed patches — url / sha256 / version lines are rewritten correctly after the copy
-#   6. HOMEBREW_TOKEN guard — a missing token fails the step (exit 1 + ::error::),
-#      asserted both on a copy of the snippet and on release.yml itself
+#   6. Tap App token guard — a missing Housekeeper token fails the step
+#      (exit 1 + ::error::), asserted both on a copy of the snippet and on
+#      release.yml itself. There is no PAT fallback.
 #   7. Regression — a stale install stanza in the tap is overwritten by the full copy
 #   9. Formula coherence — the real Formula/tm-exclusions.rb has url, sha256 and version
 #      describing the same tarball (a version-only bump by release tooling is a bug)
@@ -417,23 +418,20 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 6. Tap token — the App token comes first, the PAT stays a fallback
+# 6. Tap token — Housekeeper App token only, no PAT fallback
 #
-# The tap was updated with a long-lived PAT. The job now mints a token scoped to
-# qveys/homebrew-tools from the same App, and keeps the PAT only for the case
-# where the App is not installed on the tap. Either way a missing token must
-# fail the run, not skip silently: a green run with an un-bumped tap means
-# `brew install` keeps serving the previous version (how v1.3.0 shipped).
+# The job mints a token scoped to qveys/homebrew-tools from the Housekeeper
+# App. A missing token must fail the run, not skip silently: a green run with
+# an un-bumped tap means `brew install` keeps serving the previous version
+# (how v1.3.0 shipped).
 # ---------------------------------------------------------------------------
 echo ""
-echo "--- Tap token (App first, PAT fallback) ---"
+echo "--- Tap token (Housekeeper App only) ---"
 
 # shellcheck disable=SC2016  # the snippet expands when bash -c runs it
 _guard_snippet='
-    TAP_TOKEN="${APP_TOKEN:-}"
-    if [ -z "${TAP_TOKEN}" ]; then TAP_TOKEN="${HOMEBREW_TOKEN:-}"; fi
     if [ -z "${TAP_TOKEN:-}" ]; then
-        echo "::error::No tap token: HOMEBREW_TOKEN (or RELEASE_TOKEN) is not set and the App token step failed — the tap was NOT updated for ${TAG}."
+        echo "::error::No tap App token: the Housekeeper App could not mint a token for qveys/homebrew-tools — the tap was NOT updated for ${TAG}."
         exit 1
     fi
     echo "tap token: ${TAP_TOKEN}"
@@ -441,7 +439,7 @@ _guard_snippet='
 
 TESTS_RUN=$((TESTS_RUN + 1))
 _rc=0
-_out="$(TAG=v9.9.9 APP_TOKEN="" HOMEBREW_TOKEN="" bash -c "$_guard_snippet" 2>&1)" || _rc=$?
+_out="$(TAG=v9.9.9 TAP_TOKEN="" bash -c "$_guard_snippet" 2>&1)" || _rc=$?
 if [[ "$_rc" -eq 1 ]]; then
     TESTS_PASSED=$((TESTS_PASSED + 1))
     printf "%b  PASS%b No token at all fails the step (exit 1)\n" "$GREEN" "$NC"
@@ -451,7 +449,7 @@ else
 fi
 
 TESTS_RUN=$((TESTS_RUN + 1))
-if grep -q "::error::" <<<"$_out" && grep -q "HOMEBREW_TOKEN" <<<"$_out" && grep -q "v9.9.9" <<<"$_out"; then
+if grep -q "::error::" <<<"$_out" && grep -q "Housekeeper App" <<<"$_out" && grep -q "v9.9.9" <<<"$_out"; then
     TESTS_PASSED=$((TESTS_PASSED + 1))
     printf "%b  PASS%b Missing token emits an ::error:: annotation naming the tag\n" "$GREEN" "$NC"
 else
@@ -461,24 +459,24 @@ fi
 
 TESTS_RUN=$((TESTS_RUN + 1))
 _rc_app=0
-_out_app="$(TAG=v9.9.9 APP_TOKEN="app_tok" HOMEBREW_TOKEN="" bash -c "$_guard_snippet" 2>&1)" || _rc_app=$?
+_out_app="$(TAG=v9.9.9 TAP_TOKEN="app_tok" bash -c "$_guard_snippet" 2>&1)" || _rc_app=$?
 if [[ "$_rc_app" -eq 0 ]] && grep -q "tap token: app_tok" <<<"$_out_app"; then
     TESTS_PASSED=$((TESTS_PASSED + 1))
-    printf "%b  PASS%b The App token alone updates the tap (no PAT needed)\n" "$GREEN" "$NC"
+    printf "%b  PASS%b The App token updates the tap\n" "$GREEN" "$NC"
 else
     TESTS_FAILED=$((TESTS_FAILED + 1))
-    printf "%b  FAIL%b The App token alone updates the tap (output: '%s')\n" "$RED" "$NC" "$_out_app"
+    printf "%b  FAIL%b The App token updates the tap (output: '%s')\n" "$RED" "$NC" "$_out_app"
 fi
 
 TESTS_RUN=$((TESTS_RUN + 1))
 _rc_pat=0
-_out_pat="$(TAG=v9.9.9 APP_TOKEN="" HOMEBREW_TOKEN="pat_tok" bash -c "$_guard_snippet" 2>&1)" || _rc_pat=$?
-if [[ "$_rc_pat" -eq 0 ]] && grep -q "tap token: pat_tok" <<<"$_out_pat"; then
+_out_pat="$(TAG=v9.9.9 TAP_TOKEN="" HOMEBREW_TOKEN="pat_tok" bash -c "$_guard_snippet" 2>&1)" || _rc_pat=$?
+if [[ "$_rc_pat" -eq 1 ]] && ! grep -q "pat_tok" <<<"$_out_pat"; then
     TESTS_PASSED=$((TESTS_PASSED + 1))
-    printf "%b  PASS%b The PAT still works as a fallback\n" "$GREEN" "$NC"
+    printf "%b  PASS%b A leftover PAT is ignored and the step still fails\n" "$GREEN" "$NC"
 else
     TESTS_FAILED=$((TESTS_FAILED + 1))
-    printf "%b  FAIL%b The PAT still works as a fallback (output: '%s')\n" "$RED" "$NC" "$_out_pat"
+    printf "%b  FAIL%b A leftover PAT is ignored and the step still fails (rc=%d output: '%s')\n" "$RED" "$NC" "$_rc_pat" "$_out_pat"
 fi
 
 # The snippets above are copies; assert the real workflow still matches them, so the
@@ -499,15 +497,36 @@ fi
 
 TESTS_RUN=$((TESTS_RUN + 1))
 _uses_tap_token=0
-grep -qF "x-access-token:\${TAP_TOKEN}" "$WORKFLOW" && _uses_tap_token=1
+# shellcheck disable=SC2016  # look for the literal ${TAP_TOKEN} in the workflow
+grep -qF 'x-access-token:${TAP_TOKEN}' "$WORKFLOW" && _uses_tap_token=1
 if grep -q 'permission-contents: write' "$WORKFLOW" &&
     grep -q 'repositories: homebrew-tools' "$WORKFLOW" &&
+    grep -qF 'vars.HOUSEKEEPER_CLIENT_ID' "$WORKFLOW" &&
+    grep -qF 'Iv23lit6RUopXahrI5WB' "$WORKFLOW" &&
     [[ "$_uses_tap_token" -eq 1 ]]; then
     TESTS_PASSED=$((TESTS_PASSED + 1))
     printf "%b  PASS%b release.yml mints a tap-scoped App token and clones with it\n" "$GREEN" "$NC"
 else
     TESTS_FAILED=$((TESTS_FAILED + 1))
     printf "%b  FAIL%b release.yml mints a tap-scoped App token and clones with it\n" "$RED" "$NC"
+fi
+
+TESTS_RUN=$((TESTS_RUN + 1))
+# The tap-token step must not ignore a minting failure, and must not mention a PAT.
+_tap_step="$(awk '
+    /^      - name: Generate tap App Token$/ { step = 1 }
+    step && /^      - / && !/^      - name: Generate tap App Token$/ { exit }
+    step { print }
+' "$WORKFLOW")"
+if [[ -n "$_tap_step" ]] &&
+    ! grep -q "continue-on-error" <<<"$_tap_step" &&
+    ! grep -q "HOMEBREW_TOKEN\|RELEASE_TOKEN\|app-id:" "$WORKFLOW" &&
+    grep -q "Iv23lit6RUopXahrI5WB" <<<"$_tap_step"; then
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+    printf "%b  PASS%b release.yml has no PAT fallback and no continue-on-error on the tap token step\n" "$GREEN" "$NC"
+else
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+    printf "%b  FAIL%b release.yml has no PAT fallback and no continue-on-error on the tap token step\n" "$RED" "$NC"
 fi
 
 # ---------------------------------------------------------------------------

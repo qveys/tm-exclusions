@@ -57,7 +57,7 @@ jobs:
         if: ${{ env.HAS_APP_KEY != '' }}
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ secrets.HOUSEKEEPER_APP_ID || '4537342' }}
+          client-id: ${{ vars.HOUSEKEEPER_CLIENT_ID || 'Iv23lit6RUopXahrI5WB' }}
           private-key: ${{ secrets.HOUSEKEEPER_PRIVATE_KEY }}
           permission-contents: write
         env:

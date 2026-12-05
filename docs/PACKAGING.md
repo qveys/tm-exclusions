@@ -46,7 +46,7 @@ When the changelog has no release notes, initial publication uses GitHub-generat
 
 After a **`v*`** tag is pushed, `.github/workflows/release.yml` creates/updates the GitHub Release (injecting release notes extracted directly from `CHANGELOG.md`) and updates **`Formula/tm-exclusions.rb`** in **`qveys/homebrew-tools`** using a token **minted per job by the Housekeeper App** for that repository only (`owner: qveys`, `repositories: homebrew-tools`, `Contents: write`). Nothing long-lived is stored: the token expires with the job.
 
-Repository secret **`HOMEBREW_TOKEN`** remains a fallback for when the App is not installed on the tap. If you use it, make it a **fine-grained** token, not a classic PAT: resource owner `qveys`, repository access limited to `qveys/homebrew-tools`, permission **Contents: Read and write** (Metadata: Read is added automatically). The workflow accepts `RELEASE_TOKEN` as an alternative secret name. When neither is available the job fails with an `::error::` annotation instead of silently leaving the tap on the previous version.
+The Housekeeper App is installed on `qveys/homebrew-tools`. The workflow identifies it with its public Client ID (`Iv23lit6RUopXahrI5WB`, overridable via the `HOUSEKEEPER_CLIENT_ID` repository variable) and a per-job token minted from `HOUSEKEEPER_PRIVATE_KEY`. There is no PAT fallback. If the App cannot mint a token, the job fails with an `::error::` annotation instead of silently leaving the tap on the previous version.
 
 Then:
 
