@@ -56,8 +56,12 @@ CHROME="$(find_chrome)" || {
     exit 1
 }
 
-# file:// URL: encode characters that would break the path.
+# file:// URL: encode characters that would change how the path is parsed.
+# '%' must be encoded first so later replacements are not double-encoded.
 html_url="file://${HTML}"
+html_url="${html_url//%/%25}"
+html_url="${html_url//#/%23}"
+html_url="${html_url//\?/%3F}"
 html_url="${html_url// /%20}"
 
 TMPDIR_OUT="$(mktemp -d "${TMPDIR:-/tmp}/tm-social-preview.XXXXXX")"
