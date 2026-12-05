@@ -21,10 +21,8 @@ permissions:
 
 jobs:
   build:
-    # GitHub-hosted runner on purpose: this job holds `pages: write` and
-    # `id-token: write`, and the site build only needs Bash and awk
-    # (scripts/build-site.sh), so it does not run on the self-hosted pool
-    # shared with pull-request jobs.
+    # GitHub-hosted runner: this job holds `pages: write` and `id-token: write`,
+    # and the site build only needs Bash and awk (scripts/build-site.sh).
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
