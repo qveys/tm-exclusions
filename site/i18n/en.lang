@@ -8,6 +8,7 @@ meta.og_locale=en_US
 meta.title=tm-exclusions — Time Machine exclusions for developer machines
 meta.description=tm-exclusions: a Bash command-line tool that automatically excludes regenerable caches and dependencies on a developer Mac from Time Machine backups, with a dry-run mode, protections, and a detailed report.
 meta.og_description=A configuration-driven, tested Bash tool that trims regenerable data out of macOS backups while protecting unique data.
+meta.og_image_alt=Social preview of tm-exclusions: keep caches and node_modules out of Time Machine. A dry-run would exclude 16 paths and keep 4.4G out of backups.
 
 # --- skip link ---
 skip.text=Skip to content

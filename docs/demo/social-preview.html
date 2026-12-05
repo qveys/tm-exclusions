@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>tm-exclusions social preview</title>
+  <!--
+    1280×640 GitHub / Open Graph card.
+    Rebuild with docs/demo/generate-social-preview.sh
+    Figures (16 paths, 4.4G, 101 checked, 0 already excluded, 0K on disk)
+    come from the recorded --dry-run demo; do not invent new numbers.
+  -->
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1280px;
+      height: 640px;
+      overflow: hidden;
+      background: #12151a;
+      color: #e6e8eb;
+      font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    .card {
+      width: 1280px;
+      height: 640px;
+      padding: 56px 56px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 580px;
+      gap: 40px;
+      align-items: center;
+      background:
+        radial-gradient(ellipse 720px 520px at 88% 50%, #173a35 0%, transparent 68%),
+        #12151a;
+    }
+    .copy { min-width: 0; }
+    .eyebrow {
+      margin: 0 0 18px;
+      color: #5fd3bf;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      font-size: 20px;
+      line-height: 1.2;
+    }
+    h1 {
+      margin: 0 0 22px;
+      font-size: 72px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.05;
+      color: #e6e8eb;
+    }
+    .lead {
+      margin: 0;
+      font-size: 28px;
+      font-weight: 500;
+      line-height: 1.35;
+      color: #a9b1bb;
+    }
+    .lead code {
+      font-family: "IBM Plex Mono", "DejaVu Sans Mono", ui-monospace, Menlo, Consolas, monospace;
+      font-size: 0.92em;
+      font-weight: 500;
+      color: #e6e8eb;
+      background: #173a35;
+      padding: 0.05em 0.32em;
+      border-radius: 0.25em;
+    }
+    .stats {
+      display: flex;
+      gap: 36px;
+      list-style: none;
+      margin: 36px 0 0;
+      padding: 0;
+    }
+    .stats li { min-width: 0; }
+    .stats strong {
+      display: block;
+      font-size: 44px;
+      font-weight: 700;
+      line-height: 1.05;
+      letter-spacing: -0.03em;
+      color: #5fd3bf;
+    }
+    .stats span {
+      display: block;
+      margin-top: 6px;
+      color: #a9b1bb;
+      font-size: 18px;
+      line-height: 1.3;
+    }
+    .term {
+      background: #1b2028;
+      border: 1px solid #333b46;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+    }
+    .term-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 36px;
+      padding: 0 14px;
+      background: #222a34;
+      border-bottom: 1px solid #333b46;
+    }
+    .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+    .dot-r { background: #ff5f56; }
+    .dot-y { background: #ffbd2e; }
+    .dot-g { background: #27c93f; }
+    .term-title {
+      margin-left: 8px;
+      color: #a9b1bb;
+      font-size: 13px;
+      font-weight: 500;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .term-body {
+      padding: 22px 22px 24px;
+      font-family: "IBM Plex Mono", "DejaVu Sans Mono", ui-monospace, Menlo, Consolas, monospace;
+      font-size: 17px;
+      line-height: 1.55;
+      color: #e6e8eb;
+    }
+    .prompt { color: #5fd3bf; }
+    .cmd { color: #e6e8eb; }
+    .label { color: #a9b1bb; }
+    .hi { color: #5fd3bf; font-weight: 600; }
+    .line { white-space: pre; }
+    .gap { height: 14px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="copy">
+      <p class="eyebrow">macOS · open source</p>
+      <h1>tm-exclusions</h1>
+      <p class="lead">Keep caches and <code>node_modules</code><br>out of Time Machine</p>
+      <ul class="stats">
+        <li><strong>16</strong><span>paths excluded</span></li>
+        <li><strong>4.4G</strong><span>kept out of backups</span></li>
+      </ul>
+    </div>
+    <div class="term" aria-hidden="true">
+      <div class="term-bar">
+        <span class="dot dot-r"></span>
+        <span class="dot dot-y"></span>
+        <span class="dot dot-g"></span>
+        <span class="term-title">tm-exclusions --dry-run</span>
+      </div>
+      <div class="term-body">
+        <div class="line"><span class="prompt">~/dev $</span> <span class="cmd">tm-exclusions --dry-run</span></div>
+        <div class="gap"></div>
+        <div class="line"><span class="label">  Paths checked:</span> 101</div>
+        <div class="line"><span class="label">  Would exclude:</span> <span class="hi">16</span></div>
+        <div class="line"><span class="label">  Already excluded:</span> 0</div>
+        <div class="gap"></div>
+        <div class="line"><span class="label">  Excluded on disk (total):</span> 0K</div>
+        <div class="line"><span class="label">  Space that would be excluded</span></div>
+        <div class="line"><span class="label">  (simulated):</span> <span class="hi">4.4G</span></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

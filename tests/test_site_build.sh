@@ -65,9 +65,23 @@ assert_file_contains "${OUT}/index.html" '<link rel="canonical" href="https://qv
 assert_file_contains "${OUT}/en/index.html" '<link rel="canonical" href="https://qveys.github.io/tm-exclusions/en/">' "/en/ canonical"
 assert_file_contains "${OUT}/en/index.html" 'hreflang="x-default" href="https://qveys.github.io/tm-exclusions/"' "x-default points to the default language"
 assert_file_contains "${OUT}/index.html" '<meta property="og:locale:alternate" content="en_US">' "French page declares the English locale"
+assert_true "social preview is copied into assets/" test -f "${OUT}/assets/social-preview.png"
+assert_file_contains "${OUT}/index.html" '<meta property="og:image" content="https://qveys.github.io/tm-exclusions/assets/social-preview.png">' "French page has the social preview image"
+assert_file_contains "${OUT}/en/index.html" '<meta property="og:image" content="https://qveys.github.io/tm-exclusions/assets/social-preview.png">' "English page has the same social preview image"
+assert_file_contains "${OUT}/index.html" '<meta property="og:image:width" content="1280">' "og:image width is 1280"
+assert_file_contains "${OUT}/index.html" '<meta property="og:image:height" content="640">' "og:image height is 640"
+assert_file_contains "${OUT}/index.html" '<meta name="twitter:card" content="summary_large_image">' "Twitter large image card"
+assert_file_contains "${OUT}/index.html" '<meta name="twitter:image" content="https://qveys.github.io/tm-exclusions/assets/social-preview.png">' "French Twitter image"
+assert_file_contains "${OUT}/en/index.html" '<meta name="twitter:image" content="https://qveys.github.io/tm-exclusions/assets/social-preview.png">' "English Twitter image"
+assert_file_contains "${OUT}/index.html" 'property="og:image:alt" content="Carte de partage de tm-exclusions' "French social image alt"
+assert_file_contains "${OUT}/en/index.html" 'property="og:image:alt" content="Social preview of tm-exclusions' "English social image alt"
 assert_file_lacks_regex "${OUT}/index.html" '\{\{|\}\}' "no placeholder left in the French page"
 assert_file_lacks_regex "${OUT}/en/index.html" '\{\{|\}\}' "no placeholder left in the English page"
 assert_exit_code 1 "--out refuses a non-empty directory" bash "$BUILD" --out "$OUT"
+
+OUT_BASE="${WORK}/out-base"
+bash "$BUILD" --out "$OUT_BASE" --base-url "https://example.test/tm/" >/dev/null 2>&1
+assert_file_contains "${OUT_BASE}/index.html" '<meta property="og:image" content="https://example.test/tm/assets/social-preview.png">' "og:image follows --base-url"
 
 echo ""
 echo "--- Missing and extra keys ---"

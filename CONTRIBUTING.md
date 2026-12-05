@@ -53,12 +53,12 @@ The site at <https://qveys.github.io/tm-exclusions/> is generated: there is **on
 | `site/src/index.template.html` | Page structure, shared by every language (numbers, commands and technology names live here) |
 | `site/i18n/<code>.lang` | All the text of one language, one `key=value` per line (`fr.lang` is the default, served at `/`; `en.lang` is served at `/en/`) |
 | `site/styles.css`, `site/.nojekyll` | Copied as they are |
-| `docs/assets/` | Static assets copied into `_site/assets/` (the terminal demo GIF) |
-| `docs/demo/` | Sources and notes to regenerate `docs/assets/demo.gif` (`docs/demo/generate.sh`) |
+| `docs/assets/` | Static assets copied into `_site/assets/` (the terminal demo GIF and the social preview image) |
+| `docs/demo/` | Sources and notes to regenerate `docs/assets/demo.gif` (`docs/demo/generate.sh`) and `docs/assets/social-preview.png` (`docs/demo/generate-social-preview.sh`) |
 | `scripts/build-site.sh` | Builds `_site/` (git-ignored); Bash and awk only, no other dependency |
 
 - **Change a text**: edit the key in the language file(s) and rebuild with `scripts/build-site.sh`, then open `_site/index.html`. Titles, meta and Open Graph descriptions, `aria-label`s and the language switch come from the same files. Lines starting with `#` are comments. A value is one line; `**bold**`, `` `code` `` and `[text](url)` are the only markup, everything else is HTML-escaped. Write a non-breaking space as `\u00a0`.
-- **Change the structure**: edit the template, using `{{key}}` (text with inline markup), `{{@key}}` (plain text, for attributes) or `{{$name}}` (generated blocks: `lang`, `canonical`, `stylesheet`, `asset_prefix`, `hreflang_links`, `og_locale_alternates`, `lang_links`).
+- **Change the structure**: edit the template, using `{{key}}` (text with inline markup), `{{@key}}` (plain text, for attributes) or `{{$name}}` (generated blocks: `lang`, `canonical`, `stylesheet`, `asset_prefix`, `hreflang_links`, `og_locale_alternates`, `lang_links`, `og_image`).
 - **Add a language**: copy `site/i18n/en.lang` to `site/i18n/<code>.lang` (a code such as `nl` or `pt-br`), translate the values, and set `meta.lang_name` (the name shown in the switch, in its own language) and `meta.og_locale` (for example `nl_BE`). The page is published at `/<code>/` and every page gets the link and the `hreflang` alternate automatically.
 - **Check without building**: `make check-site` (or `scripts/build-site.sh --check`). It fails when a language file lacks a key that another defines, when the template uses an unknown key or leaves one unused, or when a value is malformed. `make test` runs it too, so CI enforces it.
 - **A new release** changes numbers that appear in the texts (the current version, the version list and the counts in the results section): update them in **every** language file in the same pull request.

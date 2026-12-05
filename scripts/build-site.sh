@@ -18,7 +18,7 @@
 #              and [text](url) is converted, everything else is HTML-escaped
 #   {{@key}}   plain text from the language file, HTML-escaped (attributes)
 #   {{$name}}  generated block: lang, canonical, stylesheet, hreflang_links,
-#              og_locale_alternates, lang_links, asset_prefix
+#              og_locale_alternates, lang_links, asset_prefix, og_image
 #
 # The build fails when the language files do not define exactly the same
 # keys, when the template uses an unknown key or leaves one unused, or when a
@@ -101,7 +101,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 # Builtin {{$name}} blocks the script generates itself.
-BUILTINS="lang canonical stylesheet asset_prefix hreflang_links og_locale_alternates lang_links"
+BUILTINS="lang canonical stylesheet asset_prefix hreflang_links og_locale_alternates lang_links og_image"
 # Keys read by the script itself, so the template does not have to use them.
 SCRIPT_KEYS="meta.lang_name meta.og_locale"
 
@@ -322,6 +322,7 @@ function builtin(name, indent) {
     if (name == "hreflang_links") return block(ENVIRON["T_HREFLANG_LINKS"], indent)
     if (name == "og_locale_alternates") return block(ENVIRON["T_OG_ALTERNATES"], indent)
     if (name == "lang_links") return block(ENVIRON["T_LANG_LINKS"], indent)
+    if (name == "og_image") return ENVIRON["T_OG_IMAGE"]
     printf "%s: error: unknown builtin %s\n", FILENAME, name > "/dev/stderr"; bad = 1
     return ""
 }
@@ -393,6 +394,7 @@ render_page() { # <code> <output-file>
     mkdir -p "$(dirname -- "$out")"
     T_LANG="$code" T_CANONICAL="$(page_url "$code")" T_STYLESHEET="$stylesheet" \
     T_ASSET_PREFIX="$asset_prefix" \
+    T_OG_IMAGE="${BASE_URL}assets/social-preview.png" \
     T_HREFLANG_LINKS="$HREFLANG_LINKS" T_OG_ALTERNATES="$og_alts" T_LANG_LINKS="$links" \
         awk -f "${TMP}/render.awk" "${I18N_DIR}/${code}.lang" "$TEMPLATE" > "$out" \
         || die "rendering ${code} failed"
@@ -421,11 +423,13 @@ done
 copy_regular_files "$SITE_DIR" "$OUT_DIR"
 [[ -f "${OUT_DIR}/styles.css" ]] || die "styles.css missing from ${SITE_DIR}"
 
-# Shared assets (demo GIF, …) live in docs/assets/ so the README can use the
-# same files. Copied into _site/assets/ for GitHub Pages.
+# Shared assets (demo GIF, social preview, …) live in docs/assets/ so the
+# README and the Open Graph image can use the same files. Copied into
+# _site/assets/ for GitHub Pages.
 ASSETS_SRC="${ROOT}/docs/assets"
 [[ -s "${ASSETS_SRC}/demo.gif" ]] || die "demo GIF missing: ${ASSETS_SRC}/demo.gif"
 [[ -s "${ASSETS_SRC}/still-dry-run.png" ]] || die "demo still missing: ${ASSETS_SRC}/still-dry-run.png"
+[[ -s "${ASSETS_SRC}/social-preview.png" ]] || die "social preview missing: ${ASSETS_SRC}/social-preview.png"
 copy_regular_files "$ASSETS_SRC" "${OUT_DIR}/assets"
 for f in "${OUT_DIR}/assets"/* "${OUT_DIR}/assets"/.[!.]* "${OUT_DIR}/assets"/..?*; do
     [[ -f "$f" && ! -L "$f" ]] || continue

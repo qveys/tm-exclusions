@@ -8,6 +8,7 @@ meta.og_locale=fr_FR
 meta.title=tm-exclusions — exclusions Time Machine pour postes de développement
 meta.description=tm-exclusions : outil en ligne de commande Bash qui exclut automatiquement des sauvegardes Time Machine les caches et dépendances régénérables d’un Mac de développeur, avec simulation, protections et rapport détaillé.
 meta.og_description=Un outil Bash, piloté par configuration et testé, qui allège les sauvegardes macOS des données régénérables tout en protégeant les données uniques.
+meta.og_image_alt=Carte de partage de tm-exclusions\u00a0: garder les caches et node_modules hors de Time Machine. Un essai à blanc exclurait 16 chemins et laisserait 4,4\u00a0Go hors des sauvegardes.
 
 # --- skip link ---
 skip.text=Aller au contenu

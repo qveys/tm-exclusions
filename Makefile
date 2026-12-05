@@ -232,6 +232,7 @@ lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 	@shellcheck -x -s bash tests/test_uninstall_edges.sh
 	@shellcheck -x -s bash docs/demo/generate.sh
 	@shellcheck -x -s bash docs/demo/setup-sandbox.sh
+	@shellcheck -x -s bash docs/demo/generate-social-preview.sh
 	@echo "ShellCheck passed."
 
 install: setup ## Install tm-exclusions to PREFIX (Homebrew bin if writable, else /usr/local/bin)

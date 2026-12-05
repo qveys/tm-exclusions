@@ -38,3 +38,31 @@ frame of the dry-run summary is written to `docs/assets/still-dry-run.png`
 The sizes in the demo (about 4.4G excluded) come from allocated files in the
 sandbox, measured by the tool itself. The final `tmutil isexcluded` line is
 answered by the stub.
+
+# Regenerating the social preview
+
+`docs/assets/social-preview.png` is the 1280×640 image used as the GitHub
+social preview and as the Open Graph / Twitter image on the website. Rebuild
+it with:
+
+```bash
+# From the repository root (or pass another checkout as the first argument)
+docs/demo/generate-social-preview.sh
+```
+
+The script opens `docs/demo/social-preview.html` in a headless Chrome or
+Chromium window and writes a PNG of exactly 1280×640 pixels, smaller than
+1 MiB, to `docs/assets/social-preview.png`. Set `CHROME_BIN` if the browser
+is not on `PATH`.
+
+The card uses the website's dark palette (`site/styles.css`). Inter and IBM
+Plex Mono match the committed file; without them, the HTML falls back to
+system-ui and DejaVu Sans Mono, so the pixels may differ slightly.
+
+The figures on the card (16 paths excluded, 4.4G kept out of backups, 101
+paths checked, 0 already excluded, 0K already excluded on disk) come from a
+recorded `--dry-run` of the tool. If those results change, update the HTML
+to match the new run; do not invent numbers.
+
+The PNG is also the file to upload in the GitHub repository settings under
+Social preview (there is no public API for that step).
