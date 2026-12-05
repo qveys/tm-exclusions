@@ -272,10 +272,10 @@ check-links: ## Check Markdown links with lychee (network; not part of make chec
 	@if [ -z "$$GITHUB_TOKEN" ] && command -v gh >/dev/null 2>&1; then \
 	  GITHUB_TOKEN=$$(gh auth token 2>/dev/null) || true; \
 	  export GITHUB_TOKEN; \
-	fi
-	@echo "Checking Markdown links with lychee..."
-	@lychee --cache --max-cache-age 7d $(MARKDOWN_LINK_INPUTS)
-	@echo "lychee passed."
+	fi; \
+	echo "Checking Markdown links with lychee..."; \
+	lychee --cache --max-cache-age 7d $(MARKDOWN_LINK_INPUTS); \
+	echo "lychee passed."
 
 install: setup ## Install tm-exclusions to PREFIX (Homebrew bin if writable, else /usr/local/bin)
 	@echo "Installing $(INSTALL_NAME) to $(PREFIX)..."
