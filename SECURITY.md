@@ -59,7 +59,7 @@ GitHub **secret scanning** and **push protection** are enabled on the repository
 
 Known vulnerabilities in repository and CI dependencies are tracked with Dependabot and reviewed on pull requests (see [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md)).
 
-- A pull request that introduces a **moderate or higher** known vulnerability is not merged. Dependency review is the merge gate for that rule.
+- A pull request that introduces a **moderate or higher** known vulnerability is not merged. This is a **maintainer rule**. Dependency review comments on pull requests whose head is in this repository, but the job currently continues on error (`continue-on-error: true`) and does not run on pull requests from forks, so it is not yet a reliable automated merge gate. Tightening that check is planned in a separate pull request.
 - **Low** severity findings are tracked with Dependabot and fixed within **30 days**.
 - A release is not cut while a **moderate or higher** finding remains open. Exceptions that are not exploitable in this project are recorded in the OpenVEX document below, not ignored silently.
 

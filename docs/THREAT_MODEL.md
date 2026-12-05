@@ -72,7 +72,8 @@ A crafted config line, environment variable, or CLI argument could be turned int
 **Mitigations that exist today:**
 
 - Config files are pipe-delimited data (`type|target|reason`). They are parsed, not executed. The script does not `source` or `eval` config files (locale files are `source`d from the packaged `locales/` tree; `TM_EXCLUSIONS_LOCALES_DIR` is ignored when the process is running as root).
-- Only a leading `$HOME` or `~` is expanded in path-style targets. `scripts/check-conf.sh` rejects other `$` variables and unknown entry types; that check runs in `make check`, in CI, and on staged `.conf` files in the pre-commit hook.
+- `scripts/check-conf.sh` requires path-style targets to start with `/`, `~`, or `$HOME`, and rejects any other `$` variable as well as unknown entry types. That check runs in `make check`, in CI, and on staged `.conf` files in the pre-commit hook.
+- At runtime, `parse_config_file()` expands a leading `~`, then replaces **every** literal `$HOME` in the target, including an occurrence that is not at the beginning (for example `/tmp/$HOME/cache`). A hand-edited user config is not forced through `check-conf.sh` before a run.
 - Paths are passed to `tmutil` and `sudo tmutil` as quoted arguments, not interpolated into a shell string.
 - Category markers strip control characters and `|` so they cannot break internal delimiters.
 - The dynamic scan skips paths that contain newlines.
@@ -149,7 +150,7 @@ A contributor could try to merge a change that weakens the catalog, the CLI, or 
 
 - **A user-supplied rule is honoured.** A malicious or mistaken `custom.conf`, extra config file, or `TM_EXCLUSIONS_DEFAULT_CONF` override can exclude any path the process is allowed to change, including privileged fixed-path exclusions when sudo is available. The tool cannot tell unique data from regenerable data beyond the catalog and `keep` rules the user maintains.
 - **`keep` cannot undo a parent exclusion.** Time Machine will not include a child of an excluded parent. Damage may only be obvious at restore time.
-- **Runtime parsing is not identical to `check-conf.sh`.** The shipped catalog is validated in CI, but a hand-edited user config is not forced through that script before a run.
+- **Runtime parsing is not identical to `check-conf.sh`.** The shipped catalog is validated in CI, but a hand-edited user config is not forced through that script before a run. In particular, runtime expansion of `$HOME` is global, not limited to a leading `$HOME`.
 - **No second human is required to merge.** The `master` ruleset requires zero approving reviews. A compromised maintainer account can merge and, with the tag ruleset bypass, publish a tag. A compromised `HOUSEKEEPER_PRIVATE_KEY` or `HOMEBREW_TOKEN` can update the Homebrew tap on the next release job.
 - **GitHub Releases themselves are not attested.** Trust in a binary distribution rests on the signed tag and on the SHA-256 recorded in the Homebrew formula, not on a signed release manifest or provenance attestation.
 - **Fork pull requests are not fully tested in CI.** Smoke tests, ShellCheck, and dependency review are skipped for heads outside this repository. The maintainer should run `make check` locally before merging a fork. Dependency review is also configured with `continue-on-error: true`.
