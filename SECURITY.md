@@ -87,20 +87,74 @@ Coordinated disclosure preferred. Once a fix is released, credit goes in `CHANGE
 
 ## Verifying a release
 
-Starting with the first release cut after this documentation landed, each GitHub Release attaches a deterministic source archive, a `SHA256SUMS` manifest, and a signed Sigstore provenance bundle (`*.intoto.jsonl`). Verify a download with:
+Starting with the first release cut after this documentation landed, each GitHub Release attaches a deterministic source archive (`tm-exclusions-<tag>.tar.gz`), a `SHA256SUMS` checksum manifest, and a signed Sigstore provenance bundle (`*.intoto.jsonl`).
+
+Verification uses two complementary checks:
+
+- **Integrity:** `SHA256SUMS` lists the SHA-256 of the archive. `shasum` (or `sha256sum`) confirms the file was not altered after it was published.
+- **Authenticity:** [GitHub Artifact Attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations/using-artifact-attestations-to-establish-provenance-for-builds) bind that same file to a SLSA provenance statement, signed with Sigstore. The signing certificate is issued by GitHub's OIDC issuer (`https://token.actions.githubusercontent.com`) to the release workflow in this repository.
+
+### Check the checksum
 
 ```bash
 gh release download vX.Y.Z -R qveys/tm-exclusions \
   --pattern 'tm-exclusions-vX.Y.Z.tar.gz' --pattern SHA256SUMS
 shasum -a 256 -c SHA256SUMS
-gh attestation verify tm-exclusions-vX.Y.Z.tar.gz -R qveys/tm-exclusions
 ```
 
-`gh attestation verify` checks the provenance published to the repository's attestations API. To verify against the bundle attached to the release instead:
+Expected output (the file name matches the tag you downloaded):
+
+```text
+tm-exclusions-vX.Y.Z.tar.gz: OK
+```
+
+### Check the provenance and the signer identity
+
+Use GitHub CLI 2.102 or later (`gh attestation verify`). Pass `--signer-workflow` so verification accepts only attestations minted by this project's release workflow, not by any other workflow in the repository:
+
+```bash
+gh attestation verify tm-exclusions-vX.Y.Z.tar.gz \
+  -R qveys/tm-exclusions \
+  --signer-workflow qveys/tm-exclusions/.github/workflows/release.yml
+```
+
+`--cert-oidc-issuer` defaults to `https://token.actions.githubusercontent.com` (GitHub Actions). You do not need to pass it unless you want to spell it out.
+
+A successful run exits 0 and prints policy criteria similar to:
+
+```text
+Loaded digest sha256:<digest> for file://tm-exclusions-vX.Y.Z.tar.gz
+Loaded 1 attestation from GitHub API
+
+The following policy criteria will be enforced:
+- Predicate type must match:................ https://slsa.dev/provenance/v1
+- Source Repository URI must match:......... https://github.com/qveys/tm-exclusions
+- Subject Alternative Name must match regex: ^https://github.com/qveys/tm-exclusions/.github/workflows/release.yml
+- OIDC Issuer must match:................... https://token.actions.githubusercontent.com
+
+✓ Verification succeeded!
+
+The following 1 attestation matched the policy criteria
+```
+
+The digest must match the SHA-256 in `SHA256SUMS`. The expected signer identity is the workflow `.github/workflows/release.yml` at the tagged ref `refs/tags/vX.Y.Z` (for example `refs/tags/v1.4.2`). To also pin that git ref:
+
+```bash
+gh attestation verify tm-exclusions-vX.Y.Z.tar.gz \
+  -R qveys/tm-exclusions \
+  --signer-workflow qveys/tm-exclusions/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z
+```
+
+To verify against the Sigstore bundle attached to the release, instead of the attestations API (useful if you are not logged in to `gh`):
 
 ```bash
 gh release download vX.Y.Z -R qveys/tm-exclusions \
   --pattern 'tm-exclusions-vX.Y.Z.tar.gz.intoto.jsonl'
-gh attestation verify tm-exclusions-vX.Y.Z.tar.gz -R qveys/tm-exclusions \
+gh attestation verify tm-exclusions-vX.Y.Z.tar.gz \
+  -R qveys/tm-exclusions \
+  --signer-workflow qveys/tm-exclusions/.github/workflows/release.yml \
   --bundle tm-exclusions-vX.Y.Z.tar.gz.intoto.jsonl
 ```
+
+Any other exit status, or a signer workflow that is not `release.yml`, means the file should not be trusted.
