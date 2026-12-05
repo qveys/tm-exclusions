@@ -41,7 +41,9 @@ jobs:
           AUTO_PATCH_THRESHOLD: ${{ inputs.threshold }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          if ! printf '%s' "$AUTO_PATCH_THRESHOLD" | grep -Eq '^[1-9][0-9]*$'; then
+          # Match the entire value (Bash =~), so a newline cannot smuggle a valid line past grep.
+          threshold_re='^[1-9][0-9]*$'
+          if [[ ! "$AUTO_PATCH_THRESHOLD" =~ $threshold_re ]]; then
             echo "::error::threshold must be a positive integer"
             exit 1
           fi

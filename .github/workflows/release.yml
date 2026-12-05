@@ -34,7 +34,9 @@ jobs:
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if ! printf '%s' "$INPUT_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+          # Match the entire value (Bash =~), so a newline cannot smuggle a valid line past grep.
+          tag_re='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          if [[ ! "$INPUT_TAG" =~ $tag_re ]]; then
             echo "::error::tag must match vX.Y.Z (for example v1.4.1)"
             exit 1
           fi

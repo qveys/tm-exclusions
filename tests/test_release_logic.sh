@@ -760,6 +760,7 @@ assert_eq 1 "$(_run_validate 1.4.1)" "a tag without v is rejected"
 assert_eq 1 "$(_run_validate v1.4)" "an incomplete semver is rejected"
 assert_eq 1 "$(_run_validate 'v1.4.1-rc.1')" "a pre-release suffix is rejected"
 assert_eq 1 "$(_run_validate 'v1.4.1;echo pwned')" "a tag with a shell metacharacter is rejected"
+assert_eq 1 "$(_run_validate $'v1.4.1\ninvalid')" "a multiline tag is rejected"
 assert_eq 1 "$(_run_validate '')" "an empty tag is rejected"
 
 # ---------------------------------------------------------------------------
