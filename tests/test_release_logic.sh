@@ -782,6 +782,41 @@ assert_eq 1 "$(_run_validate 'v1.4.1;echo pwned')" "a tag with a shell metachara
 assert_eq 1 "$(_run_validate $'v1.4.1\ninvalid')" "a multiline tag is rejected"
 assert_eq 1 "$(_run_validate '')" "an empty tag is rejected"
 
+echo ""
+echo "--- Dispatch input validation (auto-patch.yml) ---"
+
+_AUTOPATCH="${SCRIPT_DIR}/.github/workflows/auto-patch.yml"
+awk '
+    /^      - name: Validate dispatch inputs$/ { step = 1; next }
+    step && /^        run: \|$/ { body = 1; next }
+    body && /^      - / { exit }
+    body { sub(/^          /, ""); print }
+' "$_AUTOPATCH" > "$WORK/validate-auto-patch.sh"
+assert_true "the auto-patch validate step can be extracted" \
+    test -s "$WORK/validate-auto-patch.sh"
+_ap_validate_line="$(grep -n "name: Validate dispatch inputs" "$_AUTOPATCH" | head -1 | cut -d: -f1)"
+_ap_checkout_line="$(grep -n "uses: actions/checkout@" "$_AUTOPATCH" | head -1 | cut -d: -f1)"
+assert_true "auto-patch validate step is present" \
+    test -n "$_ap_validate_line"
+assert_true "auto-patch validates inputs before checkout" \
+    test "$_ap_validate_line" -lt "$_ap_checkout_line"
+
+_run_auto_patch() {
+    local threshold="$1"
+    local dry="$2"
+    local rc=0
+    AUTO_PATCH_THRESHOLD="$threshold" DRY_RUN="$dry" \
+        bash -e "$WORK/validate-auto-patch.sh" >/dev/null 2>&1 || rc=$?
+    printf '%s' "$rc"
+}
+
+assert_eq 0 "$(_run_auto_patch 5 true)" "threshold 5 / dry_run true is accepted"
+assert_eq 0 "$(_run_auto_patch 1 false)" "threshold 1 / dry_run false is accepted"
+assert_eq 1 "$(_run_auto_patch 0 true)" "threshold 0 is rejected"
+assert_eq 1 "$(_run_auto_patch $'5\ninvalid' true)" "a multiline threshold is rejected"
+assert_eq 1 "$(_run_auto_patch '' true)" "an empty threshold is rejected"
+assert_eq 1 "$(_run_auto_patch 5 maybe)" "an invalid dry_run is rejected"
+
 # ---------------------------------------------------------------------------
 # 10. Signed release commit — `make release` publishes a signed commit
 #
