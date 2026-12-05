@@ -19,7 +19,7 @@ The maintainer has access to:
   - `master` — required pull requests (squash only), signed commits, linear history, required status checks, CodeQL, and Copilot code review. Branch deletion, force-pushes, and direct creation of `master` are blocked. This ruleset has **no bypass actors**.
   - `release/*` — signed commits, linear history, no deletion or force-pushes. [@qveys](https://github.com/qveys) can bypass it.
   - tags `v*` — signed tags, no update, deletion, or force-pushes. [@qveys](https://github.com/qveys) can bypass it.
-- **GitHub Actions secrets** on this repository: `HOUSEKEEPER_PRIVATE_KEY` (private key of the Housekeeper GitHub App) and `HOMEBREW_TOKEN` (fallback token for the Homebrew tap). Workflows may also read an optional `HOUSEKEEPER_APP_ID` secret; when it is unset they use the App's id `4537342`.
+- **GitHub Actions secrets** on this repository: `HOUSEKEEPER_PRIVATE_KEY` (private key of the Housekeeper GitHub App) and `HOMEBREW_TOKEN` (fallback token for the Homebrew tap). Workflows may also read an optional `HOUSEKEEPER_APP_ID` secret; when it is unset they use the App's id `4537342`. Handling, rotation, and the rule that secrets never enter the repository are in [`SECURITY.md`](SECURITY.md#secrets).
 - **The Housekeeper GitHub App** (id `4537342`). [`.github/workflows/release.yml`](.github/workflows/release.yml) mints a short-lived token with `contents: write` on this repository, and a second token scoped to [qveys/homebrew-tools](https://github.com/qveys/homebrew-tools) to update the official Homebrew formula after a `v*` tag. [`.github/workflows/auto-patch.yml`](.github/workflows/auto-patch.yml) can use the same App; that workflow is currently disabled.
 - **The official Homebrew tap** [qveys/homebrew-tools](https://github.com/qveys/homebrew-tools), which ships `Formula/tm-exclusions.rb` to users who `brew tap qveys/tools` and `brew install tm-exclusions`.
 - **GitHub Pages**. The project site is <https://qveys.github.io/tm-exclusions/>, built from this repository by [`.github/workflows/pages.yml`](.github/workflows/pages.yml) and deployed to the `github-pages` environment. There is no custom domain.
@@ -48,6 +48,18 @@ These accounts or apps help with reviews and maintenance. They are not maintaine
 
 Other repository automation (issue/PR triage, stale labels, Scorecard, CodeQL) runs as GitHub Actions with the permissions declared in [`.github/workflows/`](.github/workflows/).
 
+## Granting write access
+
+Before anyone is given write access, admin access, or access to secrets or ruleset bypass, the current maintainer does all of the following:
+
+1. **Reviews contribution history** — a record of sustained, good-quality pull requests to this project, not a single change.
+2. **Verifies identity** — confirms that the GitHub account is the person the maintainer has been working with, using that contribution history and, if needed, a side channel (for example email already used on signed-off commits).
+3. **Requires two-factor authentication** on that GitHub account.
+4. **Grants least privilege** — write access before admin; repository secrets and ruleset bypass only if the role cannot work without them.
+5. **Records the change** in this file (name, GitHub handle, and the access granted).
+
+Opening a pull request from a fork does not require this process.
+
 ## Becoming a maintainer
 
-The project currently has a single maintainer. A new maintainer is added only when [@qveys](https://github.com/qveys) invites them as a collaborator, grants the access they need, and records them in this file. There is no other path to repository admin, secrets, or ruleset bypass.
+The project currently has a single maintainer. A new maintainer is added only when [@qveys](https://github.com/qveys) has completed the checks above, invites them as a collaborator, grants the access they need, and records them in this file. There is no other path to repository admin, secrets, or ruleset bypass.

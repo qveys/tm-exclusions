@@ -1,13 +1,17 @@
 # Security Policy
 
-## Supported Versions
+## Supported versions and support window
 
-Security fixes target the latest minor release on `master`. Older releases are not patched — upgrade to the latest tagged version.
+Only the **latest published minor** receives bug fixes and security updates. Those fixes land on `master` and in the next tagged release of that minor.
 
-| Version | Supported |
-|--------:|:---------:|
-| Latest `v1.x` | ✅ |
-| Older `v1.x` | ❌ |
+A release **stops receiving security updates as soon as the next minor is published**. For example, when `v1.5.0` is tagged, every `v1.4.x` release is no longer supported. There are no backported patches. Upgrade to the latest tagged version.
+
+| Version | Bug fixes | Security updates |
+|--------:|:---------:|:----------------:|
+| Latest published minor | ✅ | ✅ |
+| Previous minors | ❌ | ❌ |
+
+General support (questions, bug reports that are not security reports) is through [GitHub issues](https://github.com/qveys/tm-exclusions/issues), on a best-effort basis. There is no guaranteed response time for those issues. Security reports follow the process below.
 
 ## Reporting a Vulnerability
 
@@ -34,7 +38,48 @@ Out of scope: behaviour of `tmutil` itself, macOS system-level issues, and theor
 
 ## Security assessment
 
-A security assessment of the most likely and impactful threats, existing mitigations, and residual risks is in [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md). Update that document when adding features or breaking changes.
+A security assessment of the most likely and impactful threats, the attack surface (entry points and critical code paths), existing mitigations, and residual risks is in [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md). Update that document when adding features or breaking changes.
+
+## Secrets
+
+Secrets belong only in GitHub Actions secrets for this repository. They must never be committed, written into workflow logs, or pasted into issues, pull requests, or chat.
+
+The secrets that exist today (names only) are:
+
+- `HOUSEKEEPER_PRIVATE_KEY` — private key of the Housekeeper GitHub App, used to mint **short-lived** installation tokens for the release workflow (and for the disabled auto-patch workflow).
+- `HOMEBREW_TOKEN` — fallback token for updating [qveys/homebrew-tools](https://github.com/qveys/homebrew-tools) when an App token cannot be minted. Prefer the short-lived App token. If this fallback is needed, it must stay a fine-grained token limited to that tap, as described in [`docs/PACKAGING.md`](docs/PACKAGING.md).
+
+Workflows may also read an optional `HOUSEKEEPER_APP_ID` secret; it is not set today, and the workflows then use the App id `4537342`.
+
+Only the maintainer listed in [`MAINTAINERS.md`](MAINTAINERS.md) can read or change these secrets. Rotate every secret at least **once a year**, and **immediately** if a leak is suspected or if the set of maintainers changes.
+
+GitHub **secret scanning** and **push protection** are enabled on the repository so that known secret formats are blocked from being pushed.
+
+## Dependency vulnerabilities
+
+Known vulnerabilities in repository and CI dependencies are tracked with Dependabot and reviewed on pull requests (see [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md)).
+
+- A pull request that introduces a **moderate or higher** known vulnerability is not merged. Dependency review is the merge gate for that rule.
+- **Low** severity findings are tracked with Dependabot and fixed within **30 days**.
+- A release is not cut while a **moderate or higher** finding remains open. Exceptions that are not exploitable in this project are recorded in the OpenVEX document below, not ignored silently.
+
+The CLI itself has no third-party runtime libraries. Findings in CI-only tooling (for example the markdownlint install) do not ship in the Homebrew package or in what `make install` copies onto a user's machine.
+
+## Static analysis
+
+Pull requests and `master` are scanned with CodeQL (GitHub Actions workflows and Ruby; those are the languages GitHub Default Setup reports for this repository), **ShellCheck**, and **actionlint**.
+
+- **High or critical** findings are fixed before merge.
+- **Medium** findings are fixed within **30 days**.
+- **Low** findings are handled on a best-effort basis.
+
+A finding that is a false positive may be dismissed only with a **written justification**: the comment on the GitHub code-scanning alert, or a short comment next to a ShellCheck or actionlint suppression.
+
+## Vulnerability publication and VEX
+
+Once a fix is released, the project publishes what was wrong, which versions were affected, how to tell if you are affected, and how to remediate, in `CHANGELOG.md` and in a [GitHub Security Advisory](https://github.com/qveys/tm-exclusions/security/advisories), unless the reporter asks otherwise.
+
+Machine-readable status for known findings that do not affect the released CLI is recorded in [`.vex/tm-exclusions.openvex.json`](.vex/tm-exclusions.openvex.json) (OpenVEX). That document currently states that [GHSA-238p-pmpm-9mq7](https://github.com/advisories/GHSA-238p-pmpm-9mq7) (KaTeX, a transitive dependency of the CI-only markdownlint toolchain) does not affect released assets.
 
 ## Disclosure
 

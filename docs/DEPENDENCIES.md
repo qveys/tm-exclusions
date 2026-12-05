@@ -35,7 +35,7 @@ These tools are not shipped to end users.
 
 - **Dependabot version updates** ([`.github/dependabot.yml`](../.github/dependabot.yml)) open weekly pull requests on `master` for `github-actions` (workflow pins) and for the `npm` ecosystem in `.github/tools/markdownlint`.
 - **Dependabot security updates** are enabled on the repository.
-- **Dependency review** runs on pull requests whose head branch is in this repository ([`.github/workflows/security.yml`](../.github/workflows/security.yml)) and is a required status check on `master`.
+- **Dependency review** runs on pull requests whose head branch is in this repository ([`.github/workflows/security.yml`](../.github/workflows/security.yml)) and is a required status check on `master`. The merge and release rules for vulnerability severity are in [`SECURITY.md`](../SECURITY.md#dependency-vulnerabilities).
 - **OpenSSF Scorecard** ([`.github/workflows/scorecard.yml`](../.github/workflows/scorecard.yml)) publishes supply-chain checks, including pinned dependencies. Results: <https://scorecard.dev/viewer/?uri=github.com/qveys/tm-exclusions>.
 
 A new CI tool should follow the same pattern: pin a version (SHA and/or a verified checksum, or a lockfile) and, when it has a supported package ecosystem, add it to Dependabot.

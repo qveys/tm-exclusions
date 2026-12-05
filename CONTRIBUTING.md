@@ -24,7 +24,27 @@ See [`AGENTS.md`](AGENTS.md) for the full architecture, build commands, and Bash
 - **Never load a script with `source <(…)` in tests** (silent false green under Bash 3.2: it returns 0 without defining anything). Write it to a temporary file with `write_functions_file`, `source` that file, then call `require_functions` (both in `tests/test_helpers.sh`); `test_summary` fails a suite that ran no assertion.
 - **Tests run under the pinned `/bin/bash`.** That is Bash 3.2 on macOS, which is what the project targets; on Linux `/bin/bash` is the system bash, so Linux CI does not check 3.2. The Makefile pins `TEST_BASH` to `/bin/bash` and exports a `bash` symlink to it first in `PATH` (`TEST_SHIM_DIR`, also set up by `tests/test_helpers.sh` for direct suite runs), so every `bash` the suites or their children start uses it — including `env`, shebangs and hook internals. Each suite prints its own shell version and the shim target (`test shell: …; test interpreter: …`) on stderr. Tests that rebuild `PATH` from scratch must keep `${TEST_SHIM_DIR}` first.
 
-## Timing the tests
+## Tests
+
+Run the suites locally with `make test`. Run the full gate with `make check` (ShellCheck, config validation, locale parity, website texts, then the same suites). `make test-summary` runs the same suites quietly and prints only the totals and the failures.
+
+`make test` runs every file under `tests/` that the Makefile lists, in this order: the main smoke suite (`tests/smoke.bats-like.sh`), then dedicated suites for safety, release logic, the config validator, locale parity, the website build, the test shim, category sections, the dynamic scan and its pruning, `test-summary`, the apps and PATH inventories, the pre-commit hook, the end-of-run banner, category scaffolding, the loader guard, temporary-file signal handling, the optional tmux interface, status prefetch, traces, `$HOME` edge cases, uninstall edge cases, and version display. Some suites skip parts when a tool is missing (for example tmux). They run against `--dry-run` or in-process helpers; they must not need sudo or a real Time Machine volume. Ground rules for writing tests are above.
+
+### Continuous integration
+
+On every push to `master`, and on every pull request whose head branch is in this repository, [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs **ShellCheck** (`make lint`) and **Smoke tests** (`make test`). Both checks are required on `master`. actionlint, markdownlint, and dependency review run in their own workflows.
+
+Pull requests from forks do not run ShellCheck, the smoke suites, or dependency review in CI (those jobs only start when the head branch is in this repository). The maintainer should run `make check` locally before merging a fork.
+
+### Reading the results
+
+Each suite prints `PASS` or `FAIL` per assertion, then a `Tests run / Passed / Failed` summary. A single failed assertion makes the suite — and `make test` / `make check` — exit non-zero. In GitHub Actions, open the **Smoke tests** job and read the same summaries in the log; a red required check means the pull request cannot be merged until it is green (or the change is dropped).
+
+### What must be tested
+
+Every **bug fix** and every **feature or behaviour change** must add or update tests in `tests/`. A behaviour change (a major change for this rule) is any change that alters command-line flags, exit codes, config format, which paths are excluded or scanned, privilege or `sudo` behaviour, install or uninstall, or release packaging. Documentation-only, typo, and comment-only changes do not need new tests.
+
+### Timing
 
 On the reference Apple M4 Pro, aim for a median below three minutes for `make test` with Bash 5 on PATH, Python 3 and tmux installed. Run `time make test` three times in succession and compare the assertion totals printed by each suite. Record the shell version and any reported skips so the runs exercise the same cases.
 
@@ -111,7 +131,7 @@ That adds a `Signed-off-by: Your Name <email>` trailer. It is separate from the 
 ## Pull requests
 
 1. Fork and branch from `master` (`feat/<topic>`, `fix/<topic>`, `chore/<topic>`).
-2. Run `make check` before pushing. Sign off your commits with `git commit -s` (see [Developer Certificate of Origin](#developer-certificate-of-origin)).
+2. Run `make check` before pushing. Sign off your commits with `git commit -s` (see [Developer Certificate of Origin](#developer-certificate-of-origin)). Add or update tests when the change is a bug fix or a behaviour change (see [Tests](#tests)).
 3. Open the PR against `master`. The PR template walks you through the checklist.
 4. CI must be green: ShellCheck and smoke tests ([`ci.yml`](.github/workflows/ci.yml)), actionlint and markdownlint ([`lint.yml`](.github/workflows/lint.yml)), dependency review, and label/title normalization. The lychee link check ([`links.yml`](.github/workflows/links.yml)) runs on pull requests that touch documentation (and once a week on `master`).
 5. Squash merges only.

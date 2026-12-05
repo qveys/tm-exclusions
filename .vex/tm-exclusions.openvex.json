@@ -1,0 +1,49 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/qveys/tm-exclusions/raw/master/.vex/tm-exclusions.openvex.json",
+  "author": "Quentin Veys <contact@quentinveys.be>",
+  "role": "maintainer",
+  "timestamp": "2026-12-05T18:00:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://github.com/advisories/GHSA-238p-pmpm-9mq7",
+        "name": "GHSA-238p-pmpm-9mq7",
+        "aliases": [
+          "CVE-2026-103923"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:github/qveys/tm-exclusions"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "KaTeX is a transitive npm dependency of markdownlint-cli2 (markdownlint-cli2 → markdownlint → micromark-extension-math → katex), installed only in GitHub Actions from .github/tools/markdownlint to lint Markdown. The Homebrew formula and make install copy only the Bash CLI, the catalog, and locale files. Released assets do not contain the katex package."
+    },
+    {
+      "vulnerability": {
+        "@id": "https://github.com/advisories/GHSA-238p-pmpm-9mq7",
+        "name": "GHSA-238p-pmpm-9mq7",
+        "aliases": [
+          "CVE-2026-103923"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:github/qveys/tm-exclusions",
+          "subcomponents": [
+            {
+              "@id": "pkg:npm/katex@0.16.47"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "When the CI job installs markdownlint-cli2, katex is present on the runner only as a transitive lint dependency. This advisory applies when KaTeX is combined with a separate prototype-pollution bug and attacker-controlled mathematical expressions. The lint job does not expose a KaTeX renderer to untrusted TeX, and it is not part of the CLI that users run."
+    }
+  ]
+}

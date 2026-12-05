@@ -38,6 +38,31 @@ The CLI's behaviour is described in [`ARCHITECTURE.md`](ARCHITECTURE.md). How to
 - This repository versus the separate tap repository that Homebrew users actually install from.
 - The tool versus `tmutil` and macOS, which ultimately apply exclusions.
 
+## Attack surface
+
+There is no network daemon. The useful attack surface is the CLI on the user's Mac, the files and variables it reads, the privileged `tmutil` calls it may make, and the paths by which a build reaches users or CI credentials.
+
+### Entry points
+
+- **Command-line arguments.** `parse_args()` in `tm_exclusions.sh` selects the mode (`--dry-run`, `--uninstall`, `--add`, and the others), flags, and paths the user passes.
+- **Environment variables.** Overrides such as `TM_EXCLUSIONS_DEFAULT_CONF`, `TM_EXCLUSIONS_EXTRA_CONF`, `TM_EXCLUSIONS_LOCALES_DIR`, `TM_EXCLUSIONS_REPORT`, and the flags documented in the README can change which files are loaded or where output is written.
+- **Configuration files.** The built-in catalog (`default.conf`), `~/.config/tm_exclusions/custom.conf`, and an optional extra file pointed to by `TM_EXCLUSIONS_EXTRA_CONF` are parsed as `type|target|reason` lines. Locale files under `locales/` are `source`d.
+- **`sudo` / `tmutil`.** Status checks use unprivileged `tmutil isexcluded`. Applying or removing an exclusion on a path the user cannot write uses `sudo tmutil … -p`. The user may be prompted for a password.
+- **Installation.** Users install with Homebrew from [qveys/homebrew-tools](https://github.com/qveys/homebrew-tools) or with `make install` from a checkout or release tarball. A trojaned formula, tarball, or install step would run as the user (and sometimes with administrator rights for the install prefix).
+- **CI workflows.** [`.github/workflows/`](../.github/workflows/) run on pushes, pull requests, a weekly schedule, and `workflow_dispatch`. Fork pull requests are untrusted input (titles, branches, files).
+- **Release pipeline.** A signed `v*` tag starts [`.github/workflows/release.yml`](../.github/workflows/release.yml), which creates the GitHub Release, computes the tarball SHA-256, and updates the Homebrew tap using a Housekeeper App token or the `HOMEBREW_TOKEN` fallback.
+
+### Critical code paths
+
+- `load_config()` / `parse_config_file()` / `append_conf_path_target()` — how rules and settings are read and how globs are expanded before any `tmutil` call.
+- `resolve_default_conf()` and `resolve_locales_dir()` — which catalog and locale files are loaded or sourced, including environment overrides (the locales override is ignored when running as root).
+- `normalize_path()`, `keep_blocks()`, `check_keeps()`, and `scripts/check-conf.sh` — path canonicalisation, `keep` protection, and catalog syntax checks (including rejection of `..` in shipped files).
+- `process_path()`, `path_needs_privilege()`, `tm_add_exclusion()`, `tm_remove_exclusion()`, and the `sudo_*` helpers — the only paths that mutate Time Machine state, and the only paths that may invoke `sudo`.
+- `scan_dynamic_patterns()` — the `find "$HOME" -maxdepth 6` scan that discovers pattern matches.
+- [`.github/workflows/release.yml`](../.github/workflows/release.yml) and [`.github/workflows/auto-patch.yml`](../.github/workflows/auto-patch.yml) (the latter is disabled) — the only workflows that mint the Housekeeper token or write to the tap.
+
+The threats below are organised around these entry points and paths.
+
 ## Threats and mitigations
 
 ### Config injection
