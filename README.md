@@ -15,6 +15,7 @@
   <img src="https://img.shields.io/badge/bash-3.2%2B-green?style=flat-square&logo=gnubash&logoColor=white" alt="Bash 3.2+"/>
   <img src="https://img.shields.io/badge/macOS-compatible-black?style=flat-square&logo=apple&logoColor=white" alt="macOS"/>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/qveys/tm-exclusions?style=flat-square" alt="License"/></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/qveys/tm-exclusions"><img src="https://api.scorecard.dev/projects/github.com/qveys/tm-exclusions/badge" alt="OpenSSF Scorecard"/></a>
 </p>
 
 <details open>
