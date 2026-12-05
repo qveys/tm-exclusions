@@ -7,3 +7,11 @@ self-hosted-runner:
     - dokploy
     - vps-openclaw
     - openclaw
+
+# GitHub added the top-level `cache-mode` key in September 2026; actionlint
+# v1.7.12 does not know it yet. Remove this once actionlint supports it.
+# https://github.com/ossf/scorecard-action#workflow-linters
+paths:
+  .github/workflows/scorecard.yml:
+    ignore:
+      - 'unexpected key "cache-mode"'
