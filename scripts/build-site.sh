@@ -61,6 +61,21 @@ EOF
 
 die() { printf 'build-site: error: %s\n' "$*" >&2; exit 1; }
 
+# Copy regular files from <src> into <dst>. Unlike `find -exec cp ... \;`,
+# a failed cp fails the build (find would still exit 0). Hidden names such as
+# .nojekyll are included; symlinks and directories are skipped.
+copy_regular_files() { # <src-dir> <dst-dir>
+    local src="$1" dst="$2" f dest
+    [[ -d "$src" ]] || die "copy source missing: ${src}"
+    mkdir -p "$dst" || die "cannot create ${dst}"
+    for f in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+        [[ -f "$f" && ! -L "$f" ]] || continue
+        dest="${dst}/$(basename -- "$f")"
+        cp "$f" "$dest" || die "copy failed: ${f}"
+        [[ -f "$dest" ]] || die "copied file missing: ${dest}"
+    done
+}
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --check) CHECK_ONLY=1 ;;
@@ -403,16 +418,19 @@ for code in "${LANGS[@]}"; do
 done
 
 # Static files at the top of site/ (styles.css, .nojekyll, ...), copied as is.
-find "$SITE_DIR" -maxdepth 1 -type f -exec cp {} "$OUT_DIR"/ \;
+copy_regular_files "$SITE_DIR" "$OUT_DIR"
 [[ -f "${OUT_DIR}/styles.css" ]] || die "styles.css missing from ${SITE_DIR}"
 
 # Shared assets (demo GIF, …) live in docs/assets/ so the README can use the
 # same files. Copied into _site/assets/ for GitHub Pages.
 ASSETS_SRC="${ROOT}/docs/assets"
-[[ -f "${ASSETS_SRC}/demo.gif" ]] || die "demo GIF missing: ${ASSETS_SRC}/demo.gif"
-[[ -f "${ASSETS_SRC}/still-dry-run.png" ]] || die "demo still missing: ${ASSETS_SRC}/still-dry-run.png"
-mkdir -p "${OUT_DIR}/assets"
-find "$ASSETS_SRC" -maxdepth 1 -type f -exec cp {} "${OUT_DIR}/assets"/ \;
+[[ -s "${ASSETS_SRC}/demo.gif" ]] || die "demo GIF missing: ${ASSETS_SRC}/demo.gif"
+[[ -s "${ASSETS_SRC}/still-dry-run.png" ]] || die "demo still missing: ${ASSETS_SRC}/still-dry-run.png"
+copy_regular_files "$ASSETS_SRC" "${OUT_DIR}/assets"
+for f in "${OUT_DIR}/assets"/* "${OUT_DIR}/assets"/.[!.]* "${OUT_DIR}/assets"/..?*; do
+    [[ -f "$f" && ! -L "$f" ]] || continue
+    [[ -s "$f" ]] || die "copied asset empty: ${f}"
+done
 
 if [[ $CHECK_ONLY -eq 1 ]]; then
     printf 'site OK: %s languages (%s), %s keys each\n' \
