@@ -44,12 +44,9 @@ A security assessment of the most likely and impactful threats, the attack surfa
 
 Secrets belong only in GitHub Actions secrets for this repository. They must never be committed, written into workflow logs, or pasted into issues, pull requests, or chat.
 
-The secrets that exist today (names only) are:
+The secret that exists today (name only) is:
 
-- `HOUSEKEEPER_PRIVATE_KEY` — private key of the Housekeeper GitHub App, used to mint **short-lived** installation tokens for the release workflow (and for the disabled auto-patch workflow).
-- `HOMEBREW_TOKEN` — fallback token for updating [qveys/homebrew-tools](https://github.com/qveys/homebrew-tools) when an App token cannot be minted. Prefer the short-lived App token. If this fallback is needed, it must stay a fine-grained token limited to that tap, as described in [`docs/PACKAGING.md`](docs/PACKAGING.md).
-
-Workflows may also read an optional `HOUSEKEEPER_APP_ID` secret; it is not set today, and the workflows then use the App id `4537342`.
+- `HOUSEKEEPER_PRIVATE_KEY` — private key of the Housekeeper GitHub App, used to mint **short-lived** installation tokens for the release workflow (and for the disabled auto-patch workflow). The App is identified by its public Client ID (`Iv23lit6RUopXahrI5WB`), overridable via the `HOUSEKEEPER_CLIENT_ID` repository variable. The Homebrew tap is updated with that App token only; there is no PAT fallback. A leftover `HOMEBREW_TOKEN` or `HOUSEKEEPER_APP_ID` repository secret can be deleted.
 
 Only the maintainer listed in [`MAINTAINERS.md`](MAINTAINERS.md) can read or change these secrets. Rotate every secret at least **once a year**, and **immediately** if a leak is suspected or if the set of maintainers changes.
 
@@ -59,7 +56,7 @@ GitHub **secret scanning** and **push protection** are enabled on the repository
 
 Known vulnerabilities in repository and CI dependencies are tracked with Dependabot and reviewed on pull requests (see [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md)).
 
-- A pull request that introduces a **moderate or higher** known vulnerability is not merged. This is a **maintainer rule**. Dependency review comments on pull requests whose head is in this repository, but the job currently continues on error (`continue-on-error: true`) and does not run on pull requests from forks, so it is not yet a reliable automated merge gate. Tightening that check is planned in a separate pull request.
+- A pull request that introduces a **moderate or higher** known vulnerability is not merged. Dependency review (`fail-on-severity: moderate`) is a required status check on `master` for pull requests whose head is in this repository, and a failing check blocks the merge. The job does not run on pull requests from forks, so those still need a maintainer review of the dependency diff. **Low** severity findings do not fail the check.
 - **Low** severity findings are tracked with Dependabot and fixed within **30 days**.
 - A release is not cut while a **moderate or higher** finding remains open. Exceptions that are not exploitable in this project are recorded in the OpenVEX document below, not ignored silently.
 
