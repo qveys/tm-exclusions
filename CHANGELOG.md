@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## v1.4.2
+
 ### Documentation
 
 - **Animated terminal demo** on the README and the website: a 25-second recording of `--version`, a `--dry-run` (16 paths, 4.4G that would be excluded) and an apply, plus a `tmutil isexcluded` check. The GIF lives in `docs/assets/demo.gif` and is copied into `_site/assets/` by `scripts/build-site.sh`. Regenerated with `docs/demo/generate.sh` (sources and notes in `docs/demo/`).
