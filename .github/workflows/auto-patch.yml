@@ -30,7 +30,7 @@ permissions:
 
 jobs:
   check-auto-patch:
-    runs-on: [self-hosted, linux, hostinger]
+    runs-on: ubuntu-latest
     steps:
       - name: Generate Housekeeper App Token
         id: app-token
@@ -52,9 +52,10 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           AUTO_PATCH_THRESHOLD: ${{ inputs.threshold || '5' }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           EXTRA_ARGS=""
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
+          if [ "${DRY_RUN}" = "true" ]; then
             EXTRA_ARGS="--dry-run"
           fi
           bash scripts/check-auto-patch.sh $EXTRA_ARGS
