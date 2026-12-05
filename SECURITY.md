@@ -32,6 +32,10 @@ This project is a Bash CLI that calls `tmutil` to manage Time Machine exclusions
 
 Out of scope: behaviour of `tmutil` itself, macOS system-level issues, and theoretical issues without a reproducible exploit on a stock macOS install.
 
+## Security assessment
+
+A security assessment of the most likely and impactful threats, existing mitigations, and residual risks is in [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md). Update that document when adding features or breaking changes.
+
 ## Disclosure
 
 Coordinated disclosure preferred. Once a fix is released, credit goes in `CHANGELOG.md` and the GitHub Security Advisory unless you request otherwise.

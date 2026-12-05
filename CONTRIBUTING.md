@@ -2,6 +2,8 @@
 
 Thanks for considering a contribution. This is a small Bash project — keep PRs focused, scripts portable, and changes well-tested.
 
+Project members, their roles, and who has access to sensitive resources are listed in [`MAINTAINERS.md`](MAINTAINERS.md).
+
 ## Quick start
 
 ```bash
@@ -16,7 +18,7 @@ See [`AGENTS.md`](AGENTS.md) for the full architecture, build commands, and Bash
 ## Ground rules
 
 - **Bash 3.2 compatibility only.** macOS ships Bash 3.2. No associative arrays, no `mapfile`/`readarray`, no `${var,,}`. `make lint` enforces this with ShellCheck.
-- **No external runtime dependencies.** The CLI must work on a stock macOS install.
+- **No external runtime dependencies.** The CLI must work on a stock macOS install. How those requirements, the Homebrew formula, and CI tools are selected, obtained, and tracked is described in [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md).
 - **`--dry-run` first.** Any change to `tmutil` calls must be testable in dry-run mode.
 - **Keep tests deterministic.** `tests/smoke.bats-like.sh` runs against `--dry-run`; it must not require sudo or real `tmutil` state.
 - **Never load a script with `source <(…)` in tests** (silent false green under Bash 3.2: it returns 0 without defining anything). Write it to a temporary file with `write_functions_file`, `source` that file, then call `require_functions` (both in `tests/test_helpers.sh`); `test_summary` fails a suite that ran no assertion.
@@ -96,10 +98,20 @@ git config --global commit.gpgsign true
 git config --global tag.gpgsign true
 ```
 
+## Developer Certificate of Origin
+
+By contributing, you certify that you have the right to submit the work and that you agree to the [Developer Certificate of Origin](https://developercertificate.org/). Please sign off every commit:
+
+```bash
+git commit -s
+```
+
+That adds a `Signed-off-by: Your Name <email>` trailer. It is separate from the GPG (or SSH) signature required on `master`.
+
 ## Pull requests
 
 1. Fork and branch from `master` (`feat/<topic>`, `fix/<topic>`, `chore/<topic>`).
-2. Run `make check` before pushing.
+2. Run `make check` before pushing. Sign off your commits with `git commit -s` (see [Developer Certificate of Origin](#developer-certificate-of-origin)).
 3. Open the PR against `master`. The PR template walks you through the checklist.
 4. CI must be green: ShellCheck and smoke tests ([`ci.yml`](.github/workflows/ci.yml)), actionlint and markdownlint ([`lint.yml`](.github/workflows/lint.yml)), dependency review, and label/title normalization. The lychee link check ([`links.yml`](.github/workflows/links.yml)) runs on pull requests that touch documentation (and once a week on `master`).
 5. Squash merges only.

@@ -10,6 +10,9 @@ This file provides guidance to AI agentic LLM CLI tools when working with code i
 
 ## Maintainer docs
 
+- **`MAINTAINERS.md`** — project members, roles, and access to sensitive resources.
+- **`docs/DEPENDENCIES.md`** — how runtime and CI dependencies are selected, obtained, and tracked.
+- **`docs/THREAT_MODEL.md`** — security assessment (actors, threats, mitigations).
 - **`docs/PACKAGING.md`** — `make install` vs Homebrew, tap release automation.
 - **`docs/I18N.md`** — English/French strings in `locales/{en,fr}.sh`, sourced at runtime.
 - **`docs/DEV_TOOLING.md`** — `.cursor` / `AGENTS.md` vs archived `.claude/`.

@@ -237,7 +237,7 @@ lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 
 # Markdown files checked by markdownlint-cli2 (via .markdownlint-cli2.jsonc)
 # and by lychee (via lychee.toml). Globs are passed quoted so lychee expands them.
-MARKDOWN_LINK_INPUTS = README.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md AGENTS.md CLAUDE.md CHANGELOG.md '.github/**/*.md' 'docs/**/*.md'
+MARKDOWN_LINK_INPUTS = README.md CONTRIBUTING.md MAINTAINERS.md SECURITY.md CODE_OF_CONDUCT.md AGENTS.md CLAUDE.md CHANGELOG.md '.github/**/*.md' 'docs/**/*.md'
 
 lint-workflows: ## Lint GitHub Actions workflows with actionlint
 	@if ! command -v actionlint >/dev/null 2>&1; then \

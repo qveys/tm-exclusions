@@ -659,6 +659,18 @@ CI handles the rest: creates GitHub release, computes tarball SHA256, and update
 
 ---
 
+## 📚 Documentation
+
+- [Contributing](CONTRIBUTING.md) — how to build, test, and submit changes
+- [Maintainers](MAINTAINERS.md) — project members, roles, and access to sensitive resources
+- [Dependencies](docs/DEPENDENCIES.md) — how runtime and CI dependencies are selected, obtained, and tracked
+- [Architecture](docs/ARCHITECTURE.md) — control flow, config, and `tmutil` behaviour
+- [Threat model](docs/THREAT_MODEL.md) — security assessment
+- [Security policy](SECURITY.md) — how to report a vulnerability
+- [Code of conduct](CODE_OF_CONDUCT.md)
+
+---
+
 ## 📄 License
 
 MIT

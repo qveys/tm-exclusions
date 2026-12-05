@@ -9,6 +9,7 @@ on:
     paths:
       - "README.md"
       - "CONTRIBUTING.md"
+      - "MAINTAINERS.md"
       - "SECURITY.md"
       - "CODE_OF_CONDUCT.md"
       - "AGENTS.md"
@@ -24,6 +25,7 @@ on:
     paths:
       - "README.md"
       - "CONTRIBUTING.md"
+      - "MAINTAINERS.md"
       - "SECURITY.md"
       - "CODE_OF_CONDUCT.md"
       - "AGENTS.md"
