@@ -836,5 +836,61 @@ assert_true "make release: the release commit is signed (-S)" \
 assert_true "make release: a missing signing key stops the target before the bump" \
     grep -q 'the release commit must be signed' "$REPO_MAKEFILE"
 
+# ---------------------------------------------------------------------------
+# 11. Attested release assets — provenance is attached without changing
+#     the Homebrew tarball URL (GitHub's auto tag archive).
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- Attested release assets (release.yml) ---"
+
+assert_true "release.yml requests id-token: write for Sigstore" \
+    grep -q "id-token: write" "$WORKFLOW"
+assert_true "release.yml requests attestations: write" \
+    grep -q "attestations: write" "$WORKFLOW"
+assert_true "attest-build-provenance is pinned to v4.2.2 by full SHA" \
+    grep -qF "uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2" "$WORKFLOW"
+# shellcheck disable=SC2016
+assert_true "Homebrew SHA256 is still computed from archive/refs/tags" \
+    grep -qF 'URL="https://github.com/${REPO}/archive/refs/tags/${TAG}.tar.gz"' "$WORKFLOW"
+# shellcheck disable=SC2016
+assert_true "the Sigstore bundle is uploaded as *.intoto.jsonl" \
+    grep -qF 'BUNDLE_ASSET="${ARCHIVE}.intoto.jsonl"' "$WORKFLOW"
+
+awk '
+    /^      - name: Build signed release assets$/ { step = 1; next }
+    step && /^        run: \|$/ { body = 1; next }
+    body && /^      - / { exit }
+    body { sub(/^          /, ""); print }
+' "$WORKFLOW" > "$WORK/build-assets.sh"
+assert_true "the build-assets step can be extracted from release.yml" \
+    test -s "$WORK/build-assets.sh"
+
+_assets_out="${WORK}/assets-output"
+: > "$_assets_out"
+_assets_dir="${WORK}/assets-run"
+mkdir -p "$_assets_dir"
+# Run the extracted script from a temp dir, with GIT_DIR pointing at this
+# checkout, so git archive sees the real tree without dirtying it.
+_build_rc=0
+_build_out="$(
+    cd "$_assets_dir" || exit 1
+    GIT_DIR="${SCRIPT_DIR}/.git" \
+    TAG=v0.0.0-test \
+    GITHUB_OUTPUT="$_assets_out" \
+    bash -e "$WORK/build-assets.sh" 2>&1
+)" || _build_rc=$?
+assert_eq 0 "$_build_rc" "extracted build-assets script exits 0 (output: ${_build_out})"
+assert_true "build-assets writes archive= to GITHUB_OUTPUT" \
+    grep -q "^archive=tm-exclusions-v0.0.0-test.tar.gz$" "$_assets_out"
+assert_true "the deterministic tarball was created" \
+    test -s "${_assets_dir}/tm-exclusions-v0.0.0-test.tar.gz"
+assert_true "SHA256SUMS names the tarball" \
+    grep -q "  tm-exclusions-v0.0.0-test.tar.gz$" "${_assets_dir}/SHA256SUMS"
+# shellcheck disable=SC2016  # $1 is a bash -c positional, not a test-script expansion
+assert_true "the archive contains the CLI under the tag prefix" \
+    bash -c 'tar -tzf "$1" | grep -q "^tm-exclusions-v0.0.0-test/tm_exclusions.sh$"' _ "${_assets_dir}/tm-exclusions-v0.0.0-test.tar.gz"
+# shellcheck disable=SC2016
+assert_true "SHA256SUMS verifies the tarball" \
+    bash -c 'cd "$1" && sha256sum -c SHA256SUMS --strict' _ "$_assets_dir"
 
 test_summary

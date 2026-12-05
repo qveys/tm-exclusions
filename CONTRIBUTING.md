@@ -146,6 +146,8 @@ make tag VERSION=x.y.z       # pushes signed tag, triggers release.yml
 
 The `tag` ruleset enforces signed annotated tags. `make tag` fails fast if `user.signingkey` is unset.
 
+The release workflow also attaches a deterministic source archive (`tm-exclusions-<tag>.tar.gz`), a `SHA256SUMS` file, and a Sigstore provenance bundle (`*.intoto.jsonl`). The Homebrew formula still uses GitHub's auto-generated tag archive; that URL does not change. See [Verifying a release](SECURITY.md#verifying-a-release) and [`docs/PACKAGING.md`](docs/PACKAGING.md).
+
 ## Reporting issues
 
 - Bugs → use the **Bug report** issue template.

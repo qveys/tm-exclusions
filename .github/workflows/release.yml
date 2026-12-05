@@ -1,8 +1,10 @@
 name: Release
 
-# On tag v*, create/update GitHub Release with notes from CHANGELOG.md
-# and bump Formula/tm-exclusions.rb in qveys/homebrew-tools using a
-# per-job token minted by the Housekeeper App (installed on the tap).
+# On tag v*, create/update GitHub Release with notes from CHANGELOG.md,
+# attach a deterministic source archive with SHA256SUMS and a Sigstore
+# provenance bundle, and bump Formula/tm-exclusions.rb in qveys/homebrew-tools
+# using a per-job token minted by the Housekeeper App (installed on the tap).
+# The Homebrew formula keeps pointing at GitHub's auto tag archive.
 
 on:
   push:
@@ -11,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to re-sync to the tap (e.g. v1.2.0)"
+        description: "Existing release tag to re-sync to the tap and refresh attested assets (e.g. v1.2.0)"
         required: true
         type: string
 
@@ -26,6 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       # Reject a hand-typed tag before checkout uses it as ref (OSPS-BR-01.04).
       # The value is only read from env, never interpolated into the shell script.
@@ -118,6 +122,40 @@ jobs:
               gh release create "$TAG" --title "tm-exclusions $TAG" --generate-notes
             fi
           fi
+
+      # Deterministic source archive, checksum manifest, and a signed SLSA
+      # provenance attestation (Sigstore). These are extra release assets;
+      # the Homebrew formula still uses GitHub's archive/refs/tags URL below.
+      - name: Build signed release assets
+        id: assets
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          ARCHIVE="tm-exclusions-${TAG}.tar.gz"
+          # gzip -n omits the timestamp so the archive is reproducible.
+          git archive --format=tar --prefix="tm-exclusions-${TAG}/" HEAD \
+            | gzip -n > "$ARCHIVE"
+          sha256sum "$ARCHIVE" > SHA256SUMS
+          echo "archive=$ARCHIVE" >> "$GITHUB_OUTPUT"
+
+      - name: Attest build provenance
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ steps.assets.outputs.archive }}
+            SHA256SUMS
+
+      - name: Upload attested assets
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+          ARCHIVE: ${{ steps.assets.outputs.archive }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          BUNDLE_ASSET="${ARCHIVE}.intoto.jsonl"
+          cp "$BUNDLE" "$BUNDLE_ASSET"
+          gh release upload "$TAG" "$ARCHIVE" SHA256SUMS "$BUNDLE_ASSET" --clobber
 
       - name: Compute tarball SHA256
         id: sha256

@@ -84,3 +84,23 @@ Machine-readable status for known findings that do not affect the released CLI i
 ## Disclosure
 
 Coordinated disclosure preferred. Once a fix is released, credit goes in `CHANGELOG.md` and the GitHub Security Advisory unless you request otherwise.
+
+## Verifying a release
+
+Starting with the first release cut after this documentation landed, each GitHub Release attaches a deterministic source archive, a `SHA256SUMS` manifest, and a signed Sigstore provenance bundle (`*.intoto.jsonl`). Verify a download with:
+
+```bash
+gh release download vX.Y.Z -R qveys/tm-exclusions \
+  --pattern 'tm-exclusions-vX.Y.Z.tar.gz' --pattern SHA256SUMS
+shasum -a 256 -c SHA256SUMS
+gh attestation verify tm-exclusions-vX.Y.Z.tar.gz -R qveys/tm-exclusions
+```
+
+`gh attestation verify` checks the provenance published to the repository's attestations API. To verify against the bundle attached to the release instead:
+
+```bash
+gh release download vX.Y.Z -R qveys/tm-exclusions \
+  --pattern 'tm-exclusions-vX.Y.Z.tar.gz.intoto.jsonl'
+gh attestation verify tm-exclusions-vX.Y.Z.tar.gz -R qveys/tm-exclusions \
+  --bundle tm-exclusions-vX.Y.Z.tar.gz.intoto.jsonl
+```

@@ -61,7 +61,21 @@ brew install tm-exclusions
 
 The release job (`.github/workflows/release.yml`) **fully replaces** `Formula/tm-exclusions.rb` in the tap with this repo’s copy at the released tag, then patches the `url`, `sha256`, and `version` lines. The install stanza therefore always matches what the release tarball actually ships — no manual sync required when the install layout changes.
 
-If a past release (e.g. before this auto-sync was in place) left a stale install stanza in the tap, re-run the workflow manually against that tag to re-sync without cutting a new release: **Actions → Release → Run workflow** (select `master` as the branch — older tags predate the `workflow_dispatch` trigger) **→ tag: `vX.Y.Z`**.
+If a past release (e.g. before this auto-sync was in place) left a stale install stanza in the tap, re-run the workflow manually against that tag to re-sync without cutting a new release: **Actions → Release → Run workflow** (select `master` as the branch — older tags predate the `workflow_dispatch` trigger) **→ tag: `vX.Y.Z`**. The same re-run also rebuilds and re-uploads the attested source archive, `SHA256SUMS`, and the Sigstore bundle for that tag (existing release notes are left unchanged).
+
+## Attested release assets
+
+The release workflow attaches three extra assets, separate from the Homebrew tarball:
+
+| Asset | Role |
+|-------|------|
+| `tm-exclusions-<tag>.tar.gz` | Deterministic `git archive` of the tagged commit (`gzip -n`, so the hash does not depend on the build time) |
+| `SHA256SUMS` | SHA-256 of that archive |
+| `tm-exclusions-<tag>.tar.gz.intoto.jsonl` | Sigstore bundle of the GitHub artifact attestation (SLSA build provenance) |
+
+The Homebrew formula **keeps** pointing at GitHub's auto-generated archive (`https://github.com/qveys/tm-exclusions/archive/refs/tags/vX.Y.Z.tar.gz`). That file is produced by GitHub from the tag and is a different byte stream from the `git archive` asset, so their checksums must not be mixed up.
+
+How to verify a download is documented in [`SECURITY.md`](../SECURITY.md#verifying-a-release). `make release` and `make tag` stay the same: after this change, the next `make tag` is enough for a new release to get the attested assets. To backfill recent already-published tags (OpenSSF Scorecard looks at the last five releases), re-run the Release workflow on each tag as described above.
 
 ## Release cadence and automation
 
