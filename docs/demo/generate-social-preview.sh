@@ -23,7 +23,7 @@ if ! TM_REPO="$(CDPATH='' cd -P -- "$REPO" >/dev/null 2>&1 && pwd)"; then
     exit 1
 fi
 
-HTML="${HERE}/social-preview.html"
+HTML="${TM_REPO}/docs/demo/social-preview.html"
 OUT="${TM_REPO}/docs/assets/social-preview.png"
 [[ -f "$HTML" ]] || {
     printf 'generate-social-preview.sh: error: template not found: %s\n' "$HTML" >&2
