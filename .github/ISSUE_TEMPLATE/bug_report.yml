@@ -1,7 +1,7 @@
 name: 🐞 Bug report
 description: Report a reproducible bug in tm-exclusions.
 title: "🐞 fix: <short description>"
-labels: ["🐛 Type: Bug", "🟢 Status: Triage"]
+labels: ["🐞 Type: Bug", "🚦 Status: Needs Triage"]
 body:
   - type: markdown
     attributes:

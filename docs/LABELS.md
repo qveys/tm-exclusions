@@ -1,10 +1,10 @@
 # GitHub Labels
 
-Inventaire des labels actuellement configurés sur `qveys/tm-exclusions`, relevé le **2026-04-06** et mis à jour avec chaque PR.
+Inventaire des labels actuellement configurés sur `qveys/tm-exclusions`, relevé le **2026-12-06** et mis à jour avec chaque PR.
 
 Style: labels avec emoji.
 
-Total: `45` labels.
+Total: `48` labels.
 
 ## Auto-labeling
 
@@ -205,6 +205,7 @@ Schema:
 | `🚦 Status: In Progress` | `#4fc3f7` | Currently being worked on. | Une PR active traite déjà le sujet. |
 | `🚦 Status: Invalid` | `#eceff1` | Not reproducible or not aligned with project scope. | Signalement non reproductible ou hors du périmètre du projet. |
 | `🚦 Status: Needs Info` | `#ff8a65` | More information is required from the reporter or stakeholder. | Il manque le contexte, la config, ou les étapes de reproduction. |
+| `🚦 Status: Needs Triage` | `#fbca04` | Maintainer needs to evaluate this issue. | Issue ouverte depuis un modèle, pas encore triée. |
 | `🚦 Status: On Hold` | `#90a4ae` | Work paused for now; revisit later. | Le sujet reste ouvert mais n'est pas traité tout de suite. |
 | `🚦 Status: Ready` | `#00c853` | Ready to merge or ship. | La PR est prête, il ne reste qu'à merger. |
 | `🚦 Status: Review Needed` | `#ffd54f` | Work is done; review is pending. | Le code est prêt mais attend une revue. |
@@ -226,8 +227,8 @@ Schema:
 
 | Label | Couleur | Description | Usage / Exemple |
 | --- | --- | --- | --- |
-| `🕰️ Automation: Stale issue` | `#cfd8dc` | Marque une issue sans activité récente (bot stale). | Appliqué automatiquement lors du tri des issues inactives, avant fermeture éventuelle. |
-| `🕰️ Automation: Stale pull request` | `#cfd8dc` | Marque une PR sans activité récente (bot stale). | Appliqué automatiquement lors du tri des PR inactives, avant fermeture éventuelle. |
+| `🕰️ Automation: Stale issue` | `#cfd8dc` | Marque une issue sans activité récente (workflow stale). | Appliqué automatiquement lors du tri des issues inactives, avant fermeture éventuelle. |
+| `🕰️ Automation: Stale pull request` | `#cfd8dc` | Marque une PR sans activité récente (workflow stale). | Appliqué automatiquement lors du tri des PR inactives, avant fermeture éventuelle. |
 
 ## Meta et Source
 
@@ -235,6 +236,8 @@ Schema:
 | --- | --- | --- | --- |
 | `🤖 Source: Dependabot` | `#0366d6` | Automated updates created by Dependabot. | PR ouverte automatiquement par Dependabot. |
 | `🧰 Ecosystem: github-actions` | `#2088ff` | Changes related to GitHub Actions maintenance or updates. | Mise à jour d'une action `actions/*` ou d'un workflow GitHub. |
-| `🧷 Meta: Good First Issue` | `#7e57c2` | Good entry point for newcomers. | Petite amélioration isolée, bien cadrée et simple à tester. |
+| `🌱 good first issue` | `#7057ff` | Good entry point for newcomers. | Petite amélioration isolée, bien cadrée et simple à tester. Le nom reste proche du label GitHub habituel, avec un emoji, pour rester trouvable. |
 | `🧷 Meta: Help Wanted` | `#26a69a` | Extra attention or external help is welcome. | Sujet utile mais pas prioritaire pour le mainteneur seul. |
 | `🧷 Meta: Needs Discussion` | `#f06292` | Requires discussion or a decision before coding. | Arbitrage sur le périmètre, la stratégie, ou l'UX CLI. |
+| `🧷 Meta: Ready for Agent` | `#0e8a16` | Fully specified, ready for an AFK agent. | Spécification complète, un agent peut l'implémenter. |
+| `🧷 Meta: Ready for Human` | `#1d76db` | Requires human implementation. | Demande une implémentation humaine. |

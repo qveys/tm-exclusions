@@ -99,7 +99,7 @@ Issues and specs live in GitHub Issues (`qveys/tm-exclusions`, via `gh`). See `d
 
 ### Triage labels
 
-Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+The five triage roles map to `🚦 Status: Needs Triage`, `🚦 Status: Needs Info`, `🧷 Meta: Ready for Agent`, `🧷 Meta: Ready for Human`, and `🚦 Status: Won't Fix`. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
