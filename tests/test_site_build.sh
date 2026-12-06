@@ -79,11 +79,25 @@ assert_file_lacks_regex "${OUT}/index.html" '\{\{|\}\}' "no placeholder left in 
 assert_file_lacks_regex "${OUT}/en/index.html" '\{\{|\}\}' "no placeholder left in the English page"
 
 # Version numbers come from SemVer tags, not from the language files.
-expected_tags="$(git -C "$ROOT" tag -l 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V)"
-expected_tag="$(printf '%s\n' "$expected_tags" | tail -n 1)"
-expected_list="$(printf '%s\n' "$expected_tags" | sed 's/^v//' | awk '{ if (NR>1) printf ", "; printf "%s", $0 }')"
-expected_count="$(printf '%s\n' "$expected_tags" | grep -c .)"
-assert_true "the repository has at least one SemVer tag for the site version" test -n "$expected_tag"
+# When tags are missing (for example the tagless copy used by
+# scripts/add-category.sh), follow the same fallback as the builder:
+# VERSION from tm_exclusions.sh, a one-item list, count 1.
+expected_tags="$(
+    { git -C "$ROOT" tag -l 'v[0-9]*' 2>/dev/null || true; } \
+        | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+        | sort -V || true
+)"
+if [[ -n "$expected_tags" ]]; then
+    expected_tag="$(printf '%s\n' "$expected_tags" | tail -n 1)"
+    expected_list="$(printf '%s\n' "$expected_tags" | sed 's/^v//' | awk '{ if (NR>1) printf ", "; printf "%s", $0 }')"
+    expected_count="$(printf '%s\n' "$expected_tags" | grep -c .)"
+else
+    expected_version="$(sed -n 's/^readonly VERSION="\([^"]*\)"/\1/p' "${ROOT}/tm_exclusions.sh")"
+    expected_tag="v${expected_version}"
+    expected_list="$expected_version"
+    expected_count="1"
+fi
+assert_true "the site build resolved a current version" test -n "$expected_tag"
 assert_file_contains "${OUT}/index.html" "releases/tag/${expected_tag}" "French install line links to the latest release"
 assert_file_contains "${OUT}/en/index.html" "releases/tag/${expected_tag}" "English install line links to the latest release"
 assert_file_contains "${OUT}/index.html" "$expected_list" "French results list every published version"

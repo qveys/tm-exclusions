@@ -33,6 +33,11 @@ jobs:
           # from SemVer tags (scripts/build-site.sh). Tags are not fetched
           # with the default shallow clone.
           fetch-tags: true
+          # A release event checks out the published tag by default. A delayed
+          # or maintenance release would then deploy that older commit's site
+          # over the current pages. Build the default branch's website instead;
+          # the tags still provide the version numbers.
+          ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || github.ref }}
 
       - name: Build the site (one page per language)
         run: bash scripts/build-site.sh
