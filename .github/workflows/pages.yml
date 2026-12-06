@@ -8,6 +8,11 @@ on:
       - "docs/assets/**"
       - "scripts/build-site.sh"
       - ".github/workflows/pages.yml"
+  # On a release event, GITHUB_REF is the tag. The github-pages environment
+  # must therefore allow tags matching v* (in addition to the master branch),
+  # otherwise the deploy job is rejected. See CONTRIBUTING.md.
+  release:
+    types: [published]
   workflow_dispatch:
 
 concurrency:
@@ -27,6 +32,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The site reads the current version and the published-version list
+          # from SemVer tags (scripts/build-site.sh). Tags are not fetched
+          # with the default shallow clone.
+          fetch-tags: true
+          # A release event checks out the published tag by default. A delayed
+          # or maintenance release would then deploy that older commit's site
+          # over the current pages. Build the default branch's website instead;
+          # the tags still provide the version numbers.
+          ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || github.ref }}
 
       - name: Build the site (one page per language)
         run: bash scripts/build-site.sh

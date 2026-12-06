@@ -59,6 +59,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # scripts/build-site.sh (run by make test) reads SemVer tags for
+          # the version shown on the website.
+          fetch-tags: true
 
       - name: Run smoke tests
         run: make test

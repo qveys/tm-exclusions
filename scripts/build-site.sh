@@ -18,7 +18,13 @@
 #              and [text](url) is converted, everything else is HTML-escaped
 #   {{@key}}   plain text from the language file, HTML-escaped (attributes)
 #   {{$name}}  generated block: lang, canonical, stylesheet, hreflang_links,
-#              og_locale_alternates, lang_links, asset_prefix, og_image
+#              og_locale_alternates, lang_links, asset_prefix, og_image,
+#              version_count
+#
+# Language values may include {tag}, {version_list} and {version_count},
+# filled at build time from the repository's SemVer tags (vX.Y.Z), so a
+# new GitHub Release updates the site without editing the text files.
+# Overrides: TM_SITE_VERSION, TM_SITE_VERSION_LIST (tests, unusual checkouts).
 #
 # The build fails when the language files do not define exactly the same
 # keys, when the template uses an unknown key or leaves one unused, or when a
@@ -54,7 +60,11 @@ files site/i18n/<code>.lang into _site/ (default language: ${DEFAULT_LANG}).
   --base-url URL   public URL of the site root (default ${BASE_URL})
   -h, --help       show this help
 
-Environment: TM_SITE_DIR overrides the source directory (default site/).
+Environment:
+  TM_SITE_DIR           overrides the source directory (default site/)
+  TM_SITE_VERSION       overrides the current release tag (vX.Y.Z)
+  TM_SITE_VERSION_LIST  overrides the published-version list (comma-separated,
+                        no leading v, for example "1.0.0, 1.4.2")
 Exit status: 0 OK, 1 consistency or build error, 2 usage error.
 EOF
 }
@@ -101,7 +111,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 # Builtin {{$name}} blocks the script generates itself.
-BUILTINS="lang canonical stylesheet asset_prefix hreflang_links og_locale_alternates lang_links og_image"
+BUILTINS="lang canonical stylesheet asset_prefix hreflang_links og_locale_alternates lang_links og_image version_count"
 # Keys read by the script itself, so the template does not have to use them.
 SCRIPT_KEYS="meta.lang_name meta.og_locale"
 
@@ -264,6 +274,117 @@ END { exit bad }
 
 [[ $ERRORS -eq 0 ]] || exit 1
 
+# --- Release versions (from SemVer tags, unless overridden) -----------------
+# The site always shows the latest published vX.Y.Z tag, plus the full list
+# and its count. Language files stay free of hard-coded release numbers.
+
+collect_semver_tags() {
+    local raw filtered
+    raw="$(git -C "$ROOT" tag -l 'v[0-9]*' 2>/dev/null)" || raw=""
+    [[ -n "$raw" ]] || return 1
+    # pipefail is on: grep exits 1 when no tag matches, so tolerate that.
+    filtered="$(printf '%s\n' "$raw" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V || true)"
+    [[ -n "$filtered" ]] || return 1
+    printf '%s\n' "$filtered"
+}
+
+join_lines() { # stdin: one item per line -> "a, b, c"
+    local first=1 line out=""
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -n "$line" ]] || continue
+        if [[ $first -eq 1 ]]; then
+            out="$line"
+            first=0
+        else
+            out="${out}, ${line}"
+        fi
+    done
+    printf '%s' "$out"
+}
+
+count_lines() { # stdin: one item per line
+    local n=0 line
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -n "$line" ]] || continue
+        n=$((n + 1))
+    done
+    printf '%s' "$n"
+}
+
+normalize_tag() { # <value> -> vX.Y.Z or empty
+    local t="$1"
+    [[ -n "$t" ]] || return 1
+    case "$t" in
+        v*) ;;
+        *) t="v${t}" ;;
+    esac
+    [[ "$t" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    printf '%s' "$t"
+}
+
+resolve_site_versions() {
+    local tags script_ver
+    SITE_TAG=""
+    SITE_VERSION=""
+    SITE_VERSION_LIST=""
+    SITE_VERSION_COUNT=""
+
+    if [[ -n "${TM_SITE_VERSION:-}" ]]; then
+        SITE_TAG="$(normalize_tag "$TM_SITE_VERSION")" \
+            || die "TM_SITE_VERSION must be vX.Y.Z (got: ${TM_SITE_VERSION})"
+    elif tags="$(collect_semver_tags)"; then
+        SITE_TAG="$(printf '%s\n' "$tags" | tail -n 1)"
+    else
+        script_ver="$(sed -n 's/^readonly VERSION="\([^"]*\)"/\1/p' "${ROOT}/tm_exclusions.sh")"
+        [[ -n "$script_ver" ]] \
+            || die "could not determine the current version (no SemVer tags and no VERSION in tm_exclusions.sh)"
+        SITE_TAG="$(normalize_tag "$script_ver")" \
+            || die "VERSION in tm_exclusions.sh must be X.Y.Z (got: ${script_ver})"
+        printf 'build-site: warning: no SemVer tags found; using VERSION from tm_exclusions.sh (%s). Fetch tags for the full release list (git fetch --tags).\n' "$SITE_TAG" >&2
+    fi
+    SITE_VERSION="${SITE_TAG#v}"
+
+    if [[ -n "${TM_SITE_VERSION_LIST:-}" ]]; then
+        SITE_VERSION_LIST="$TM_SITE_VERSION_LIST"
+        # Count comma-separated items, allowing optional spaces.
+        SITE_VERSION_COUNT="$(printf '%s\n' "$SITE_VERSION_LIST" | awk -F ',' '{ n=0; for (i=1;i<=NF;i++) { v=$i; gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); if (v != "") n++ } print n }')"
+        [[ "$SITE_VERSION_COUNT" -ge 1 ]] \
+            || die "TM_SITE_VERSION_LIST must list at least one version"
+    elif tags="$(collect_semver_tags)"; then
+        SITE_VERSION_LIST="$(printf '%s\n' "$tags" | sed 's/^v//' | join_lines)"
+        SITE_VERSION_COUNT="$(printf '%s\n' "$tags" | count_lines)"
+    else
+        SITE_VERSION_LIST="$SITE_VERSION"
+        SITE_VERSION_COUNT="1"
+    fi
+}
+
+# Substitute {tag}, {version_list} and {version_count} in language values.
+# Lint already ran on the originals; the filled copies are what the renderer
+# reads, so a typo in a placeholder name is left as-is only if it is not one
+# of these three (they are replaced unconditionally).
+fill_version_placeholders() { # <src> <dst>
+    awk -v tag="$SITE_TAG" -v list="$SITE_VERSION_LIST" -v count="$SITE_VERSION_COUNT" '
+        /^[[:space:]]*(#|$)/ { print; next }
+        {
+            eq = index($0, "=")
+            key = substr($0, 1, eq - 1)
+            val = substr($0, eq + 1)
+            gsub(/\{tag\}/, tag, val)
+            gsub(/\{version_list\}/, list, val)
+            gsub(/\{version_count\}/, count, val)
+            print key "=" val
+        }
+    ' "$1" > "$2" || die "cannot write filled language file ${2}"
+}
+
+resolve_site_versions
+[[ -n "$SITE_TAG" && -n "$SITE_VERSION_LIST" && -n "$SITE_VERSION_COUNT" ]] \
+    || die "internal error: release version was not resolved"
+for code in "${LANGS[@]}"; do
+    fill_version_placeholders "${I18N_DIR}/${code}.lang" "${TMP}/${code}.lang"
+done
+
 # --- Renderer ---------------------------------------------------------------
 cat > "${TMP}/render.awk" <<'AWK'
 # Reads a language file, then the template, and writes the page to stdout.
@@ -323,6 +444,7 @@ function builtin(name, indent) {
     if (name == "og_locale_alternates") return block(ENVIRON["T_OG_ALTERNATES"], indent)
     if (name == "lang_links") return block(ENVIRON["T_LANG_LINKS"], indent)
     if (name == "og_image") return ENVIRON["T_OG_IMAGE"]
+    if (name == "version_count") return ENVIRON["T_VERSION_COUNT"]
     printf "%s: error: unknown builtin %s\n", FILENAME, name > "/dev/stderr"; bad = 1
     return ""
 }
@@ -395,8 +517,9 @@ render_page() { # <code> <output-file>
     T_LANG="$code" T_CANONICAL="$(page_url "$code")" T_STYLESHEET="$stylesheet" \
     T_ASSET_PREFIX="$asset_prefix" \
     T_OG_IMAGE="${BASE_URL}assets/social-preview.png" \
+    T_VERSION_COUNT="$SITE_VERSION_COUNT" \
     T_HREFLANG_LINKS="$HREFLANG_LINKS" T_OG_ALTERNATES="$og_alts" T_LANG_LINKS="$links" \
-        awk -f "${TMP}/render.awk" "${I18N_DIR}/${code}.lang" "$TEMPLATE" > "$out" \
+        awk -f "${TMP}/render.awk" "${TMP}/${code}.lang" "$TEMPLATE" > "$out" \
         || die "rendering ${code} failed"
 }
 

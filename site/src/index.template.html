@@ -226,7 +226,7 @@ tm-exclusions --dry-run</code></pre>
           <li><strong>454</strong><span>{{resultats.item.1}}</span></li>
           <li><strong>115</strong><span>{{resultats.item.2}}</span></li>
           <li><strong>17</strong><span>{{resultats.item.3}}</span></li>
-          <li><strong>5</strong><span>{{resultats.item.4}}</span></li>
+          <li><strong>{{$version_count}}</strong><span>{{resultats.item.4}}</span></li>
         </ul>
         <p class="note">{{resultats.note.1}}</p>
       </div>
@@ -262,6 +262,11 @@ tm-exclusions --dry-run</code></pre>
   <footer>
     <div class="wrap">
       <p>{{footer.p.1}}</p>
+      <nav class="footer-links" aria-label="{{@footer.links_label}}">
+        <a href="https://github.com/qveys/tm-exclusions/issues/new/choose">{{footer.bug}}</a>
+        <a href="https://github.com/qveys/tm-exclusions/blob/master/CONTRIBUTING.md">{{footer.contributing}}</a>
+        <a href="https://github.com/qveys/tm-exclusions/security/policy">{{footer.security}}</a>
+      </nav>
       <p>{{footer.p.2}}</p>
     </div>
   </footer>

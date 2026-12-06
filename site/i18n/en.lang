@@ -1,6 +1,7 @@
 # tm-exclusions website text, one key per line: key=value (first "=" splits).
 # Every language file must define exactly the same keys: scripts/build-site.sh checks it.
 # Inline markup in values: **bold**, `code`, [text](url). Write a non-breaking space as \u00a0.
+# Release numbers: write {tag}, {version_list} or {version_count}; the build fills them from git tags.
 
 # --- meta ---
 meta.lang_name=English
@@ -20,7 +21,7 @@ lang.label=Language
 hero.eyebrow.1=Open-source project · macOS command-line tool
 hero.lead.1=Time Machine backups that contain only what matters: the tool automatically sets aside caches, dependencies and build artifacts that a developer can regenerate, and it explicitly protects unique data.
 install.title=Install
-install.version=Current version: v1.4.1. The previous published version is v1.4.0.
+install.version=Current version: [{tag}](https://github.com/qveys/tm-exclusions/releases/tag/{tag}). See [all published versions](https://github.com/qveys/tm-exclusions/releases).
 install.note=`--dry-run` shows what would be excluded, without adding or removing Time Machine exclusions. A report is still saved (or overwritten).
 hero.tags_label=Technologies
 hero.item.1=MIT License
@@ -108,8 +109,8 @@ resultats.h2.1=Measurable results
 resultats.item.1=automated checks passed, across 6 suites
 resultats.item.2=active rules in the bundled catalog
 resultats.item.3=documented categories (Node.js, Python, Rust, Xcode…)
-resultats.item.4=published versions (1.0.0, 1.2.0, 1.3.0, 1.4.0, 1.4.1)
-resultats.note.1=Sources: last continuous-integration run on the main branch (commit `4f7def9`, 0 failures); count of uncommented `path`, `pattern` and `prune` lines in `config/default.conf`; categories listed in the README; versions: GitHub Releases, latest v1.4.1. Space saved depends on each machine and is not quantified here.
+resultats.item.4=published versions ({version_list})
+resultats.note.1=Sources: last continuous-integration run on the main branch (commit `4f7def9`, 0 failures); count of uncommented `path`, `pattern` and `prune` lines in `config/default.conf`; categories listed in the README; versions: GitHub Releases, latest {tag}. Space saved depends on each machine and is not quantified here.
 
 # --- limites ---
 limites.h2.1=Known limits
@@ -129,4 +130,8 @@ credits.item.3=[Homebrew](https://brew.sh/) for distribution, [Shields.io](https
 
 # --- footer ---
 footer.p.1=tm-exclusions is distributed under the MIT license. [Source code, documentation and history on GitHub](https://github.com/qveys/tm-exclusions).
+footer.links_label=Contribute and report issues
+footer.bug=Report a bug
+footer.contributing=Contributing
+footer.security=Security policy
 footer.p.2=Static page, no scripts or trackers.
