@@ -97,7 +97,7 @@ The site at <https://qveys.github.io/tm-exclusions/> is generated: there is **on
 - **Check without building**: `make check-site` (or `scripts/build-site.sh --check`). It fails when a language file lacks a key that another defines, when the template uses an unknown key or leaves one unused, or when a value is malformed. `make test` runs it too, so CI enforces it.
 - **Release numbers** (`{tag}`, `{version_list}`, `{version_count}`) are filled at build time from the repository's SemVer tags (`vX.Y.Z`). Do not hard-code them in the language files. A new GitHub Release republishes the site (the Pages workflow also runs on `release: published`). Locally, `git fetch --tags` so the build sees every release; `TM_SITE_VERSION` and `TM_SITE_VERSION_LIST` override the values for tests.
 
-The Pages workflow runs `scripts/build-site.sh` and publishes `_site/`. The `github-pages` environment must allow both the `master` branch and tags matching `v*`. On a release event, GitHub checks the event ref (the tag), not the branch that `actions/checkout` uses to build the site. Without the tag rule, the deploy job is rejected and the site stays unchanged.
+The Pages workflow runs `scripts/build-site.sh` and publishes `_site/`. The `github-pages` environment must allow both the `master` branch and tags matching `v*`. On a release event, GitHub checks the event ref (the tag), not the branch that `actions/checkout` uses to build the site. With selected branch and tag restrictions, the deploy job is rejected if no tag rule matches the release tag, and the site stays unchanged.
 
 ## Commit style
 
