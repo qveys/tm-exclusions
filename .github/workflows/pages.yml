@@ -8,6 +8,9 @@ on:
       - "docs/assets/**"
       - "scripts/build-site.sh"
       - ".github/workflows/pages.yml"
+  # On a release event, GITHUB_REF is the tag. The github-pages environment
+  # must therefore allow tags matching v* (in addition to the master branch),
+  # otherwise the deploy job is rejected. See CONTRIBUTING.md.
   release:
     types: [published]
   workflow_dispatch:
