@@ -1,7 +1,7 @@
 name: 🌟 Feature request
 description: Suggest a new feature or enhancement.
 title: "🌟 feat: <short description>"
-labels: ["✨ Type: Feature", "🟢 Status: Triage"]
+labels: ["🚀 Type: Feature", "🚦 Status: Needs Triage"]
 body:
   - type: markdown
     attributes:
