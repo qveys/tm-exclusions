@@ -8,6 +8,8 @@ on:
       - "docs/assets/**"
       - "scripts/build-site.sh"
       - ".github/workflows/pages.yml"
+  release:
+    types: [published]
   workflow_dispatch:
 
 concurrency:
@@ -27,6 +29,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The site reads the current version and the published-version list
+          # from SemVer tags (scripts/build-site.sh). Tags are not fetched
+          # with the default shallow clone.
+          fetch-tags: true
 
       - name: Build the site (one page per language)
         run: bash scripts/build-site.sh

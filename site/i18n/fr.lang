@@ -1,6 +1,7 @@
 # tm-exclusions website text, one key per line: key=value (first "=" splits).
 # Every language file must define exactly the same keys: scripts/build-site.sh checks it.
 # Inline markup in values: **bold**, `code`, [text](url). Write a non-breaking space as \u00a0.
+# Release numbers: write {tag}, {version_list} or {version_count}; the build fills them from git tags.
 
 # --- meta ---
 meta.lang_name=Français
@@ -20,7 +21,7 @@ lang.label=Langue
 hero.eyebrow.1=Projet open source · outil en ligne de commande macOS
 hero.lead.1=Des sauvegardes Time Machine qui ne contiennent que ce qui compte\u00a0: l’outil écarte automatiquement les caches, dépendances et artefacts de compilation qu’un développeur peut régénérer, et protège explicitement les données uniques.
 install.title=Installer
-install.version=Version actuelle\u00a0: v1.4.1. La version précédente publiée est v1.4.0.
+install.version=Version actuelle\u00a0: [{tag}](https://github.com/qveys/tm-exclusions/releases/tag/{tag}). Voir [toutes les versions publiées](https://github.com/qveys/tm-exclusions/releases).
 install.note=`--dry-run` montre ce qui serait exclu, sans ajouter ni retirer d’exclusions Time Machine. Un rapport est tout de même enregistré (ou écrasé).
 hero.tags_label=Technologies
 hero.item.1=Licence MIT
@@ -108,8 +109,8 @@ resultats.h2.1=Résultats mesurables
 resultats.item.1=vérifications automatisées réussies, réparties en 6 suites
 resultats.item.2=règles actives dans le catalogue fourni
 resultats.item.3=catégories documentées (Node.js, Python, Rust, Xcode…)
-resultats.item.4=versions publiées (1.0.0, 1.2.0, 1.3.0, 1.4.0, 1.4.1)
-resultats.note.1=Sources\u00a0: dernière exécution de l’intégration continue sur la branche principale (commit `4f7def9`, 0\u00a0échec)\u00a0; décompte des lignes `path`, `pattern` et `prune` non commentées de `config/default.conf`\u00a0; catégories listées dans le README\u00a0; versions : GitHub Releases, dernière v1.4.1. Le gain d’espace dépend de chaque machine et n’est pas chiffré ici.
+resultats.item.4=versions publiées ({version_list})
+resultats.note.1=Sources\u00a0: dernière exécution de l’intégration continue sur la branche principale (commit `4f7def9`, 0\u00a0échec)\u00a0; décompte des lignes `path`, `pattern` et `prune` non commentées de `config/default.conf`\u00a0; catégories listées dans le README\u00a0; versions : GitHub Releases, dernière {tag}. Le gain d’espace dépend de chaque machine et n’est pas chiffré ici.
 
 # --- limites ---
 limites.h2.1=Limites connues
@@ -129,4 +130,8 @@ credits.item.3=[Homebrew](https://brew.sh/) pour la distribution, [Shields.io](h
 
 # --- footer ---
 footer.p.1=tm-exclusions est distribué sous licence MIT. [Code source, documentation et historique sur GitHub](https://github.com/qveys/tm-exclusions).
+footer.links_label=Contribuer et signaler un problème
+footer.bug=Signaler un bug
+footer.contributing=Contribuer
+footer.security=Politique de sécurité
 footer.p.2=Page statique, sans script ni traceur.

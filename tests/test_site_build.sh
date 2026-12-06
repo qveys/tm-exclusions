@@ -77,6 +77,29 @@ assert_file_contains "${OUT}/index.html" 'property="og:image:alt" content="Carte
 assert_file_contains "${OUT}/en/index.html" 'property="og:image:alt" content="Social preview of tm-exclusions' "English social image alt"
 assert_file_lacks_regex "${OUT}/index.html" '\{\{|\}\}' "no placeholder left in the French page"
 assert_file_lacks_regex "${OUT}/en/index.html" '\{\{|\}\}' "no placeholder left in the English page"
+
+# Version numbers come from SemVer tags, not from the language files.
+expected_tags="$(git -C "$ROOT" tag -l 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V)"
+expected_tag="$(printf '%s\n' "$expected_tags" | tail -n 1)"
+expected_list="$(printf '%s\n' "$expected_tags" | sed 's/^v//' | awk '{ if (NR>1) printf ", "; printf "%s", $0 }')"
+expected_count="$(printf '%s\n' "$expected_tags" | grep -c .)"
+assert_true "the repository has at least one SemVer tag for the site version" test -n "$expected_tag"
+assert_file_contains "${OUT}/index.html" "releases/tag/${expected_tag}" "French install line links to the latest release"
+assert_file_contains "${OUT}/en/index.html" "releases/tag/${expected_tag}" "English install line links to the latest release"
+assert_file_contains "${OUT}/index.html" "$expected_list" "French results list every published version"
+assert_file_contains "${OUT}/en/index.html" "$expected_list" "English results list every published version"
+assert_file_contains "${OUT}/index.html" "<strong>${expected_count}</strong>" "French results show the published-version count"
+assert_file_contains "${OUT}/en/index.html" "<strong>${expected_count}</strong>" "English results show the published-version count"
+assert_file_lacks_regex "${OUT}/index.html" '\{tag\}|\{version_list\}|\{version_count\}' "no version placeholder left in the French page"
+assert_file_lacks_regex "${OUT}/en/index.html" '\{tag\}|\{version_list\}|\{version_count\}' "no version placeholder left in the English page"
+assert_file_contains "${OUT}/index.html" 'href="https://github.com/qveys/tm-exclusions/issues/new/choose">Signaler un bug</a>' "French page has the bug-report link"
+assert_file_contains "${OUT}/en/index.html" 'href="https://github.com/qveys/tm-exclusions/issues/new/choose">Report a bug</a>' "English page has the bug-report link"
+assert_file_contains "${OUT}/index.html" 'href="https://github.com/qveys/tm-exclusions/blob/master/CONTRIBUTING.md">Contribuer</a>' "French page has the contributing link"
+assert_file_contains "${OUT}/en/index.html" 'href="https://github.com/qveys/tm-exclusions/blob/master/CONTRIBUTING.md">Contributing</a>' "English page has the contributing link"
+assert_file_contains "${OUT}/index.html" 'href="https://github.com/qveys/tm-exclusions/security/policy">Politique de sécurité</a>' "French page has the security-policy link"
+assert_file_contains "${OUT}/en/index.html" 'href="https://github.com/qveys/tm-exclusions/security/policy">Security policy</a>' "English page has the security-policy link"
+assert_file_contains "${OUT}/index.html" 'aria-label="Contribuer et signaler un problème"' "French footer nav has its label"
+assert_file_contains "${OUT}/en/index.html" 'aria-label="Contribute and report issues"' "English footer nav has its label"
 assert_exit_code 1 "--out refuses a non-empty directory" bash "$BUILD" --out "$OUT"
 
 OUT_BASE="${WORK}/out-base"
@@ -184,5 +207,19 @@ assert_file_contains "${WORK}/langname-out/en/index.html" 'lang="fr">Fran&nbsp;&
 S="$(fresh_site unclosed)"
 sed 's|<h1>tm-exclusions</h1>|<h1>{{unclosed</h1>|' "${S}/src/index.template.html" > "${S}/src/t.html"     && mv "${S}/src/t.html" "${S}/src/index.template.html"
 assert_output_contains "unclosed placeholder" "an unclosed placeholder in the template fails"     env TM_SITE_DIR="$S" bash "$BUILD" --check
+
+echo ""
+echo "--- Version overrides ---"
+S="$(fresh_site veroverride)"
+TM_SITE_DIR="$S" TM_SITE_VERSION="v9.8.7" TM_SITE_VERSION_LIST="1.0.0, 9.8.7" \
+    bash "$BUILD" --out "${WORK}/ver" >/dev/null 2>&1
+assert_file_contains "${WORK}/ver/en/index.html" "releases/tag/v9.8.7" "TM_SITE_VERSION overrides the current tag"
+assert_file_contains "${WORK}/ver/en/index.html" "1.0.0, 9.8.7" "TM_SITE_VERSION_LIST overrides the published list"
+assert_file_contains "${WORK}/ver/en/index.html" "<strong>2</strong>" "overridden list sets the published-version count"
+assert_file_lacks_regex "${WORK}/ver/en/index.html" 'v1\.4\.' "override hides the real release tags from the install and results lines"
+
+S="$(fresh_site badver)"
+assert_output_contains "TM_SITE_VERSION must be vX.Y.Z" "an invalid TM_SITE_VERSION fails" \
+    env TM_SITE_DIR="$S" TM_SITE_VERSION="not-a-version" bash "$BUILD" --check
 
 test_summary

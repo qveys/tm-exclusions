@@ -293,6 +293,13 @@ footer {
   font-size: 0.92rem;
 }
 
+footer .footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.25rem;
+  margin: 0.75rem 0;
+}
+
 .demo {
   margin: 1.5rem 0 0;
   max-width: 100%;
