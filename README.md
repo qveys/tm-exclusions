@@ -16,6 +16,7 @@
   <img src="https://img.shields.io/badge/macOS-compatible-black?style=flat-square&logo=apple&logoColor=white" alt="macOS"/>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/qveys/tm-exclusions?style=flat-square" alt="License"/></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/qveys/tm-exclusions"><img src="https://api.scorecard.dev/projects/github.com/qveys/tm-exclusions/badge" alt="OpenSSF Scorecard"/></a>
+  <a href="https://www.bestpractices.dev/projects/17518"><img src="https://www.bestpractices.dev/projects/17518/badge" alt="OpenSSF Best Practices"/></a>
 </p>
 
 <details open>
