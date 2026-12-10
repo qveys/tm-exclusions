@@ -170,6 +170,7 @@ test: ## Run all test suites
 	@$(TEST_BASH) tests/test_uninstall_edges.sh
 	@echo "Running version display tests..."
 	@$(TEST_BASH) tests/test_version_display.sh
+	@$(TEST_BASH) tests/test_label_rules.sh
 
 test-summary: ## Run all test suites quietly; print totals and only the failures (nonzero on failure)
 	@$(TEST_BASH) scripts/test-summary.sh
@@ -212,6 +213,7 @@ lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 	@shellcheck -x -s bash tests/test_categories.sh
 	@shellcheck -x -s bash tests/test_scan_single_find.sh
 	@shellcheck -x -s bash tests/test_scan_pruning.sh
+	@shellcheck -x -s bash tests/test_label_rules.sh
 	@shellcheck -x -s bash scripts/measure-scan.sh
 	@shellcheck -x -s bash tests/test_summary.sh
 	@shellcheck -x -s bash tests/test_apps_inventory.sh

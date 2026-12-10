@@ -9,7 +9,7 @@ Total: `48` labels.
 ## Auto-labeling
 
 - PRs: `actions/labeler` lit [`.github/labeler.yml`](../.github/labeler.yml) et ajoute **tous** les labels `🧩 Area:*` dont les globs matchent les fichiers modifiés. `sync-labels` est désactivé pour ne pas retirer les autres labels (Types, priorités, etc.) que le labeler ne connaît pas.
-- Issues et PRs: le job `classify-by-reference` charge le catalogue depuis ce fichier (`docs/LABELS.md`) et résout dynamiquement les labels (emoji inclus), sans noms codés en dur dans le workflow. Il ajoute autant de labels pertinents que nécessaire sur `Area`, `Type`, `Status`, `Priority`, `Effort`, `Source` et `Ecosystem`. Pour **Priority**, au plus un label `🔥 Priority:*` est conservé (le plus fort parmi les correspondances) : les autres `Priority` déjà présents sont retirés avant d’ajouter le nouveau. Les autres familles ne sont pas retirées automatiquement. Les groupes `Status` et `Priority` ne lisent que le titre (`"scope": "title"`). Une issue n'est classée qu'à son ouverture : les éditions suivantes ne rajoutent pas de labels retirés à la main ; les PRs sont réévaluées à chaque mise à jour.
+- Issues et PRs: le job `classify-by-reference` charge le catalogue depuis ce fichier (`docs/LABELS.md`) et résout dynamiquement les labels (emoji inclus), sans noms codés en dur dans le workflow. Il ajoute autant de labels pertinents que nécessaire sur `Area`, `Type`, `Status`, `Priority`, `Effort`, `Source` et `Ecosystem`. Pour **Priority**, au plus un label `🔥 Priority:*` est conservé (le plus fort parmi les correspondances) : les autres `Priority` déjà présents sont retirés avant d’ajouter le nouveau. Les autres familles ne sont pas retirées automatiquement. Les groupes `Status` et `Priority` ne lisent que le titre (`"scope": "title"`). Une issue n'est classée qu'à son ouverture : les éditions suivantes ne rajoutent pas de labels retirés à la main ; les PRs du même dépôt (pas celles venant d'un fork) sont réévaluées à chaque mise à jour.
 
 ## Classification Rules (machine-readable)
 
@@ -63,7 +63,7 @@ Schema:
       "rules": [
         { "suffix": "Blocked", "patterns": ["\\b(blocked|blocking|cannot proceed)\\b"] },
         { "suffix": "Duplicate", "patterns": ["\\b(duplicate|already reported|same as)\\b"] },
-        { "suffix": "Fixed", "patterns": ["\\b(fixed|resolved|done)\\b(?!-)"] },
+        { "suffix": "Fixed", "patterns": ["\\b(fixed(?!-path\\b)|resolved|done)\\b"] },
         { "suffix": "In Progress", "patterns": ["\\b(in progress|wip|working on)\\b"] },
         { "suffix": "Invalid", "patterns": ["\\b(invalid|not reproducible|cannot reproduce)\\b"] },
         { "suffix": "Needs Info", "patterns": ["\\b(needs info|more info|missing info|steps to reproduce)\\b"] },
