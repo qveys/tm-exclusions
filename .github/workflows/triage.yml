@@ -166,8 +166,11 @@ jobs:
     needs: [normalize-title]
     # When normalize-title is skipped (e.g. pull_request synchronize), still run
     # classification; default `needs` would skip this job if the needed job was skipped.
+    # Issues are classified once, when opened: later edits must not re-add labels
+    # that a maintainer removed. Pull requests keep re-evaluating on every update
+    # because their changed files evolve.
     if: |
-      (github.event_name == 'issues' || github.event_name == 'pull_request') &&
+      ((github.event_name == 'issues' && github.event.action == 'opened') || github.event_name == 'pull_request') &&
       (needs.normalize-title.result == 'success' || needs.normalize-title.result == 'skipped') &&
       ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
@@ -251,8 +254,10 @@ jobs:
             }
 
             const pathText = changedFiles.join("\n");
+            const titleText = (item.title ?? "").toLowerCase();
             const text = `${item.title ?? ""}\n${item.body ?? ""}\n${pathText}`.toLowerCase();
-            const hasAny = (patterns) => patterns.some((pattern) => pattern.test(text));
+            const hasAny = (patterns, haystack) =>
+              patterns.some((pattern) => pattern.test(haystack));
 
             const rulesJson = extractRulesJson(decoded);
             const rulesConfig = JSON.parse(rulesJson);
@@ -262,10 +267,13 @@ jobs:
             const evaluateGroup = (prefix, group) => {
               if (!group || !Array.isArray(group.rules)) return [];
 
+              // Groups declared with "scope": "title" ignore the body and file paths:
+              // common words there ("done", "dependency", "ready") are not state changes.
+              const haystack = group.scope === "title" ? titleText : text;
               const hits = [];
               for (const rule of group.rules) {
                 const regexes = compilePatterns(rule.patterns);
-                if (regexes.length > 0 && hasAny(regexes)) {
+                if (regexes.length > 0 && hasAny(regexes, haystack)) {
                   const name = findLabel(prefix, rule.suffix);
                   if (name) {
                     hits.push(name);
