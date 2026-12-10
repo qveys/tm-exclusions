@@ -169,7 +169,10 @@ jobs:
     # Issues are classified once, when opened: later edits must not re-add labels
     # that a maintainer removed. Pull requests keep re-evaluating on every update
     # because their changed files evolve.
+    # `!cancelled()` replaces the implicit success() guard, which would otherwise
+    # skip this job whenever normalize-title is skipped.
     if: |
+      !cancelled() &&
       ((github.event_name == 'issues' && github.event.action == 'opened') || github.event_name == 'pull_request') &&
       (needs.normalize-title.result == 'success' || needs.normalize-title.result == 'skipped') &&
       ((github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository)
