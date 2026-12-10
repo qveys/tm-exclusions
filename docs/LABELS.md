@@ -9,7 +9,7 @@ Total: `48` labels.
 ## Auto-labeling
 
 - PRs: `actions/labeler` lit [`.github/labeler.yml`](../.github/labeler.yml) et ajoute **tous** les labels `🧩 Area:*` dont les globs matchent les fichiers modifiés. `sync-labels` est désactivé pour ne pas retirer les autres labels (Types, priorités, etc.) que le labeler ne connaît pas.
-- Issues et PRs: le job `classify-by-reference` charge le catalogue depuis ce fichier (`docs/LABELS.md`) et résout dynamiquement les labels (emoji inclus), sans noms codés en dur dans le workflow. Il ajoute autant de labels pertinents que nécessaire sur `Area`, `Type`, `Status`, `Priority`, `Effort`, `Source` et `Ecosystem`. Pour **Priority**, au plus un label `🔥 Priority:*` est conservé (le plus fort parmi les correspondances) : les autres `Priority` déjà présents sont retirés avant d’ajouter le nouveau. Les autres familles ne sont pas retirées automatiquement.
+- Issues et PRs: le job `classify-by-reference` charge le catalogue depuis ce fichier (`docs/LABELS.md`) et résout dynamiquement les labels (emoji inclus), sans noms codés en dur dans le workflow. Il ajoute autant de labels pertinents que nécessaire sur `Area`, `Type`, `Status`, `Priority`, `Effort`, `Source` et `Ecosystem`. Pour **Priority**, au plus un label `🔥 Priority:*` est conservé (le plus fort parmi les correspondances) : les autres `Priority` déjà présents sont retirés avant d’ajouter le nouveau. Les autres familles ne sont pas retirées automatiquement. Les groupes `Status` et `Priority` ne lisent que le titre (`"scope": "title"`). Une issue n'est classée qu'à son ouverture : les éditions suivantes ne rajoutent pas de labels retirés à la main ; les PRs du même dépôt (pas celles venant d'un fork) sont réévaluées à chaque mise à jour.
 
 ## Classification Rules (machine-readable)
 
@@ -18,6 +18,7 @@ Single source of truth for auto-labeling rules used by `.github/workflows/triage
 Schema:
 
 - `groups.<Prefix>.match`: `any` (all matching rules) or `first` (first matching rule only)
+- `groups.<Prefix>.scope` (optional): `title` matches the patterns against the title only; omitted, they match the title, the body and, for PRs, the changed file paths. `Status` and `Priority` use `title`, because common words in a body ("done", "dependency", "ready") are not state changes.
 - `groups.<Prefix>.rules[]`: `{ "suffix", "patterns" }`
 - `extras[]`: additional conditional labels via `when` (`actor_contains`, `text_matches`, `pr_path_matches`)
 
@@ -58,10 +59,11 @@ Schema:
     },
     "Status": {
       "match": "first",
+      "scope": "title",
       "rules": [
-        { "suffix": "Blocked", "patterns": ["\\b(blocked|blocking|cannot proceed|dependency)\\b"] },
+        { "suffix": "Blocked", "patterns": ["\\b(blocked|blocking|cannot proceed)\\b"] },
         { "suffix": "Duplicate", "patterns": ["\\b(duplicate|already reported|same as)\\b"] },
-        { "suffix": "Fixed", "patterns": ["\\b(fixed|resolved|done)\\b"] },
+        { "suffix": "Fixed", "patterns": ["\\b(fixed(?!-path\\b)|resolved|done)\\b"] },
         { "suffix": "In Progress", "patterns": ["\\b(in progress|wip|working on)\\b"] },
         { "suffix": "Invalid", "patterns": ["\\b(invalid|not reproducible|cannot reproduce)\\b"] },
         { "suffix": "Needs Info", "patterns": ["\\b(needs info|more info|missing info|steps to reproduce)\\b"] },
@@ -73,6 +75,7 @@ Schema:
     },
     "Priority": {
       "match": "first",
+      "scope": "title",
       "rules": [
         {
           "suffix": "Critical",
