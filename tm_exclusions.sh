@@ -614,6 +614,8 @@ trace_event() {
             REMOVE) color=$'\033[38;5;166m' ;;
             MATCH) color=$'\033[38;5;98m' ;;
             BLOCKED) color=$'\033[38;5;136m' ;;
+            HINT) color=$'\033[38;5;29m' ;;
+            QUEUED) color=$'\033[38;5;100m' ;;
             ERROR) color=$'\033[1;38;5;160m' ;;
             SCAN) color=$'\033[1;38;5;163m' ;;
             STAGE) color=$'\033[38;5;168m' ;;
@@ -2472,7 +2474,8 @@ tm_verify_fixed_removal() {
     return 0
 }
 
-# Returns 0 when the exclusion is removed, 1 on failure, 3 when sudo is unavailable.
+# Returns 0 when the exclusion is removed, 1 on failure, 3 when sudo is
+# unavailable, 4 when it was queued for the admin authorization window.
 # Like tm_add_exclusion, each tmutil call leaves its stderr in process_path's
 # remove_stderr (stdout and status are preserved).
 tm_remove_exclusion() {
@@ -3229,7 +3232,7 @@ admin_dialog_flush() {
 $out
 RESULTS
     fi
-    local path size_col status add_stderr
+    local path size_col status
     for ((i = 0; i < n; i++)); do
         path="${ADMIN_Q_PATH[i]}"
         size_col="${ADMIN_Q_SIZE[i]}"
@@ -3260,13 +3263,7 @@ RESULTS
                 trace_event ADD "$path"
             else
                 excl_track_path "$path" B
-                add_stderr="$(printf '%s' "${msgs[i]:-}" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
-                add_stderr="${add_stderr# }"
-                add_stderr="${add_stderr% }"
-                cap_text "$add_stderr" 200
-                add_stderr="$CAP_TEXT"
-                record_error "$MSG_ADD_FAILED $path${add_stderr:+ ($add_stderr)}"
-                trace_event ERROR "$MSG_ADD_FAILED $path"
+                record_tm_mutation_failure 1 "$path" "$MSG_ADD_FAILED" "${msgs[i]:-}"
             fi
         elif [[ "$status" = 0 ]] && tm_verify_fixed_removal "${ADMIN_Q_TARGET[i]}"; then
             TOTAL_REMOVED=$((TOTAL_REMOVED + 1))
@@ -3274,8 +3271,7 @@ RESULTS
             add_report_line "REMOVE $path"
             trace_event REMOVE "$path"
         else
-            record_error "$MSG_REMOVE_FAILED $path"
-            trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
+            record_tm_mutation_failure 1 "$path" "$MSG_REMOVE_FAILED" "${msgs[i]:-}"
         fi
     done
     ADMIN_Q_COUNT=0
@@ -3355,10 +3351,6 @@ process_path() {
             elif [[ "$tm_rc" -eq 4 ]]; then
                 admin_queue_complete "$path" "$size_col"
                 trace_event QUEUED "remove $path"
-            elif [[ "$tm_rc" -eq 3 ]]; then
-                # A leftover fixed-path exclusion on a user-writable path.
-                record_blocked "$MSG_SKIP_PRIVILEGED $path"
-                trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
             else
                 record_tm_mutation_failure "$tm_rc" "$path" "$MSG_REMOVE_FAILED" "$remove_stderr"
             fi
@@ -3400,12 +3392,6 @@ process_path() {
             # Counted and reported by admin_dialog_flush after the window.
             admin_queue_complete "$path" "$size_col"
             trace_event QUEUED "add $path"
-        elif [[ "$tm_rc" -eq 3 ]]; then
-            # The attribute could not be set on a user-writable path and the
-            # fixed-path fallback needs sudo.
-            excl_track_path "$path" B
-            record_blocked "$MSG_SKIP_PRIVILEGED $path"
-            trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
         else
             excl_track_path "$path" B
             record_tm_mutation_failure "$tm_rc" "$path" "$MSG_ADD_FAILED" "$add_stderr"
