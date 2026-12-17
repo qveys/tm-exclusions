@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Apply and uninstall share a per-user mutation lock. Overlapping mutation runs
+  exit before checking Time Machine status or writing a report. Dry runs and
+  report-only runs can proceed independently. ([#218](https://github.com/qveys/tm-exclusions/issues/218))
+
 ## v1.4.2
 
 ### Documentation
