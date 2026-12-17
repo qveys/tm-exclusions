@@ -288,6 +288,38 @@ else
     printf '#!/bin/sh\nexit 0\n' > "$BIN/dseditgroup"
     TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --quiet || true
     assert_eq 0 "$(osa_count)" "auto on a terminal, admin-group member: sudo route kept"
+
+    # An admin-group member whose sudoers policy refuses tmutil: `sudo -v`
+    # works, `sudo -n true` and `sudo tmutil …` do not.
+    cat > "$BIN/sudo" <<'STUB'
+#!/bin/sh
+case "$1" in
+    -v) exit 0 ;;
+    -n) exit 1 ;;
+esac
+printf '%s\n' "$*" >> "$TEST_STATE/sudo_calls"
+echo "Sorry, user tester is not allowed to execute '/usr/bin/tmutil $*' as root on host." >&2
+exit 1
+STUB
+    chmod +x "$BIN/sudo"
+
+    # Auto route, graphical session: the window replaces sudo, no repeated error.
+    reset included; : > "$STATE/sudo_calls"
+    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    assert_eq 1 "$(grep -c . "$STATE/sudo_calls")" "sudoers refusal: sudo tried once, not once per path"
+    assert_eq 1 "$(osa_count)" "sudoers refusal on a terminal: one authorization window"
+    assert_eq 2 "$(grep -cx 'add' "$STATE/osa_args")" "sudoers refusal: both changes go through the window"
+    assert_true "sudoers refusal: no error left in the report" not grep -q '^ERROR' "$TM_EXCLUSIONS_REPORT"
+
+    # No graphical session: one error with sudo's message, the rest is blocked.
+    printf '#!/bin/sh\nprintf "System\\n"\n' > "$BIN/launchctl"
+    reset included; : > "$STATE/sudo_calls"
+    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    assert_eq 0 "$(osa_count)" "sudoers refusal without GUI: no window"
+    assert_eq 1 "$(grep -c . "$STATE/sudo_calls")" "sudoers refusal without GUI: sudo tried once"
+    assert_eq 1 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "sudoers refusal without GUI: one error"
+    assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "sudoers refusal without GUI: the other path is blocked"
+    printf '#!/bin/sh\nprintf "Aqua\\n"\n' > "$BIN/launchctl"
 fi
 
 test_summary

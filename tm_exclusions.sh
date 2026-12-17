@@ -1975,6 +1975,31 @@ priv_route() {
     PRIV_ROUTE=admin-dialog
 }
 
+# True when sudo's own message says the sudoers policy refuses the command for
+# this user (not a sudoer, or a rule that does not cover tmutil), as opposed to
+# a tmutil failure. $1 = the captured stderr.
+sudo_refused_by_policy() {
+    case "$1" in
+        *"is not allowed to execute"*|*"may not run sudo"*|*"is not in the sudoers file"*) return 0 ;;
+    esac
+    return 1
+}
+
+# After sudoers refused a privileged tmutil call: later paths must not retry it
+# (SUDO_PROMPT_FAILED blocks them in sudo_usable). Returns 0 after switching to
+# the authorization window, which needs an auto route, an interactive run, a
+# graphical session and osascript; returns 1 otherwise (explicit sudo/none route
+# included: the user's choice is kept).
+sudo_policy_fallback() {
+    SUDO_PROMPT_FAILED=1
+    case "${TM_EXCLUSIONS_PRIV_ROUTE:-auto}" in auto) ;; *) return 1 ;; esac
+    [[ "${INTERACTIVE_TTY}" -eq 1 ]] || return 1
+    command -v osascript >/dev/null 2>&1 || return 1
+    [[ "$(launchctl managername 2>/dev/null)" = Aqua ]] || return 1
+    PRIV_ROUTE=admin-dialog
+    return 0
+}
+
 # Queue one privileged change for the single authorization window (op: add or
 # remove). process_path completes the entry (display path, size, rule context).
 admin_queue_push() {
@@ -2414,7 +2439,19 @@ tm_add_exclusion() {
             sudo_prepare_for_path "$path" || return 3
         fi
         trace_event TMUTIL "sudo addexclusion -p $path"
-        { add_stderr="$(sudo tmutil addexclusion -p "$path" 2>&1 >&3)"; } 3>&1
+        local add_rc=0
+        { add_stderr="$(sudo tmutil addexclusion -p "$path" 2>&1 >&3)"; } 3>&1 || add_rc=$?
+        if [[ "$add_rc" -ne 0 ]] && sudo_refused_by_policy "$add_stderr"; then
+            # sudoers refuses this command for this user: do not repeat it for
+            # every path. Use the authorization window when possible.
+            if sudo_policy_fallback; then
+                admin_queue_push add "$path"
+                return 4
+            fi
+            # No window: this path reports sudo's own message as an error, the
+            # following ones are blocked without another attempt.
+        fi
+        return "$add_rc"
     else
         trace_event TMUTIL "addexclusion $path (simulated)"
         return 0
@@ -2487,7 +2524,17 @@ tm_remove_exclusion() {
     sudo_usable || return 3
     sudo_refresh || return 3
     trace_event TMUTIL "sudo removeexclusion -p $path"
-    sudo tmutil removeexclusion -p "$path" 2>/dev/null || return 1
+    local rm_err="" rm_rc=0
+    rm_err="$(sudo tmutil removeexclusion -p "$path" 2>&1 >/dev/null)" || rm_rc=$?
+    if [[ "$rm_rc" -ne 0 ]]; then
+        if sudo_refused_by_policy "$rm_err"; then
+            if sudo_policy_fallback; then
+                admin_queue_push remove "$path"
+                return 4
+            fi
+        fi
+        return 1
+    fi
     tm_verify_fixed_removal "$path"
 }
 
