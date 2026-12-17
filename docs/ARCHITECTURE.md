@@ -229,11 +229,13 @@ and the preferences for fixed-path ones.
 - **`--export-fixed-paths`** (`cmd_export_fixed_paths`): reuses
   `tm_read_fixed_paths`, which uses structured `plutil` reads for the
   `SkipPaths` array and its string elements. The export loads the current
-  configuration for `keep_blocks` and checks each distinct path in byte order.
+  configuration for `keep_blocks`, strips trailing slashes while preserving
+  the root path, and checks each distinct path in byte order.
   It reports missing or unverifiable paths and skips targets containing
   config delimiters, control characters, the literal `$HOME` token or glob
   metacharacters. After validation it creates the destination with noclobber
-  and sets mode `0600` before writing each eligible absolute path as a commented rule.
+  and sets mode `0600` before writing each eligible absolute path as a commented
+  rule. It removes the new file if setting permissions or writing fails.
   The command reads the source preferences and config as the current user.
   The export is its only durable write. Uncommented rules use the normal loader
   through `TM_EXCLUSIONS_EXTRA_CONF`.

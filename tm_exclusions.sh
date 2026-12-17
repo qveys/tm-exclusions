@@ -5081,7 +5081,8 @@ cmd_export_fixed_paths() {
 
     load_config
     [[ "$TOTAL_ERRORS" -eq 0 ]] || return 1
-    if ! paths="$(printf '%s' "$FIXED_PATHS" | LC_ALL=C sort -u)"; then
+    # Strip trailing slashes while preserving the root path.
+    if ! paths="$(printf '%s' "$FIXED_PATHS" | LC_ALL=C sed 's:/*$::; s:^$:/:' | LC_ALL=C sort -u)"; then
         log_error "$MSG_FIXED_EXPORT_BUILD_FAILED"
         return 1
     fi
@@ -5125,9 +5126,11 @@ cmd_export_fixed_paths() {
     if ! (
         umask 077
         set -C
-        exec 3> "$dest" &&
-            chmod -- 600 "$dest" &&
-            printf '%s' "$template" >&3
+        exec 3> "$dest" || exit 1
+        if ! chmod -- 600 "$dest" || ! printf '%s' "$template" >&3; then
+            rm -f -- "$dest"
+            exit 1
+        fi
     ) 2>/dev/null; then
         log_error "$MSG_FIXED_EXPORT_WRITE_FAILED $dest"
         return 1
@@ -5841,8 +5844,9 @@ prescan_args() {
                     shift
                 fi
                 ;;
-            --export-brewfile=*)
-                export_requested=export-brewfile
+            --export-brewfile=*|--export-fixed-paths=*)
+                export_requested="${1%%=*}"
+                export_requested="${export_requested#--}"
                 ;;
         esac
         shift
@@ -5857,7 +5861,7 @@ prescan_args() {
 }
 
 parse_args() {
-    local lang
+    local lang export_dest
     while [[ $# -gt 0 ]]; do
         if [[ "$CONFIG_CMD" = add && "$1" != --lang && "$1" != --lang=* ]]; then
             log_error "${MSG_ERROR_INVALID_ARG} $1"
@@ -5936,8 +5940,18 @@ parse_args() {
                     exit 1
                 fi
                 ;;
-            --export-fixed-paths)
-                if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
+            --export-fixed-paths|--export-fixed-paths=*)
+                if [[ "$1" == *=* ]]; then
+                    export_dest="${1#*=}"
+                else
+                    if [[ $# -lt 2 || "$2" == --* ]]; then
+                        log_error "$MSG_ERROR_MISSING_ARGS"
+                        exit 1
+                    fi
+                    export_dest="$2"
+                    shift
+                fi
+                if [[ -z "$export_dest" ]]; then
                     log_error "$MSG_ERROR_MISSING_ARGS"
                     exit 1
                 fi
@@ -5945,8 +5959,7 @@ parse_args() {
                     log_error "$MSG_FIXED_EXPORT_CONFLICT"
                     exit 1
                 fi
-                EXPORT_FIXED_PATHS="$2"
-                shift
+                EXPORT_FIXED_PATHS="$export_dest"
                 ;;
             --verbose|-v)
                 VERBOSE=1

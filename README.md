@@ -446,9 +446,12 @@ On the source Mac, save a template for an extra config file:
 tm-exclusions --export-fixed-paths ~/Documents/time-machine-migration.conf
 ```
 
+The option also accepts `--export-fixed-paths=<file>`.
 The command reads fixed-path exclusions from the Time Machine preferences
 using the same reader as `--audit`. It creates a private file (mode `0600`)
-and refuses an existing destination. It reports paths that no longer exist,
+and refuses an existing destination. It strips trailing slashes before
+deduplicating paths and removes an incomplete export if writing fails.
+It reports paths that no longer exist,
 cannot be verified, conflict with a `keep` rule, or cannot be represented in
 the config format. If the preferences are unreadable or malformed, the
 command exits with an error and creates no template.

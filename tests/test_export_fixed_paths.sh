@@ -47,6 +47,7 @@ case "${PL_MODE:-ok}" in
 esac
 case "$2" in
     SkipPaths)
+        if [ -n "${COMPETING_EXPORT:-}" ]; then printf "competing export\n" > "$COMPETING_EXPORT"; fi
         [ "$4" = -expect ] && [ "$5" = array ] || exit 3
         [ "${PL_MODE:-ok}" != scalar ] || exit 1
         cat "$PL_FIXTURES/count"
@@ -74,9 +75,18 @@ exit 1
 STUB
 chmod +x "$WORK/bin/"*
 
+# Fail after noclobber has opened the destination.
+mkdir "$WORK/fail-write"
+cat > "$WORK/fail-write/chmod" <<'STUB'
+#!/bin/sh
+[ -f "$3" ] || exit 2
+exit 1
+STUB
+chmod +x "$WORK/fail-write/chmod"
+
 i=0
 for target in "$target_z" "$keep_child" "$HOME/missing" "$target_a" "$glob" \
-    "$target_z" "$pipe" "$keep_parent" "$newline" "$expand" "$tab"; do
+    "$target_z" "$target_a/" "$target_z///" "$pipe" "$keep_parent" "$newline" "$expand" "$tab"; do
     printf '%s' "$target" > "$PL_FIXTURES/$i"
     i=$((i + 1))
 done
@@ -119,6 +129,24 @@ assert_exit_code 1 'the empty template contains no rule' grep -q '^#path|' "$WOR
 assert_exit_code 1 'dry run cannot be combined with export' run_cli --export-fixed-paths "$WORK/failed" --dry-run
 assert_exit_code 1 'config commands cannot be combined with export' run_cli --init --export-fixed-paths "$WORK/failed"
 assert_exit_code 1 'export requires a destination' run_cli --export-fixed-paths
+
+equals_template="$WORK/equals rules.conf"
+assert_exit_code 0 'the equals form accepts a destination with spaces' run_cli "--export-fixed-paths=$equals_template"
+assert_exit_code 0 'both argument forms produce the same template' cmp "$template" "$equals_template"
+assert_exit_code 1 'the equals form rejects an empty destination' run_cli --export-fixed-paths=
+assert_exit_code 1 'the two argument forms cannot be combined' run_cli --export-fixed-paths "$WORK/failed" "--export-fixed-paths=$WORK/other"
+assert_exit_code 1 'the equals form conflicts with help before argument parsing' run_cli --help "--export-fixed-paths=$WORK/failed"
+
+assert_output_contains 'Could not create the fixed-path export' 'a post-open chmod failure is reported' \
+    env PATH="$WORK/fail-write:$PATH" bash "$TM_EXCLUSIONS" --lang en --export-fixed-paths "$WORK/write-failed"
+assert_exit_code 1 'a post-open chmod failure exits nonzero' \
+    env PATH="$WORK/fail-write:$PATH" bash "$TM_EXCLUSIONS" --lang en --export-fixed-paths "$WORK/write-failed"
+assert_exit_code 1 'a post-open chmod failure leaves no destination' test -e "$WORK/write-failed"
+
+competing_template="$WORK/competing"
+assert_exit_code 1 'noclobber refuses a destination created during the read' \
+    env COMPETING_EXPORT="$competing_template" bash "$TM_EXCLUSIONS" --lang en --export-fixed-paths "$competing_template"
+assert_file_contains "$competing_template" 'competing export' 'a failed open preserves the competing file'
 
 TM_EXCLUSIONS_EXTRA_CONF="$template" run_cli --dry-run --quiet > "$WORK/preview.log"
 assert_exit_code 1 'the untouched template adds zero rules' grep -Fq -- "$target_a" "$TM_EXCLUSIONS_REPORT"
