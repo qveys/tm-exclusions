@@ -111,9 +111,11 @@ Paths containing newlines are pruned before discovery output reaches the line-ba
 
 - **Layer 1** prints each zone root once before pruning it; the scan reports one `PRUNE  <path> (scan skipped, not an exclusion)` entry per zone root (and the `Prune zones:` counter counts zones). Before #13 it reported one entry per nested match, which the traversal no longer visits. The zone is still never excluded from Time Machine.
 - **Layer 2** reuses the kept-file seed of the prefix-prune (#23): a static path seeded there already covers all of its descendants, so descending adds nothing. Static paths protected by (or protecting) a `keep` are not seeded and not pruned.
-- **Layer 3** applies to patterns without their own match guard. Every descendant of a skipped bundle match is also inside the bundle, so pruning below that match is safe. Guarded patterns (`target`, `worktrees`, `site-packages`, `.gradle`, `venv`, `virtualenv`, `Pods`, `.output`, listed in `pattern_is_guarded()`; a test keeps both lists in sync) may be dropped after discovery while leaving eligible descendants, so their subtrees keep being traversed. With any `keep` rule configured the layer is off: a `keep` decides per match whether a directory is excluded, so nothing can be assumed covered.
+- **Layer 3** applies to patterns without their own match guard. Every descendant of a skipped bundle match is also inside the bundle, so pruning below that match is safe. Patterns listed in `pattern_is_guarded()` may be dropped after discovery while leaving eligible descendants, so their subtrees keep being traversed. A test keeps that list in sync with `pattern_match_allowed()`. With any `keep` rule configured the layer is off: a `keep` decides per match whether a directory is excluded, so nothing can be assumed covered.
 - `--uninstall` bypasses the kept-prefix filter on purpose (every nested exclusion added by older versions must be removed individually), so only layer 1 applies there.
 - Only existing, shallow-enough (depth ≤ 6) directories that are not symbolic links become `-path` clauses; glob metacharacters in zone names are escaped. Anything else is simply handled by the post-filters.
+
+Elixir, CMake, Dart/Flutter, Zig, Elm, and Godot guards check for the regular marker files listed in the built-in catalog table in the [README](../README.md). CMake checks the candidate's immediate parent for `CMakeCache.txt` and selects only `CMakeFiles`. Dart and Flutter check the parent for `pubspec.yaml` and the candidate `.dart_tool` directory for `package_config.json`. Traversal continues below a rejected `.dart_tool`, where other pattern rules can still match. Uninstall can remove an exclusion from these directories after their project markers disappear.
 
 `TM_EXCLUSIONS_NO_SCAN_PRUNE=1` disables all three layers (old full traversal, per-match prune entries). It exists to measure and to roll back.
 
@@ -173,6 +175,15 @@ All `tmutil` interaction goes through wrapper functions (`tm_is_excluded`, `tm_a
 
 Status reads are batched: before each decision pass (static rules, discovered matches, extra paths), `status_prefetch_file` reads every candidate path with `TM_EXCLUSIONS_STATUS_JOBS` (default 4) concurrent `tmutil isexcluded` processes and records the answers in `STATUS_CACHE`. `tm_is_excluded` then reads that table instead of paying one XPC round trip per path (0.07-0.15 s each, around a thousand paths per run). Writes stay sequential and in order, and the cache is dropped after each pass so the verification and migration phases read the real status.
 
+### Administrator authorization window (`admin-dialog` route)
+
+`priv_route()` runs once in `main()` (after `check_environment`) and sets `PRIV_ROUTE`, from `TM_EXCLUSIONS_PRIV_ROUTE=auto|sudo|admin-dialog|none` (default `auto`):
+
+- `auto` picks `admin-dialog` only when `tmutil` exists, `INTERACTIVE_TTY=1`, `osascript` exists, `sudo -n true` fails, the user is not a member of the `admin` group (`dseditgroup -o checkmember`) and the session is graphical (`launchctl managername` is `Aqua`). Otherwise it keeps `sudo`: sudoers and non-interactive runs are unchanged.
+- `sudo` and `admin-dialog` force a route. `sudo` handles a named sudoer outside the `admin` group; forcing `admin-dialog` ignores the TTY and Aqua guards. `none` never prompts: `sudo_usable()` only accepts `sudo -n`.
+
+With `admin-dialog`, `sudo_usable()` is true (no check before the window), no keepalive starts, and `tm_add_exclusion()` / `tm_remove_exclusion()` do not call `sudo`: they queue the change (`admin_queue_push`, parallel `ADMIN_Q_*` arrays, no associative array for Bash 3.2) and return `4`. `process_path()` completes the entry with its display path, size state and rule category/context (`admin_queue_complete`) and defers the counters and report line. `admin_dialog_flush()` runs after `apply_extra_paths` and before `generate_report`: one `osascript -` call whose AppleScript (`on run argv`) (`admin_dialog_script`) builds `/usr/bin/tmutil addexclusion|removeexclusion -p <quoted form of path> 2>&1` followed by an `@@rc:<token>:<index>:<status>` marker (the token is random per run and passed in argv, so tmutil output cannot forge a status) for each item and runs them in one `do shell script … with administrator privileges`. `do shell script` runs `without altering line endings` so the output already uses LF, and the Bash CR-to-LF conversion is an extra safeguard; only markers with the run token and the expected index count as statuses. Identical (op, target) pairs are queued once. The flush reads the markers in order, then uses the same accounting as the sudo route (`TOTAL_EXCLUDED`, `ADD`/`REMOVE` report lines, `tm_verify_fixed_removal()` for removals). A cancelled (-128) or refused window makes every queued change `Blocked` via `record_blocked`; `Errors` is unchanged. A non-zero `tmutil` status is an `ERROR` with its message. In `--dry-run` the suffix is `(admin)` (`MSG_DRY_RUN_ADMIN`) and nothing opens. Tests: `tests/test_admin_dialog.sh` (stubbed `osascript`).
+
 A background **sudo credential refresh** loop may start when a privileged path (outside `$HOME` and not user-writable) is processed, mirroring long interactive runs.
 
 `tm_add_exclusion` captures stderr from both direct and sudo calls. On failure,
@@ -189,6 +200,17 @@ The tool traps `EXIT`, `INT` (SIGINT), `TERM` (SIGTERM), and `HUP` (SIGHUP) via 
 ### Note on Time Machine UI
 
 Some exclusions applied via `tmutil addexclusion` (user-level "sticky" exclusions) may not be visible in System Settings > Time Machine. This is expected macOS behavior. Use `tmutil isexcluded <path>` to verify exclusion status.
+
+### Exclusions, local snapshots and backup history
+
+An exclusion only changes what Time Machine includes in **future backups on the backup destination**, for both routes above (sticky attribute and fixed-path). The tool is not retroactive and does not manage Time Machine storage:
+
+- **Future backups on the backup destination:** an excluded path is left out of later backups there.
+- **Existing backup history:** copies already stored on the backup destination remain; Time Machine manages that history and its retention, and an exclusion does not purge it.
+- **Local APFS snapshots:** Apple's Time Machine guide states that excluded items still appear in local snapshots, so an exclusion does not keep a path out of snapshots taken later either. A snapshot already taken is not rewritten and can keep holding the blocks of files it captured until Time Machine deletes it (Apple says it does so as snapshots age or as space is needed).
+- **Files on disk:** the tool only calls `tmutil isexcluded`, `addexclusion` and `removeexclusion`. It deletes no file, snapshot or backup, and has no snapshot inspection or cleanup command (out of scope).
+
+Consequence for the size figures (see "End-of-run banner and size per status"): they sum `du -sk` of the tracked paths on the Mac. They are a display value, not a prediction of space recovered on the Mac or on the backup destination. Example: a `node_modules` reported as 8 GB under **New this run** is excluded; if the folder is later deleted while a local snapshot still holds some of its blocks, the storage figure macOS shows may not change as much as the report figure suggests, and how much stays allocated cannot be derived from the 8 GB. macOS counts the space used by local snapshots as available storage, so what it calls available can include space that snapshots still hold. The README states the same rules under "What an exclusion changes (and what it does not)". Sources: Apple Support [102154](https://support.apple.com/en-tm/102154) (local snapshots and available storage) and the [Mac User Guide](https://support.apple.com/en-euro/guide/mac-help/mh15622/mac) (excluded items in local snapshots).
 
 ## Terminal presentation
 
