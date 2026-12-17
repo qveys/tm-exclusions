@@ -183,9 +183,9 @@ check_line() {
   fi
 
   case "$type" in
-    path|pattern|prune|keep|disable|setting) ;;
+    path|pattern|pattern-if|prune|keep|disable|setting) ;;
     *)
-      report "$file" "$num" "unknown type '${type}' (expected path, pattern, prune, keep, disable or setting)"
+      report "$file" "$num" "unknown type '${type}' (expected path, pattern, pattern-if, prune, keep, disable or setting)"
       return 0
       ;;
   esac
@@ -223,6 +223,14 @@ check_line() {
       if has_traversal "$target"; then
         report "$file" "$num" "path traversal ('..') not allowed in pattern: ${target}"
       fi
+      ;;
+    pattern-if)
+      # Keep in sync with valid_pattern_if_rule() in tm_exclusions.sh.
+      case "$target" in
+        */*/*|./*|../*|*/.|*/..|*$'\t'*|*$'\r'*) ;;
+        ?*/?*) return 0 ;;
+      esac
+      report "$file" "$num" "pattern-if target must be two basename globs: marker-glob/directory-glob"
       ;;
     disable)
       check_disable_target "$file" "$num" "$target"

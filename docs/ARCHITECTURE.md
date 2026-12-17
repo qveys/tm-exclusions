@@ -63,7 +63,7 @@ After all three config files are parsed, `derive_bak_old_prunes()` runs a one-ti
 
 Strings for **en** / **fr** live in `locales/{en,fr}.sh`; see **`docs/I18N.md`**.
 
-Later **rule** entries (`path` / `pattern` / `prune` / `keep`) are appended; there is no override or deduplication, except through `disable` (see below). **`setting`** lines are last-wins (a later file or later line replaces the earlier value for that key). Both files use the same `type|target|reason` format.
+Later **rule** entries (`path` / `pattern` / `pattern-if` / `prune` / `keep`) are appended; there is no override or deduplication, except through `disable` (see below). **`setting`** lines are last-wins (a later file or later line replaces the earlier value for that key). Both files use the same `type|target|reason` format.
 
 Targets may use leading `~` (expanded to `$HOME`) or the literal substring `$HOME` (expanded at parse time). For `setting|report_path|<file>`, those expansions apply to the **value** (third field). `path` targets may also contain glob metacharacters (`*`, `?`, `[`); they are expanded with `compgen -G` at load time. Unmatched globs are dropped so a literal `*` is never passed to `tmutil`. This is how versioned folders such as `$HOME/Library/Application Support/JetBrains/IntelliJIdea2026.3/plugins` are covered without listing every IDE release.
 
@@ -74,6 +74,7 @@ Targets may use leading `~` (expanded to `$HOME`) or the literal substring `$HOM
 | `path` | Static exclusion: apply `tmutil addexclusion` to the expanded path (optional glob expansion at load time) |
 | `pattern` | Dynamic scan: a single `find $HOME -maxdepth 6 -type d \( -name <p1> -o -name <p2> … \)` over all patterns, then exclude matches |
 | `prune` | Scan skip: paths under this prefix are ignored during dynamic pattern scanning (not excluded from backup) |
+| `pattern-if` | Conditional scan match using `marker-glob/directory-glob` |
 | `keep` | Protect a literal path and descendants across all modes; also block ancestor exclusions. Existing exclusions are reported, not automatically removed — except retired catalog exclusions (`migrate_retired_exclusions()`): the migration drops those before keeps are checked, so a `keep` below a retired path gets its parent exclusion removed, unless an active static `path` rule still asks for that path. |
 | `disable` | Remove one built-in rule: `disable\|<path\|pattern\|prune>:<target>\|reason`. Read from `custom.conf` and the extra config only (in `default.conf` it is an unknown type). `load_config()` first collects these entries (`collect_disables()`, which also validates them: unknown kind, missing `:`, a path that is not absolute/`~`/`$HOME`, a pattern with `/` are errors), then parses the catalog with the `builtin` flag: `disable_matches_builtin()` compares the kind and the expanded target (trailing `/` ignored for `path`/`prune`; globs are compared as written) and skips the rule, so `CONF_PATHS`, `CONF_PATTERNS`, `CONF_PRUNES` and the derived `.bak`/`.old` prunes never see it. Only built-in rules are affected; a user rule with the same target stays. Each removed rule goes to `CONF_DISABLED_RULES`; `report_disabled_rules()` writes one `DISABLED` report line per rule (under the rule's category) and one more per path of the rule that `tm_is_excluded` still reports as excluded, with the `tmutil removeexclusion` command, its argument shell-quoted with `printf %q` (`report_disabled_still_excluded()`): the target itself for `path` rules, and for `pattern` rules the matches found by `report_disabled_pattern_exclusions()`, a read-only `find` from `$HOME` (depth 6, prune zones, `pattern_match_allowed` on each match, one parallel status prefetch) that runs even when no other pattern is active. Unlike the scan it never stops at a match (nothing is excluded, and an excluded match can sit under an included one); it keeps the rule number before the tab in its temporary file, so a tab in a path is safe; a failed `find` is an `Incomplete scan` error and a status `tmutil` cannot read is an `Unable to determine` error, both counted in `Errors` without dropping the partial results. Exclusions already set are never removed; a `prune` rule excluded nothing, so it lists nothing. Every entry naming a rule is recorded in `CONF_DISABLE_HITS`, so two spellings of one target never raise a false stale warning. A disable that matches nothing is a `WARN` at run time (a catalog change must not break a run); `--add` (`default_catalog_has_rule()`) and `scripts/check-conf.sh` reject it. |
 | `setting` | Preference, not a Time Machine rule. Keys: `report_path` (saved report **file** path) and boolean `desktop_report` / `scan_images` / `inventory` (`true`/`1`/`yes` or `false`/`0`/`no`). Unknown keys and invalid `desktop_report` / `inventory` values warn on stderr and are ignored. |
@@ -84,6 +85,12 @@ Dynamic scanning walks `$HOME` with a single `find` — `-maxdepth 6` keeps exec
 
 **Phase 1: Collect**  
 The single consolidated `find` locates every directory matching any configured pattern. Each discovered directory is tagged with every configured pattern whose glob matches its basename (the same `(dir, pattern)` pairs the per-pattern `find -name <pattern>` calls produced). Each temporary record starts with a numeric pattern ID or prune marker, followed by a tab and the complete path. Pattern IDs follow C lexical order.
+
+For `pattern-if`, only the directory glob goes into `find -name`. The rule is
+guarded, so it cannot prune traversal at a candidate. The classifier checks
+for a matching regular sibling file before emitting a record in any mode,
+including uninstall. Processing then applies the existing guards for the
+candidate basename and uses the full `pattern-if` rule for report provenance.
 
 **Phase 2: Sort and process**  
 The aggregated results are sorted lexically (`LC_ALL=C sort`) by the complete path after the first tab, then numerically by pattern ID for matches on the same path. This preserves embedded tabs and guarantees parents precede their children because an ancestor path is a strict string prefix of any descendant. Each candidate is then processed in order:
@@ -604,7 +611,7 @@ localized **Prune zones** category, independent of the source section or pattern
 
 ### Rule provenance and failures
 
-`CONF_RULES` preserves expanded path/prune targets or pattern/keep targets with config file,
+`CONF_RULES` preserves expanded path/prune targets or pattern/pattern-if/keep targets with config file,
 line, original rule and reason. `set_rule_context()` selects the first matching rule's
 provenance before processing. Identical duplicate rules therefore use the first source.
 The report adds this context to action lines; discovered paths use a discovery label.

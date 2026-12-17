@@ -90,6 +90,14 @@ f="$(conf_file rel.conf 'prune|relative/dir|reason\n')"
 assert_exit_code 1 "relative path target rejected" bash "$CHECK" "$f"
 f="$(conf_file pat.conf 'pattern|a/b|reason\n')"
 assert_exit_code 1 "pattern containing / rejected" bash "$CHECK" "$f"
+f="$(conf_file marker.conf 'pattern-if|.meson.*[a-z]/out-?|generated output\n')"
+assert_exit_code 0 "pattern-if accepts two basename globs" bash "$CHECK" "$f"
+for target in '' marker /out marker/ /marker/out marker/sub/out ../out marker/.. ./out marker/. $'a\tb/out'; do
+    printf 'pattern-if|%s|reason\n' "$target" > "$WORK/bad-marker.conf"
+    assert_exit_code 1 "invalid pattern-if target rejected: '$target'" bash "$CHECK" "$WORK/bad-marker.conf"
+done
+f="$(conf_file no-marker-reason.conf 'pattern-if|meson.build/out|\n')"
+assert_exit_code 1 "pattern-if requires a reason" bash "$CHECK" "$f"
 
 f="$(conf_file set1.conf 'setting|nope|1\n')"
 assert_exit_code 1 "unknown setting key rejected" bash "$CHECK" "$f"
