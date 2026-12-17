@@ -3615,7 +3615,7 @@ EOF
 extra_paths_append() {
     local x="$1"
     [[ -z "$x" ]] && return 0
-    if [[ -n "${EXTRA_PATHS}" ]] && printf '%s\n' "${EXTRA_PATHS}" | grep -Fqx "$x" 2>/dev/null; then
+    if [[ -n "${EXTRA_PATHS}" ]] && grep -Fqx "$x" <<<"${EXTRA_PATHS}" 2>/dev/null; then
         return 0
     fi
     if [[ -z "${EXTRA_PATHS}" ]]; then
