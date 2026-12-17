@@ -2580,6 +2580,16 @@ parse_category_marker() {
     printf '%s' "$name"
 }
 
+# Keep the target syntax in sync with scripts/check-conf.sh.
+valid_pattern_if_rule() {
+    [[ -n "$2" && "$2" != *$'\r'* ]] || return 1
+    case "$1" in
+        */*/*|./*|../*|*/.|*/..|*$'\t'*|*$'\r'*) return 1 ;;
+        ?*/?*) return 0 ;;
+    esac
+    return 1
+}
+
 parse_config_file() {
     local file="$1"
     if [[ ! -f "$file" ]]; then
@@ -2625,14 +2635,14 @@ parse_config_file() {
                 ;;
         esac
 
-        # Expand ~ to $HOME
-        case "$entry_target" in
-            "~"*) entry_target="${HOME}${entry_target#\~}" ;;
-        esac
-        # Expand $HOME in targets (legacy default.conf style; one global replace)
-        local home_token
-        home_token="\$HOME"
-        entry_target="${entry_target//${home_token}/$HOME}"
+        local home_token="\$HOME"
+        # Both halves of a pattern-if target are literal basename globs.
+        if [[ "$entry_type" != pattern-if ]]; then
+            case "$entry_target" in
+                "~"*) entry_target="${HOME}${entry_target#\~}" ;;
+            esac
+            entry_target="${entry_target//${home_token}/$HOME}"
+        fi
 
         RULE_CONTEXT="${file}:${line_num} | ${entry_type}|${entry_target} | ${entry_reason}"
         case "$entry_type" in
@@ -2654,15 +2664,18 @@ parse_config_file() {
             path)
                 append_conf_path_target "$entry_target"
                 ;;
-            pattern)
-                CONF_RULES="${CONF_RULES}pattern|${entry_target}|${RULE_CATEGORY}|${RULE_CONTEXT}
-"
-                if [[ -z "${CONF_PATTERNS}" ]]; then
-                    CONF_PATTERNS="${entry_target}"
-                else
-                    CONF_PATTERNS="${CONF_PATTERNS}
-${entry_target}"
+            pattern|pattern-if)
+                local scan_pattern="$entry_target"
+                if [[ "$entry_type" = pattern-if ]]; then
+                    if ! valid_pattern_if_rule "$entry_target" "$entry_reason"; then
+                        record_error "$MSG_INVALID_PATTERN_IF ${file}:${line_num}"
+                        continue
+                    fi
+                    scan_pattern="pattern-if|${entry_target}"
                 fi
+                CONF_RULES="${CONF_RULES}${entry_type}|${entry_target}|${RULE_CATEGORY}|${RULE_CONTEXT}
+"
+                CONF_PATTERNS="${CONF_PATTERNS}${CONF_PATTERNS:+$'\n'}${scan_pattern}"
                 ;;
             prune)
                 # Keep literal names for find -path; directory separators at
@@ -2817,6 +2830,7 @@ write_custom_config_if_absent() {
 # tm-exclusions custom configuration
 # Format: type|target|reason
 # Types: path (static path), pattern (directory name for scan), prune (skip during scan)
+#        pattern-if (sibling file glob/directory name glob)
 #        keep (protect a path and descendants from exclusion)
 #        setting (preferences: report_path, desktop_report, scan_images, inventory)
 #
@@ -2828,6 +2842,7 @@ write_custom_config_if_absent() {
 # Examples:
 # path|~/MyLargeDataset|Large dataset not needed in backup
 # pattern|.myframework_cache|Framework cache directories
+# pattern-if|meson.build/meson-out-*|Meson build output
 # prune|~/Archive|Skip dynamic matches in archive directory
 # keep|~/VMs|Keep VM data in backups
 # setting|scan_images|false
@@ -2876,7 +2891,7 @@ cmd_config_add() {
     local entry_reason="$3"
 
     case "${entry_type}" in
-        path|pattern|prune|keep) ;;
+        path|pattern|pattern-if|prune|keep) ;;
         *)
             log_error "${MSG_ERROR_INVALID_TYPE}"
             exit 1
@@ -2898,6 +2913,10 @@ cmd_config_add() {
     fi
     if [[ "$entry_type" = pattern && "$entry_path" == */* ]]; then
         log_error "$MSG_ERROR_PATTERN_SLASH"
+        exit 1
+    fi
+    if [[ "$entry_type" = pattern-if ]] && ! valid_pattern_if_rule "$entry_path" "$entry_reason"; then
+        log_error "$MSG_INVALID_PATTERN_IF"
         exit 1
     fi
     # Literal config placeholders are expanded when loading.
@@ -3501,10 +3520,25 @@ scan_root_reachable() {
 # subtree must keep being traversed (layer 3 never prunes below it).
 # Keep in sync with the case labels of pattern_match_allowed() — a test checks.
 pattern_is_guarded() {
+    [[ "$1" == 'pattern-if|'* ]] && return 0
     case "$1" in
         target|worktrees|site-packages|.gradle|venv|virtualenv|Pods|.output) return 0 ;;
         _build|deps|CMakeFiles|.dart_tool|.zig-cache|zig-out|elm-stuff|.godot) return 0 ;;
     esac
+    return 1
+}
+
+# The classifier has extglob disabled, as for the directory basename match.
+pattern_marker_matches() {
+    local marker_glob="$1" parent="${2%/*}" sibling
+    for sibling in "$parent"/* "$parent"/.[!.]* "$parent"/..?*; do
+        # shellcheck disable=SC2254
+        case "${sibling##*/}" in
+            $marker_glob)
+                if [[ -f "$sibling" && ! -L "$sibling" ]]; then return 0; fi
+                ;;
+        esac
+    done
     return 1
 }
 
@@ -3653,8 +3687,8 @@ EOF
     # Everything else is still found, so nested matches needed in --uninstall
     # mode (node_modules/.pnpm/*/node_modules) keep being discovered there.
     set --
-    local pattern_name pattern_index=0 uncond_names="" cond_names="" prune_marker=-1
-    local -a scan_patterns
+    local pattern_name name scan_rule marker_target pattern_index=0 uncond_names="" cond_names="" prune_marker=-1
+    local -a scan_patterns scan_names
     scan_patterns=()
     # Assign IDs in C lexical order to preserve rule order when several
     # patterns match the same path.
@@ -3663,12 +3697,15 @@ EOF
     while IFS= read -r pattern_name; do
         [[ -z "$pattern_name" ]] && continue
         scan_patterns[pattern_index]="$pattern_name"
+        name="$pattern_name"
+        if [[ "$pattern_name" == 'pattern-if|'* ]]; then name="${pattern_name##*/}"; fi
+        scan_names[pattern_index]="$name"
         pattern_index=$((pattern_index + 1))
         if [[ "$prune_enabled" -eq 1 && "${MODE}" != "uninstall" && -z "${CONF_KEEPS}" ]] \
             && ! pattern_is_guarded "$pattern_name"; then
             uncond_names="${uncond_names}${pattern_name}"$'\n'
         else
-            cond_names="${cond_names}${pattern_name}"$'\n'
+            cond_names="${cond_names}${name}"$'\n'
         fi
     done <<EOF
 ${sorted_patterns}
@@ -3795,10 +3832,15 @@ EOF
         base_name="${found_dir##*/}"
         local found_match=0
         for pattern_index in "${!scan_patterns[@]}"; do
-            pattern_name="${scan_patterns[pattern_index]}"
+            pattern_name="${scan_names[pattern_index]}"
             # shellcheck disable=SC2254
             case "$base_name" in
                 $pattern_name)
+                    scan_rule="${scan_patterns[pattern_index]}"
+                    if [[ "$scan_rule" == 'pattern-if|'* ]]; then
+                        marker_target="${scan_rule#*|}"
+                        pattern_marker_matches "${marker_target%/*}" "$found_dir" || continue
+                    fi
                     printf '%s\t%s\n' "$pattern_index" "$found_dir" >> "$all_results"
                     found_match=1
                     ;;
@@ -3833,7 +3875,7 @@ EOF
     fi
 
     clear_progress
-    local candidate_count=0 candidate_index=0
+    local candidate_count=0 candidate_index=0 rule_type rule_target
     if [[ "$UI" -eq 1 ]]; then
         candidate_count="$(wc -l < "$sorted_results")"
         candidate_count=$((candidate_count))
@@ -3855,11 +3897,18 @@ EOF
             continue
         fi
 
-        matched_pattern="${scan_patterns[pattern_index]}"
+        rule_type=pattern
+        rule_target="${scan_patterns[pattern_index]}"
+        matched_pattern="$rule_target"
+        if [[ "$rule_target" == 'pattern-if|'* ]]; then
+            rule_type=pattern-if
+            rule_target="${rule_target#*|}"
+            matched_pattern="${found_dir##*/}"
+        fi
         if pattern_match_allowed "$matched_pattern" "$found_dir"; then
-            set_rule_context pattern "$matched_pattern"
+            set_rule_context "$rule_type" "$rule_target"
         elif [[ "$?" -eq 2 ]]; then
-            set_rule_context pattern "$matched_pattern"
+            set_rule_context "$rule_type" "$rule_target"
             TOTAL_CHECKED=$((TOTAL_CHECKED + 1))
             TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
             # Detail line for --verbose only: the grouped summary has no label
