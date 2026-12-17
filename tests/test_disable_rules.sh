@@ -131,14 +131,14 @@ assert_eq 0 "$RC" "apply with a disabled path exits 0"
 assert_true "the disabled path is not added again" calls_lack "addexclusion $H/.npm/_npx"
 assert_true "the old exclusion is left alone, not removed" calls_lack "removeexclusion $H/.npm/_npx"
 assert_file_contains "$H/report" "DISABLED path|$H/.npm/_npx" "report lists the disabled path rule"
-assert_file_contains "$H/report" "DISABLED $H/.npm/_npx (still excluded by an earlier run" \
+assert_file_contains "$H/report" "DISABLED $H/.npm/_npx (still excluded; its built-in rule is disabled. If no active rule covers it" \
     "report explains the exclusion that is still set"
 assert_file_contains "$H/out" "tmutil removeexclusion $H/.npm/_npx" "terminal output gives the removal command"
 assert_file_contains "$H/tmutil.calls" "addexclusion $H/.cache/other" "the other built-in path still applies"
 run_in_home RC --uninstall
 assert_eq 0 "$RC" "uninstall with a disabled path exits 0"
 assert_true "uninstall does not touch a disabled rule's exclusion" calls_lack "removeexclusion $H/.npm/_npx"
-assert_file_contains "$H/report" "DISABLED $H/.npm/_npx (still excluded by an earlier run" \
+assert_file_contains "$H/report" "DISABLED $H/.npm/_npx (still excluded; its built-in rule is disabled. If no active rule covers it" \
     "uninstall report explains the exclusion it leaves"
 
 echo ""
@@ -150,7 +150,7 @@ run_in_home RC
 assert_eq 0 "$RC" "~ and trailing-slash spellings match the built-in rule"
 assert_true "the disabled path is not excluded" calls_lack "addexclusion $H/.npm/_npx"
 assert_file_contains "$H/report" "DISABLED path|$H/.npm/_npx" "the rule is listed as disabled"
-assert_file_lacks_regex "$H/report" "still excluded by an earlier run" "no leftover line when nothing is excluded"
+assert_file_lacks_regex "$H/report" "still excluded; its built-in rule is disabled" "no leftover line when nothing is excluded"
 
 echo ""
 echo "--- A disabled pattern whose matches an earlier run left excluded ---"
@@ -162,7 +162,7 @@ for mode_args in "" "--dry-run" "--report-only" "--uninstall"; do
     # shellcheck disable=SC2086 # an empty or single-option string
     run_in_home RC $mode_args
     assert_eq 0 "$RC" "disabled pattern with an old exclusion exits 0 (${mode_args:-apply})"
-    assert_file_contains "$H/report" "DISABLED $H/proj/node_modules (still excluded by an earlier run" \
+    assert_file_contains "$H/report" "DISABLED $H/proj/node_modules (still excluded; its built-in rule is disabled. If no active rule covers it" \
         "the existing exclusion is reported (${mode_args:-apply})"
     assert_file_contains "$H/out" "tmutil removeexclusion $H/proj/node_modules" \
         "the terminal gives the removal command (${mode_args:-apply})"
@@ -178,13 +178,34 @@ printf '%s\n' "$H/proj/node_modules" > "$H/excluded"
 RC=0
 run_in_home RC --dry-run
 assert_eq 0 "$RC" "the only pattern disabled: dry-run exits 0"
-assert_file_contains "$H/report" "DISABLED $H/proj/node_modules (still excluded by an earlier run" \
+assert_file_contains "$H/report" "DISABLED $H/proj/node_modules (still excluded; its built-in rule is disabled. If no active rule covers it" \
     "reported even when no pattern is left to scan"
 assert_true "dry-run only reads statuses" calls_lack "exclusion"
 : > "$H/excluded"
 run_in_home RC --dry-run
 assert_file_contains "$H/report" "DISABLED pattern|node_modules" "the disabled rule is still listed"
-assert_file_lacks_regex "$H/report" "still excluded by an earlier run" "no leftover line when the match is included"
+assert_file_lacks_regex "$H/report" "still excluded; its built-in rule is disabled" "no leftover line when the match is included"
+
+echo ""
+echo "--- The removal advice is conditional when an active rule covers the path ---"
+new_home overlap
+mkdir -p "$H/proj"
+: > "$H/proj/marker"
+printf 'pattern|node_modules|Node.js dependencies\n' > "$H/catalog.conf"
+printf 'pattern-if|marker/node_modules|active rule\ndisable|pattern:node_modules|disabled built-in\n' > "$H/.config/tm_exclusions/custom.conf"
+printf '%s\n' "$H/proj/node_modules" > "$H/excluded"
+for lang in en fr; do
+    RC=0
+    run_in_home RC --dry-run --lang "$lang"
+    assert_eq 0 "$RC" "overlap with an active pattern-if: dry-run exits 0 ($lang)"
+    if [[ "$lang" = en ]]; then
+        assert_file_contains "$H/report" "If no active rule covers it, remove it with: tmutil removeexclusion" "the advice is conditional ($lang)"
+        assert_file_lacks_regex "$H/report" "earlier run" "the exclusion is not attributed to an earlier run ($lang)"
+    else
+        assert_file_contains "$H/report" "Si aucune règle active ne le couvre, le retirer avec : tmutil removeexclusion" "the advice is conditional ($lang)"
+    fi
+done
+assert_file_contains "$H/report" "pattern-if|marker/node_modules" "the active pattern-if rule is still in the report"
 
 echo ""
 echo "--- The removal command is shell-safe (spaces, metacharacters) ---"
@@ -225,7 +246,7 @@ run_in_home RC --dry-run
 assert_file_contains "$H/report" "ERROR Incomplete scan: $H (find: '$H/locked': denied)" \
     "a failed walk is reported with its diagnostic"
 assert_file_lacks_regex "$H/report" "Errors: +0" "the error count is not zero"
-assert_file_contains "$H/report" "DISABLED $H/proj/node_modules (still excluded by an earlier run" \
+assert_file_contains "$H/report" "DISABLED $H/proj/node_modules (still excluded; its built-in rule is disabled. If no active rule covers it" \
     "what the walk did list is still reported"
 rm -f "$H/bin/find"
 
@@ -244,7 +265,7 @@ assert_file_contains "$H/report" "ERROR Unable to determine Time Machine exclusi
 assert_file_contains "$H/report" "ERROR Unable to determine Time Machine exclusion status: $H/.npm/_npx" \
     "a path with an unknown status is an error"
 assert_file_lacks_regex "$H/report" "Errors: +0" "the unknown statuses are counted"
-assert_file_contains "$H/report" "DISABLED $H/proj/node_modules (still excluded by an earlier run" \
+assert_file_contains "$H/report" "DISABLED $H/proj/node_modules (still excluded; its built-in rule is disabled. If no active rule covers it" \
     "the readable match is still reported"
 
 echo ""
@@ -255,7 +276,7 @@ printf 'disable|pattern:node_modules|keep\n' > "$H/.config/tm_exclusions/custom.
 printf '%s\n' "$H/tab"$'\t'"name/node_modules" > "$H/excluded"
 RC=0
 run_in_home RC --dry-run
-assert_file_contains "$H/report" "DISABLED $H/tab"$'\t'"name/node_modules (still excluded by an earlier run" \
+assert_file_contains "$H/report" "DISABLED $H/tab"$'\t'"name/node_modules (still excluded; its built-in rule is disabled. If no active rule covers it" \
     "the full path with its tab is reported"
 assert_true "only the full path is queried, never its first tab field" calls_lack_line "isexcluded $H/tab"
 
@@ -265,7 +286,7 @@ printf 'disable|pattern:node_modules|keep\n' > "$H/.config/tm_exclusions/custom.
 printf '%s\n' "$H/proj/node_modules/inner/node_modules" > "$H/excluded"
 RC=0
 run_in_home RC --dry-run
-assert_file_contains "$H/report" "DISABLED $H/proj/node_modules/inner/node_modules (still excluded by an earlier run" \
+assert_file_contains "$H/report" "DISABLED $H/proj/node_modules/inner/node_modules (still excluded; its built-in rule is disabled. If no active rule covers it" \
     "an excluded match under an included match is found"
 assert_file_lacks_regex "$H/report" "DISABLED $H/proj/node_modules \(still" "the included parent is not reported"
 
@@ -339,7 +360,8 @@ assert_file_contains "$H/tmutil.calls" "addexclusion $H/proj/node_modules" "buil
 echo ""
 echo "--- Invalid disable entries are errors ---"
 for bad in 'disable|node_modules|no kind' 'disable|keep:/tmp/x|unknown kind' 'disable|pattern:a/b|slash' \
-    'disable|path:relative|relative path' 'disable|pattern:|empty target'; do
+    'disable|path:relative|relative path' 'disable|pattern:|empty target' \
+    'disable|pattern:node_modules|' 'disable|pattern:node_modules'; do
     new_home invalid
     printf '%s\n' "$bad" > "$H/.config/tm_exclusions/custom.conf"
     RC=0
@@ -364,6 +386,11 @@ assert_eq 1 "$RC" "--add disable of an unknown rule exits 1"
 assert_file_contains "$H/out" "Disable rule matches no built-in rule: pattern:no_such_rule" "the error names the rule"
 run_in_home RC --lang fr --add disable pattern:no_such_rule "typo"
 assert_file_contains "$H/out" "La règle disable ne correspond à aucune règle intégrée" "the French message"
+before_add="$(wc -c < "$H/.config/tm_exclusions/custom.conf" | tr -d ' ')"
+run_in_home RC --add disable pattern:__pycache__ ""
+assert_eq 1 "$RC" "--add disable with an empty reason: exits 1"
+assert_file_contains "$H/out" "Invalid disable rule" "the error explains the syntax"
+assert_eq "$before_add" "$(wc -c < "$H/.config/tm_exclusions/custom.conf" | tr -d ' ')" "nothing is written without a reason"
 run_in_home RC --add disable node_modules "no kind"
 assert_eq 1 "$RC" "--add disable without kind: exits 1"
 assert_file_contains "$H/out" "Invalid disable rule" "the error explains the syntax"

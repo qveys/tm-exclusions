@@ -475,7 +475,8 @@ manages it. Your own rules with the same target are not affected. Use
 `disable` does **not** remove an exclusion an earlier run already set. The saved
 report lists every disabled rule (`DISABLED pattern|target …`), and for a `path`
 rule whose target is still excluded it adds a line saying so, with the command
-to remove it (`tmutil removeexclusion <path>`); the same line is printed in the
+to remove it (`tmutil removeexclusion <path>`) if no other active rule covers
+that path (such a rule would exclude it again); the same line is printed in the
 terminal. For a `pattern` rule the run walks your home folder read-only (same depth,
 prune zones and guards as the scan) and lists every match that is still
 excluded in the same way; this adds one extra walk only when a pattern is

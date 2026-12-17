@@ -2630,7 +2630,7 @@ collect_disables() {
         RULE_CONTEXT="${file}:${line_num} | disable|${entry_target} | ${entry_reason}"
         kind="${entry_target%%:*}"
         value="${entry_target#*:}"
-        if [[ "$entry_target" != *:* ]] || ! disable_target_valid "$kind" "$value"; then
+        if [[ "$entry_target" != *:* || -z "$entry_reason" ]] || ! disable_target_valid "$kind" "$value"; then
             record_error "$MSG_INVALID_DISABLE ${file}:${line_num}"
             continue
         fi
@@ -3053,7 +3053,7 @@ cmd_config_add() {
         exit 1
     fi
     if [[ "$entry_type" = disable ]]; then
-        if [[ "$entry_path" != *:* ]] || ! disable_target_valid "${entry_path%%:*}" "${entry_path#*:}"; then
+        if [[ "$entry_path" != *:* || -z "$entry_reason" ]] || ! disable_target_valid "${entry_path%%:*}" "${entry_path#*:}"; then
             log_error "$MSG_INVALID_DISABLE"
             exit 1
         fi
@@ -3266,7 +3266,9 @@ EOF
 }
 
 # Report one path a disabled rule left excluded: the report line and the
-# terminal line both end with the removal argument, shell-quoted (printf %q,
+# terminal line give a conditional removal command (another active rule, such
+# as a pattern-if, may still cover the path, and the next run would exclude it
+# again), both ending with the removal argument, shell-quoted (printf %q,
 # Bash 3.2) so the command can be pasted whatever the path holds.
 report_disabled_still_excluded() {
     local quoted
