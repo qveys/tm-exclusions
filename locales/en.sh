@@ -147,6 +147,7 @@ declare_i18n_en() {
     MSG_KEEP_SKIP="protected by keep, including parent exclusions"
     MSG_INVALID_DISABLE="Invalid disable rule: use <path|pattern|prune>:<target> (an absolute path, ~ or \$HOME for path and prune; a directory name without '/' for pattern)."
     MSG_DISABLE_NO_MATCH="Disable rule matches no built-in rule:"
+    MSG_DISABLE_STALE="Warning: Disable rule matches no built-in rule:"
     MSG_DISABLED_RULE="built-in rule disabled; exclusions it already set are not removed"
     MSG_DISABLED_STILL_EXCLUDED="still excluded by an earlier run; its built-in rule is disabled, so remove it with: tmutil removeexclusion"
     MSG_CHECK_FAILED="Unable to determine Time Machine exclusion status:"

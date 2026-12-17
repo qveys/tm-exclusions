@@ -147,6 +147,7 @@ declare_i18n_fr() {
     MSG_KEEP_SKIP="protégé par keep, y compris les exclusions parentes"
     MSG_INVALID_DISABLE="Règle disable invalide : utiliser <path|pattern|prune>:<cible> (un chemin absolu, ~ ou \$HOME pour path et prune ; un nom de dossier sans « / » pour pattern)."
     MSG_DISABLE_NO_MATCH="La règle disable ne correspond à aucune règle intégrée :"
+    MSG_DISABLE_STALE="Attention : la règle disable ne correspond à aucune règle intégrée :"
     MSG_DISABLED_RULE="règle intégrée désactivée ; les exclusions déjà posées ne sont pas retirées"
     MSG_DISABLED_STILL_EXCLUDED="encore exclu par une exécution antérieure ; sa règle intégrée est désactivée, le retirer avec : tmutil removeexclusion"
     MSG_CHECK_FAILED="Impossible de vérifier le statut d’exclusion Time Machine :"

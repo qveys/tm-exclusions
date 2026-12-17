@@ -121,6 +121,8 @@ printf 'path|%s/.npm/_npx|npx cache\npattern|target|Rust build output\nprune|~/L
 export TM_EXCLUSIONS_DEFAULT_CONF="$CATALOG"
 f="$(conf_file dis-ok.conf "disable|pattern:target|not wanted\ndisable|path:${H}/.npm/_npx/|trailing slash\ndisable|path:~/.npm/_npx|tilde\ndisable|prune:${H}/Library/Caches|prune\n")"
 assert_exit_code 0 "disable entries naming catalog rules accepted" bash "$CHECK" "$f"
+f="$(conf_file dis-abs.conf "disable|path:${HOME}/.npm/_npx|absolute home\ndisable|path:${HOME}/.npm/_npx/|absolute with slash\n")"
+assert_exit_code 0 "disable with the home directory spelled out is accepted" bash "$CHECK" "$f"
 f="$(conf_file dis-nomatch.conf "disable|pattern:nothing|reason\n")"
 assert_exit_code 1 "disable matching no built-in rule rejected" bash "$CHECK" "$f"
 assert_output_contains "disable pattern:nothing matches no built-in rule" "no-match message" bash "$CHECK" "$f"

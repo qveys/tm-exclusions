@@ -78,13 +78,16 @@ check_path_target() {
   return 0
 }
 
-# Comparison form of a rule target: a leading ~ is spelled $HOME, and path and
-# prune targets ignore trailing slashes (as tm_exclusions.sh does after expansion).
+# Comparison form of a rule target, as the loader computes it: a leading ~ and
+# every $HOME token become the real home directory, so the three spellings of one
+# location compare equal; path and prune targets ignore trailing slashes.
 normalize_target() {
-  local kind="$1" target="$2"
+  local kind="$1" target="$2" home_token
+  home_token="\$HOME"
   case "$target" in
-    \~|\~/*) target="\$HOME${target#\~}" ;;
+    \~|\~/*) target="${HOME}${target#\~}" ;;
   esac
+  target="${target//${home_token}/$HOME}"
   case "$kind" in
     path|prune) while [[ "$target" == ?*/ ]]; do target="${target%/}"; done ;;
   esac

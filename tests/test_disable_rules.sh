@@ -127,6 +127,77 @@ assert_file_contains "$H/report" "DISABLED path|$H/.npm/_npx" "the rule is liste
 assert_file_lacks_regex "$H/report" "still excluded by an earlier run" "no leftover line when nothing is excluded"
 
 echo ""
+echo "--- A disabled pattern whose matches an earlier run left excluded ---"
+for mode_args in "" "--dry-run" "--report-only" "--uninstall"; do
+    new_home patexcl
+    printf 'disable|pattern:node_modules|keep my dependencies\n' > "$H/.config/tm_exclusions/custom.conf"
+    printf '%s\n' "$H/proj/node_modules" > "$H/excluded"
+    RC=0
+    # shellcheck disable=SC2086 # an empty or single-option string
+    run_in_home RC $mode_args
+    assert_eq 0 "$RC" "disabled pattern with an old exclusion exits 0 (${mode_args:-apply})"
+    assert_file_contains "$H/report" "DISABLED $H/proj/node_modules (still excluded by an earlier run" \
+        "the existing exclusion is reported (${mode_args:-apply})"
+    assert_file_contains "$H/out" "tmutil removeexclusion $H/proj/node_modules" \
+        "the terminal gives the removal command (${mode_args:-apply})"
+    assert_true "the old exclusion is not removed (${mode_args:-apply})" calls_lack "removeexclusion"
+    assert_true "the disabled match is not added (${mode_args:-apply})" calls_lack "addexclusion $H/proj/node_modules"
+    assert_file_lacks_regex "$H/report" "DISABLED $H/proj/__pycache__" "an included match is not reported (${mode_args:-apply})"
+done
+echo "--- ... with no other active pattern, and when nothing is excluded ---"
+new_home patonly
+printf 'pattern|node_modules|Node.js dependencies\n' > "$H/catalog.conf"
+printf 'disable|pattern:node_modules|only rule\n' > "$H/.config/tm_exclusions/custom.conf"
+printf '%s\n' "$H/proj/node_modules" > "$H/excluded"
+RC=0
+run_in_home RC --dry-run
+assert_eq 0 "$RC" "the only pattern disabled: dry-run exits 0"
+assert_file_contains "$H/report" "DISABLED $H/proj/node_modules (still excluded by an earlier run" \
+    "reported even when no pattern is left to scan"
+assert_true "dry-run only reads statuses" calls_lack "exclusion"
+: > "$H/excluded"
+run_in_home RC --dry-run
+assert_file_contains "$H/report" "DISABLED pattern|node_modules" "the disabled rule is still listed"
+assert_file_lacks_regex "$H/report" "still excluded by an earlier run" "no leftover line when the match is included"
+
+echo ""
+echo "--- Several spellings of one disabled target ---"
+new_home spell
+# shellcheck disable=SC2016 # the literal $HOME is expanded by the CLI
+printf 'disable|path:%s/.npm/_npx|absolute\ndisable|path:~/.npm/_npx|tilde\ndisable|path:$HOME/.npm/_npx/|dollar\n' "$H" \
+    > "$H/.config/tm_exclusions/custom.conf"
+printf 'disable|path:%s/.npm/_npx|extra file\n' "$H" > "$H/extra.conf"
+RC=0
+EXTRA_ENV="TM_EXCLUSIONS_EXTRA_CONF=$H/extra.conf" run_in_home RC
+assert_eq 0 "$RC" "equivalent disables exit 0"
+assert_file_lacks_regex "$H/out" "matches no built-in rule" "no false stale warning for any spelling"
+assert_file_lacks_regex "$H/report" "WARN  Disable rule" "no stale line in the report"
+assert_eq 1 "$(grep -Fc "DISABLED path|$H/.npm/_npx" "$H/report")" "the rule is reported once"
+assert_true "the disabled path is not excluded" calls_lack "addexclusion $H/.npm/_npx"
+
+echo ""
+echo "--- The stale warning is localized ---"
+new_home stalefr
+printf 'disable|pattern:no_such_rule|stale\n' > "$H/.config/tm_exclusions/custom.conf"
+RC=0
+run_in_home RC --lang fr
+assert_eq 0 "$RC" "a stale disable does not fail the French run"
+assert_file_contains "$H/out" "Attention : la règle disable ne correspond à aucune règle intégrée : pattern:no_such_rule" \
+    "French warning prefix"
+assert_file_lacks_regex "$H/out" "Warning:" "no English prefix in the French run"
+
+echo ""
+echo "--- An absolute spelling accepted by --add passes check-conf ---"
+new_home absconf
+RC=0
+run_in_home RC --add disable path:"$H/.npm/_npx" "absolute spelling"
+assert_eq 0 "$RC" "--add disable with an absolute home path exits 0"
+CHECK_RC=0
+HOME="$H" TM_EXCLUSIONS_DEFAULT_CONF="$H/catalog.conf" bash "$ROOT/scripts/check-conf.sh" \
+    "$H/.config/tm_exclusions/custom.conf" > "$H/check.out" 2>&1 || CHECK_RC=$?
+assert_eq 0 "$CHECK_RC" "check-conf accepts the file --add produced"
+
+echo ""
 echo "--- The extra config file can disable too ---"
 new_home extra
 printf 'disable|pattern:__pycache__|extra file\n' > "$H/extra.conf"

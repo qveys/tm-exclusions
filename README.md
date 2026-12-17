@@ -474,8 +474,10 @@ manages it. Your own rules with the same target are not affected. Use
 report lists every disabled rule (`DISABLED pattern|target …`), and for a `path`
 rule whose target is still excluded it adds a line saying so, with the command
 to remove it (`tmutil removeexclusion <path>`); the same line is printed in the
-terminal. Existing exclusions of `pattern` matches are not looked up (that would
-need the full scan); the report line says they are not removed. If the built-in
+terminal. For a `pattern` rule the run walks your home folder read-only (same depth,
+prune zones and guards as the scan) and lists every match that is still
+excluded in the same way; this adds one extra walk only when a pattern is
+disabled. A `prune` rule excluded nothing, so it has nothing to list. If the built-in
 catalog later drops a rule you disabled, the run warns and goes on.
 
 Mixed roots (Docker data, `/opt/homebrew`, `.pulumi`, Xcode Archives, simulator
