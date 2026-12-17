@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Repeating `--add` for the same custom rule type and literal target succeeds without changing the existing rule.
+
 ## v1.4.2
 
 ### Documentation
