@@ -81,8 +81,11 @@ assert_eq 2 "$(grep -c '^addexclusion ' "$TEST_CALLS")" "only two mutations are 
 assert_file_contains "$TM_EXCLUSIONS_REPORT" 'precious state' "report keeps the rule reason"
 assert_file_contains "$TM_EXCLUSIONS_REPORT" 'Summary by rule' "report includes the rule summary"
 assert_file_contains "$TM_EXCLUSIONS_REPORT" \
-    "$(printf '\t%s:5 | pattern|cache | regenerable cache' "$TM_EXCLUSIONS_DEFAULT_CONF")" \
+    "2  ${TM_EXCLUSIONS_DEFAULT_CONF##*/}:5  pattern|cache" \
     "rule summary attributes the dynamic match to its config line"
+assert_file_contains "$TM_EXCLUSIONS_REPORT" \
+    "$TM_EXCLUSIONS_DEFAULT_CONF:5 | pattern|cache | regenerable cache" \
+    "details retain the dynamic rule reason and full config path"
 assert_file_lacks_regex "$TM_EXCLUSIONS_REPORT" 'tmutil listexclusions|status: (ok|empty|failed|unavailable)' \
     "report has no tmutil listing section (that verb does not exist)"
 assert_eq 0 "$(cut -d' ' -f1 "$TEST_CALLS" | grep -Evc '^(addexclusion|removeexclusion|isexcluded)$' || true)" \
@@ -454,9 +457,17 @@ assert_file_contains "$TEST_CALLS" "isexcluded $HOME/pipe|literal" \
     "a static glob preserves a pipe in the matched path"
 assert_file_lacks_regex "$TEST_CALLS" '^isexcluded .*/pipe$' \
     "a static glob never checks the truncated path"
+for line in 2 4; do
+    assert_file_contains "$TM_EXCLUSIONS_REPORT" \
+        "1  ${TM_EXCLUSIONS_DEFAULT_CONF##*/}:$line  path|$HOME/duplicate" \
+        "summary counts the distinct match on rule line $line"
+done
 assert_file_contains "$TM_EXCLUSIONS_REPORT" \
-    "$(printf '2\t%s:2 | path|%s/duplicate | first reason' "$TM_EXCLUSIONS_DEFAULT_CONF" "$HOME")" \
-    "duplicate static rules aggregate under the first context"
+    "1  ${TM_EXCLUSIONS_DEFAULT_CONF##*/}:5  path|$HOME/pipe*literal" \
+    "summary attributes a pipe-containing glob match to its rule"
+assert_file_contains "$TM_EXCLUSIONS_REPORT" \
+    "$TM_EXCLUSIONS_DEFAULT_CONF:2 | path|$HOME/duplicate | first reason" \
+    "duplicate static rule details retain the first context"
 assert_file_lacks_regex "$TM_EXCLUSIONS_REPORT" 'second reason' \
     "duplicate static rules never switch to the second context"
 

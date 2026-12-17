@@ -544,6 +544,10 @@ The `inventory` setting has its own order (highest first): `TM_EXCLUSIONS_SKIP_I
 
 The report lists installed apps, `PATH` directories and project paths, so the saved file and the Desktop copy are readable by their owner only (mode `0600`). An existing file you own is set to `0600` on the next write, even when it is read-only (`0444`).
 
+The full report ranks matching exclusion rules by measured disk size and lists rules with no match separately. Each row gives the match count, size, source file and line, and rule target. With `--no-size` or `TM_EXCLUSIONS_SKIP_DU=1`, rows are ranked by match count and omit the size column.
+
+After the first successful run, the full report compares newly excluded paths, paths that left the exclusion report, rule match counts, and measured excluded disk usage with the previous snapshot. Dry runs and audits compare only paths already excluded. History is kept in an owner-only file named by appending `.tm-exclusions-state` to the primary report path. Uninstall, failed runs, and reports sent to special files such as `/dev/null` skip the comparison and leave history untouched. Size comparisons require complete measurements.
+
 `--add` accepts `path`, `pattern`, `prune`, and `keep`. Add `setting` lines with `--edit` or by editing `custom.conf`.
 A target must be non-empty, and a `pattern` target must be a directory name glob without `/`.
 Pass `--lang fr` or `--lang=fr` before or after the three `--add` operands.

@@ -1451,7 +1451,7 @@ case "$1" in
         shift
         for path do
             case "$path" in
-                */small) printf '[Excluded] %s\n' "$path" ;;
+                */small|*/cache-big*) printf '[Excluded] %s\n' "$path" ;;
                 *) printf '[Included] %s\n' "$path" ;;
             esac
         done
@@ -1493,13 +1493,59 @@ for audit_mode in --dry-run --report-only; do
     for output in stdout report; do
         # Report timestamps and output filenames can legitimately differ between runs.
         for sizing in env flag; do
-            sed -e '/^Date: /d' -e '/Report saved to:/d' "${SZ_HOME}/audit-${sizing}.${output}" \
+            sed -e '/^Date: /d' -e '/Report saved to:/d' \
+                -e 's/^=== Since last run (.*) ===$/=== Since last run ===/' "${SZ_HOME}/audit-${sizing}.${output}" \
                 > "${SZ_HOME}/audit-${sizing}.normalized"
         done
         assert_true "$audit_mode --no-size matches the environment opt-out in $output" \
             cmp -s "${SZ_HOME}/audit-env.normalized" "${SZ_HOME}/audit-flag.normalized"
     done
 done
+
+# History follows the resolved report destination. An edited text report must
+# not affect comparisons, and names containing tabs and percent signs remain
+# distinct in the saved state.
+HISTORY_OUT="${SZ_HOME}/history.report"
+HISTORY_STATE="${HISTORY_OUT}.tm-exclusions-state"
+mkdir -p "${SZ_HOME}/stable/small"
+cat > "${SZ_CONF}" << EOF
+path|${SZ_HOME}/caches/small|old cache
+path|${SZ_HOME}/stable/small|unchanged cache
+pattern|cache-big*|new caches
+path|${SZ_HOME}/missing-*|unmatched glob
+pattern|never-seen|unmatched pattern
+EOF
+HISTORY_ENV=("${SZ_ENV[@]}" TM_EXCLUSIONS_REPORT="${HISTORY_OUT}")
+assert_success_output "${SZ_HOME}/history.stdout" "first history run succeeds" \
+    "${HISTORY_ENV[@]}" bash "$TM_EXCLUSIONS" --lang en --report-only
+assert_file_lacks_regex "${HISTORY_OUT}" 'Since last run' "first report omits history"
+assert_eq "600" "$(file_mode "${HISTORY_STATE}")" "report history is private"
+
+printf 'Edited text report\n' > "${HISTORY_OUT}"
+rmdir "${SZ_HOME}/caches/small"
+mkdir -p "${SZ_HOME}/project/cache-big"$'\t' "${SZ_HOME}/project/cache-big%09"
+: > "${SZ_CALLS}"
+assert_success_output "${SZ_HOME}/history.stdout" "second history run succeeds" \
+    "${HISTORY_ENV[@]}" bash "$TM_EXCLUSIONS" --lang en --report-only
+SUMMARY_FIRST="$(awk '/^=== Summary by rule ===$/{ getline; print; exit }' "${HISTORY_OUT}")"
+assert_eq "$(printf '%5d  %10s  %s  %s' 2 2.0G sz.conf:3 'pattern|cache-big*')" "$SUMMARY_FIRST" \
+    "rule summary combines pattern matches and ranks by size"
+assert_file_contains "${HISTORY_OUT}" "Rules with no match (3):" "missing path, glob and pattern are listed separately"
+assert_file_contains "${HISTORY_OUT}" "Since last run (" "comparison survives an edited text report"
+assert_file_contains "${HISTORY_OUT}" 'New paths excluded: 2 (+2.0G)' "new excluded paths show cached size"
+assert_file_contains "${HISTORY_OUT}" 'Paths no longer in the exclusion report: 1' "previously excluded path is gone"
+assert_file_contains "${HISTORY_OUT}" 'pattern|cache-big* (+2)' "rule count increase appears"
+assert_file_contains "${HISTORY_OUT}" "path|${SZ_HOME}/caches/small (-1)" "rule that stopped matching appears"
+assert_file_contains "${HISTORY_OUT}" 'Excluded on disk (total): 84K → 2.0G' "compares complete excluded totals"
+assert_eq 3 "$(wc -l < "${SZ_CALLS}" | tr -d '[:space:]')" "rule summary and history reuse the original du measurements"
+
+assert_success_output "${SZ_HOME}/history.stdout" "history works without size measurements" \
+    "${HISTORY_ENV[@]}" TM_EXCLUSIONS_SKIP_DU=1 bash "$TM_EXCLUSIONS" --lang en --report-only
+SUMMARY_FIRST="$(awk '/^=== Summary by rule ===$/{ getline; print; exit }' "${HISTORY_OUT}")"
+assert_eq "$(printf '%5d  %s  %s' 2 sz.conf:3 'pattern|cache-big*')" "$SUMMARY_FIRST" "summary omits the size column"
+assert_file_contains "${HISTORY_OUT}" 'New paths excluded: 0' "escaped paths match their previous identities"
+assert_file_lacks_regex "${HISTORY_OUT}" ' → ' "history omits unavailable size comparisons"
+
 for audit_lang in en fr; do
     assert_output_contains '--no-size' "$audit_lang help lists --no-size" \
         bash "$TM_EXCLUSIONS" --lang "$audit_lang" --help
@@ -2559,6 +2605,8 @@ BATCH_ENV=(env HOME="$BATCH_HOME" PATH="$BATCH_BIN:$PATH"
 batch_run() {
     local rc=0 out="$1"
     shift
+    # Give each console-mode fixture the same first-run history baseline.
+    rm -f -- "$BATCH_HOME/report.tm-exclusions-state"
     "${BATCH_ENV[@]}" bash "$TM_EXCLUSIONS" "$@" > "$out" 2>&1 || rc=$?
     assert_eq 0 "$rc" "batch CLI exits 0: $*"
 }
