@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# test_admin_dialog.sh — the macOS administrator authorization window route.
+#   a. With the admin-dialog route, privileged changes are queued and run in ONE
+#      osascript call; paths with spaces and apostrophes travel as arguments.
+#   b. Success -> excluded; tmutil rc != 0 -> error; window cancelled (-128) or
+#      refused -> Blocked (privileges), never an error.
+#   c. Uninstall removals go through the same single window.
+#   d. Unchanged behaviour: the sudo route and non-interactive auto runs never
+#      call osascript; the dry-run shows (admin) and never opens the window.
+# Every scenario uses a throwaway HOME and stub osascript / dseditgroup /
+# launchctl / tmutil / sudo binaries. The real osascript is never run.
+set -euo pipefail
+
+# shellcheck source=tests/test_helpers.sh
+source "$(dirname "${BASH_SOURCE[0]}")/test_helpers.sh"
+
+# `-w` is always true for root: no path would need the privileged route.
+if [[ "${EUID}" -eq 0 ]]; then
+    test_skip root "admin dialog tests need a non-writable path outside \$HOME"
+    exit 0
+fi
+
+echo "admin dialog tests"
+echo "========================================"
+
+WORK="$(mktemp -d)"
+trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
+WORK="$(CDPATH='' cd -P "$WORK" && pwd)"
+
+export HOME="$WORK/home"
+BIN="$WORK/bin"
+STATE="$WORK/state"
+SYS="$WORK/sys"
+mkdir -p "$HOME/.config/tm_exclusions" "$BIN" "$STATE" "$SYS"
+export TEST_STATE="$STATE"
+export TM_EXCLUSIONS_DEFAULT_CONF="$WORK/default.conf"
+export TM_EXCLUSIONS_SKIP_INVENTORY=1 TM_EXCLUSIONS_SKIP_DU=1
+export TM_EXCLUSIONS_REPORT="$WORK/report"
+export LANG=C LC_ALL=C
+unset TM_EXCLUSIONS_EXTRA_CONF TM_EXCLUSIONS_REPORT_DESKTOP TM_EXCLUSIONS_LOCALES_DIR
+: > "$HOME/.config/tm_exclusions/custom.conf"
+
+# Two system paths the user cannot write (mode 555): one with spaces and an
+# apostrophe, one with a semicolon and double quotes.
+P1="$SYS/Dev Cache/it's here"
+P2="$SYS/odd; rm -rf x \"q\""
+mkdir -p "$P1" "$P2"
+chmod 555 "$P1" "$P2"
+printf '%s\n' included > "$STATE/status"
+cat > "$TM_EXCLUSIONS_DEFAULT_CONF" <<CONF
+path|$P1|system cache one
+path|$P2|system cache two
+CONF
+
+# tmutil: status read from $STATE/status; every call recorded. A direct call to
+# `addexclusion -p` would mean a privileged change ran outside the window.
+cat > "$BIN/tmutil" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$TEST_STATE/tmutil_calls"
+case "$1" in
+    isexcluded)
+        if [ "$(cat "$TEST_STATE/status")" = excluded ]; then
+            printf '[Excluded] %s\n' "$2"
+        else
+            printf '[Included] %s\n' "$2"
+        fi ;;
+esac
+exit 0
+STUB
+# osascript: records one line per invocation and each argument (NUL-safe enough
+# for these tests); answers like the window would. TEST_OSA_MODE: ok | fail |
+# cancel | refuse. `fail` answers rc 1 for every change.
+cat > "$BIN/osascript" <<'STUB'
+#!/bin/bash
+printf 'call\n' >> "$TEST_STATE/osa_calls"
+shift  # the "-" script marker
+cat >/dev/null  # AppleScript on stdin
+printf '%s\n' "$@" >> "$TEST_STATE/osa_args"
+case "${TEST_OSA_MODE:-ok}" in
+    cancel) echo "execution error: User canceled. (-128)" >&2; exit 1 ;;
+    refuse) echo "execution error: The administrator user name or password was incorrect. (-60007)" >&2; exit 1 ;;
+esac
+shift  # the prompt text
+while [ $# -ge 2 ]; do
+    if [ "${TEST_OSA_MODE:-ok}" = fail ]; then
+        echo "tmutil: boom"; echo "@@rc:1"
+    else
+        echo "@@rc:0"
+        [ "$1" = remove ] && printf '%s\n' included > "$TEST_STATE/status"
+    fi
+    shift 2
+done
+exit 0
+STUB
+printf '#!/bin/sh\nexit 67\n' > "$BIN/dseditgroup"
+printf '#!/bin/sh\nprintf "Aqua\\n"\n' > "$BIN/launchctl"
+printf '#!/bin/sh\nexit 1\n' > "$BIN/sudo"
+chmod +x "$BIN"/*
+export PATH="$BIN:$PATH"
+
+OUT="$WORK/out"
+export TEST_CALLS="$WORK/unused"
+reset() { : > "$STATE/osa_calls"; : > "$STATE/osa_args"; : > "$STATE/tmutil_calls"; printf '%s\n' "${1:-included}" > "$STATE/status"; }
+osa_count() { grep -c '^call$' "$STATE/osa_calls" || true; }
+run_route() { # <route> <mode> <expected-exit> [args...]
+    local route="$1" mode="$2" want="$3"
+    shift 3
+    reset "${TEST_STATUS_START:-included}"
+    TEST_OSA_MODE="$mode" TM_EXCLUSIONS_PRIV_ROUTE="$route" run_cli "$want" "$OUT" "$@"
+}
+
+# a + b: success
+run_route admin-dialog ok 0 --quiet
+assert_eq 1 "$(osa_count)" "success: one osascript invocation for both changes"
+assert_true "path with spaces and apostrophe passed verbatim as one argument" \
+    grep -Fxq "$P1" "$STATE/osa_args"
+assert_true "path with semicolon and quotes passed verbatim as one argument" \
+    grep -Fxq "$P2" "$STATE/osa_args"
+assert_eq 2 "$(grep -cx 'add' "$STATE/osa_args")" "both operations are add"
+assert_true "no direct privileged tmutil call outside the window" \
+    not grep -q 'addexclusion' "$STATE/tmutil_calls"
+assert_true "report records both additions" \
+    grep -q "^ADD   $P1" "$TM_EXCLUSIONS_REPORT"
+assert_true "report shows no blocked entry" not grep -q '^BLOCKED' "$TM_EXCLUSIONS_REPORT"
+
+# b: tmutil failure inside the window
+run_route admin-dialog fail 1 --quiet
+assert_eq 1 "$(osa_count)" "failure: still one osascript invocation"
+assert_true "tmutil failure is an ERROR with its message" \
+    grep -q "^ERROR Error excluding: $P1 (tmutil: boom)" "$TM_EXCLUSIONS_REPORT"
+assert_true "tmutil failure is not reported as blocked" \
+    not grep -q '^BLOCKED' "$TM_EXCLUSIONS_REPORT"
+
+# b: window cancelled (-128) and refused credentials
+for mode in cancel refuse; do
+    run_route admin-dialog "$mode" 1 --quiet
+    assert_eq 1 "$(osa_count)" "$mode: one osascript invocation"
+    assert_eq 2 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "$mode: both changes are Blocked"
+    assert_true "$mode: no ERROR line" not grep -q '^ERROR' "$TM_EXCLUSIONS_REPORT"
+done
+
+# c: uninstall removals in one window
+TEST_STATUS_START=excluded run_route admin-dialog ok 0 --uninstall --quiet
+assert_eq 1 "$(osa_count)" "uninstall: one osascript invocation"
+assert_eq 2 "$(grep -cx 'remove' "$STATE/osa_args")" "uninstall: both operations are remove"
+assert_true "uninstall report records both removals" \
+    grep -q "^REMOVE $P2" "$TM_EXCLUSIONS_REPORT"
+
+# d: dry run shows (admin) and never opens the window
+run_route admin-dialog ok 0 --dry-run --verbose
+assert_eq 0 "$(osa_count)" "dry-run: osascript never invoked"
+assert_true "dry-run marks the planned change (admin)" \
+    grep -q "(admin)" "$OUT"
+assert_true "dry-run does not say (sudo)" not grep -q "(sudo)" "$OUT"
+
+# d: sudo route and non-interactive auto never call osascript (unchanged)
+run_route sudo ok 1 --quiet
+assert_eq 0 "$(osa_count)" "sudo route: osascript never invoked"
+assert_eq 2 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "sudo route without sudo: both Blocked, as before"
+run_route auto ok 1 --quiet
+assert_eq 0 "$(osa_count)" "auto route without a terminal: osascript never invoked"
+run_route none ok 1 --quiet
+assert_eq 0 "$(osa_count)" "none route: osascript never invoked"
+
+# Auto selection with a terminal (pty via script(1)) for a non-admin, non-sudoer.
+if command -v script >/dev/null 2>&1; then
+    reset included
+    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok \
+        script -q /dev/null bash "$TM_EXCLUSIONS" --quiet </dev/null >/dev/null 2>&1 || true
+    assert_eq 1 "$(osa_count)" "auto on a terminal, non-admin, GUI session: window used"
+    reset included
+    printf '#!/bin/sh\nexit 0\n' > "$BIN/dseditgroup"
+    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok \
+        script -q /dev/null bash "$TM_EXCLUSIONS" --quiet </dev/null >/dev/null 2>&1 || true
+    assert_eq 0 "$(osa_count)" "auto on a terminal, admin-group member: sudo route kept"
+else
+    test_skip script "auto route on a terminal needs script(1)"
+fi
+
+test_summary

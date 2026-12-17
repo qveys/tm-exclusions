@@ -91,6 +91,21 @@ SUDO_KEEPALIVE_PID=""
 INTERACTIVE_TTY=0
 # 1 after a sudo prompt failed: later paths are blocked without a new prompt.
 SUDO_PROMPT_FAILED=0
+# How privileged tmutil calls are authorized: sudo | admin-dialog | none.
+# Resolved once in main by priv_route.
+PRIV_ROUTE=sudo
+# admin-dialog queue: privileged changes wait here (parallel arrays, one entry
+# per change) and run in a single macOS authorization window by
+# admin_dialog_flush. ADMIN_Q_COUNT guards every expansion (Bash 3.2 + set -u).
+ADMIN_Q_COUNT=0
+ADMIN_Q_OP=()
+ADMIN_Q_TARGET=()
+ADMIN_Q_PATH=()
+ADMIN_Q_SIZE=()
+ADMIN_Q_NP=()
+ADMIN_Q_UNSAFE=()
+ADMIN_Q_CAT=()
+ADMIN_Q_CTX=()
 # Temporary paths to remove on exit/signal, and the private work directory that
 # holds every temporary file (see ensure_tmp_dir)
 TMP_FILES=""
@@ -1845,13 +1860,50 @@ sudo_refresh() {
 # non-interactive runs without them (cron, launchd, CI / smoke). Only `sudo -n`
 # runs here, so dry-run can call it and never prompts.
 sudo_usable() {
+    # The authorization window is the prompt: nothing to check before it opens.
+    [[ "${PRIV_ROUTE}" = admin-dialog ]] && return 0
     if sudo -n true 2>/dev/null; then
         return 0
     fi
+    # `none` never prompts: only cached or passwordless sudo counts.
+    [[ "${PRIV_ROUTE}" = none ]] && return 1
     if [[ "${INTERACTIVE_TTY}" -eq 1 && "${SUDO_PROMPT_FAILED}" -eq 0 ]]; then
         return 0
     fi
     return 1
+}
+
+# Pick how privileged tmutil calls get their rights, once per run (sets
+# PRIV_ROUTE). TM_EXCLUSIONS_PRIV_ROUTE=auto|sudo|admin-dialog|none (default auto).
+# auto keeps `sudo` (unchanged) for sudoers, non-interactive runs and sessions
+# without a GUI, and picks `admin-dialog` only for an interactive user who is
+# neither a sudoer nor an admin-group member, in a graphical (Aqua) session.
+# `none` never prompts: only cached or passwordless sudo counts.
+priv_route() {
+    local want="${TM_EXCLUSIONS_PRIV_ROUTE:-auto}" user="${USER:-}"
+    PRIV_ROUTE=sudo
+    case "$want" in
+        sudo|none) PRIV_ROUTE="$want"; return 0 ;;
+        admin-dialog)
+            if command -v osascript >/dev/null 2>&1; then PRIV_ROUTE=admin-dialog; fi
+            return 0
+            ;;
+    esac
+    [[ "${HAS_TMUTIL}" -eq 1 && "${INTERACTIVE_TTY}" -eq 1 ]] || return 0
+    command -v osascript >/dev/null 2>&1 || return 0
+    if sudo -n true 2>/dev/null; then return 0; fi
+    [[ -n "$user" ]] || user="$(id -un 2>/dev/null)" || return 0
+    if dseditgroup -o checkmember -m "$user" admin >/dev/null 2>&1; then return 0; fi
+    [[ "$(launchctl managername 2>/dev/null)" = Aqua ]] || return 0
+    PRIV_ROUTE=admin-dialog
+}
+
+# Queue one privileged change for the single authorization window (op: add or
+# remove). process_path completes the entry (display path, size, rule context).
+admin_queue_push() {
+    ADMIN_Q_OP[ADMIN_Q_COUNT]="$1"
+    ADMIN_Q_TARGET[ADMIN_Q_COUNT]="$2"
+    ADMIN_Q_COUNT=$((ADMIN_Q_COUNT + 1))
 }
 
 # Privileged paths need sudo + tmutil -p; skip when non-interactive and no cached sudo (CI / smoke).
@@ -2215,7 +2267,8 @@ tm_link_target() {
 }
 
 # Returns 0 when the exclusion is added, 1 on failure, 3 when the addition
-# needs sudo and sudo cannot run without blocking. Each tmutil call leaves its
+# needs sudo and sudo cannot run without blocking, 4 when it was queued for the
+# admin authorization window (see admin_dialog_flush). Each tmutil call leaves its
 # stderr in process_path's add_stderr (stdout and status are preserved); when
 # the fixed-path fallback runs, its message replaces the first call's.
 tm_add_exclusion() {
@@ -2228,11 +2281,19 @@ tm_add_exclusion() {
             path_under_home "$path" && return 1
             # Writable by `-w`, yet the attribute cannot be set (ACL, SIP, an
             # admin-group quirk): fall back to the fixed-path route.
+            if [[ "${PRIV_ROUTE}" = admin-dialog ]]; then
+                admin_queue_push add "$path"
+                return 4
+            fi
             sudo_usable || return 3
             sudo_refresh || return 3
         else
             if ! privileged_tmutil_ok "$path"; then
                 return 3
+            fi
+            if [[ "${PRIV_ROUTE}" = admin-dialog ]]; then
+                admin_queue_push add "$path"
+                return 4
             fi
             sudo_prepare_for_path "$path" || return 3
         fi
@@ -2262,7 +2323,8 @@ tm_verify_fixed_removal() {
     return 0
 }
 
-# Returns 0 when the exclusion is removed, 1 on failure, 3 when sudo is unavailable.
+# Returns 0 when the exclusion is removed, 1 on failure, 3 when sudo is
+# unavailable, 4 when it was queued for the admin authorization window.
 tm_remove_exclusion() {
     local path="$1" target rc=0 plain=0 target_status=1
     if [[ "${HAS_TMUTIL}" -ne 1 ]]; then
@@ -2301,6 +2363,10 @@ tm_remove_exclusion() {
         case "$?" in
             0|2) return "$rc" ;;
         esac
+    fi
+    if [[ "${PRIV_ROUTE}" = admin-dialog ]]; then
+        admin_queue_push remove "$path"
+        return 4
     fi
     sudo_usable || return 3
     sudo_refresh || return 3
@@ -2851,6 +2917,126 @@ cap_text() {
     CAP_TEXT="${CAP_TEXT}..."
 }
 
+# Dry-run marker for a privileged change: (admin) with the authorization
+# window, (sudo) otherwise.
+dry_run_priv_suffix() {
+    if [[ "${PRIV_ROUTE}" = admin-dialog ]]; then
+        printf '%s' "$MSG_DRY_RUN_ADMIN"
+    else
+        printf '%s' "$MSG_DRY_RUN_SUDO"
+    fi
+}
+
+# Complete the queue entry pushed by tm_add_exclusion / tm_remove_exclusion with
+# what the deferred report needs: display path, size column and size state, and
+# the rule category and context in force now.
+admin_queue_complete() {
+    local i=$((ADMIN_Q_COUNT - 1))
+    ADMIN_Q_PATH[i]="$1"
+    ADMIN_Q_SIZE[i]="$2"
+    ADMIN_Q_NP[i]="${PATH_SIZE_NP:-}"
+    ADMIN_Q_UNSAFE[i]="$SIZE_UNSAFE_NOW"
+    ADMIN_Q_CAT[i]="$RULE_CATEGORY"
+    ADMIN_Q_CTX[i]="$RULE_CONTEXT"
+}
+
+# Run every queued privileged change in ONE macOS authorization window
+# (osascript + `do shell script ... with administrator privileges`; the user
+# types an administrator account there, so no sudoers entry or stored secret is
+# involved). Paths travel as osascript arguments and are quoted by AppleScript
+# (`quoted form of`), never interpolated into shell text by this script. The
+# commands run in order and print `@@rc:<status>` after each one; a cancelled
+# or refused window blocks every queued change (counted as Blocked, not Error).
+admin_dialog_flush() {
+    [[ "${ADMIN_Q_COUNT}" -gt 0 ]] || return 0
+    local i n="${ADMIN_Q_COUNT}" out="" rc=0 line msg="" k=0
+    local -a args=("$MSG_ADMIN_DIALOG_PROMPT")
+    local -a rcs=() msgs=()
+    for ((i = 0; i < n; i++)); do
+        args+=("${ADMIN_Q_OP[i]}" "${ADMIN_Q_TARGET[i]}")
+    done
+    trace_event TMUTIL "osascript admin dialog ($n change(s))"
+    out="$(osascript - "${args[@]}" 2>/dev/null <<'APPLESCRIPT'
+on run argv
+    set cmds to ""
+    set i to 2
+    repeat while i < (count of argv)
+        if item i of argv is "add" then
+            set verb to "addexclusion"
+        else
+            set verb to "removeexclusion"
+        end if
+        set cmds to cmds & "/usr/bin/tmutil " & verb & " -p " & quoted form of (item (i + 1) of argv) & " 2>&1; echo @@rc:$?; "
+        set i to i + 2
+    end repeat
+    return do shell script cmds with prompt (item 1 of argv) with administrator privileges
+end run
+APPLESCRIPT
+)" || rc=$?
+    if [[ "$rc" -eq 0 ]]; then
+        while IFS= read -r line; do
+            case "$line" in
+                @@rc:*)
+                    rcs[k]="${line#@@rc:}"
+                    msgs[k]="$msg"
+                    msg=""
+                    k=$((k + 1))
+                    ;;
+                *) msg="${msg:+$msg }$line" ;;
+            esac
+        done <<RESULTS
+$out
+RESULTS
+    fi
+    local path size_col status add_stderr
+    for ((i = 0; i < n; i++)); do
+        path="${ADMIN_Q_PATH[i]}"
+        size_col="${ADMIN_Q_SIZE[i]}"
+        RULE_CATEGORY="${ADMIN_Q_CAT[i]}"
+        RULE_CONTEXT="${ADMIN_Q_CTX[i]}"
+        PATH_SIZE_NP="${ADMIN_Q_NP[i]}"
+        SIZE_UNSAFE_NOW="${ADMIN_Q_UNSAFE[i]}"
+        if [[ "$rc" -ne 0 ]]; then
+            # Window cancelled or refused: nothing ran for this change.
+            if [[ "${ADMIN_Q_OP[i]}" = add ]]; then excl_track_path "$path" B; fi
+            record_blocked "$MSG_ADMIN_DIALOG_DENIED $path"
+            trace_event BLOCKED "$path ($MSG_ADMIN_DIALOG_DENIED)"
+            continue
+        fi
+        status="${rcs[i]:-1}"
+        if [[ "${ADMIN_Q_OP[i]}" = add ]]; then
+            if [[ "$status" = 0 ]]; then
+                TOTAL_EXCLUDED=$((TOTAL_EXCLUDED + 1))
+                excl_track_path "$path"
+                log_path_result apply "$path" "  $MSG_APPLYING $(path_suffix "$size_col" "$path")"
+                add_report_line "ADD   $path"
+                trace_event ADD "$path"
+            else
+                excl_track_path "$path" B
+                add_stderr="$(printf '%s' "${msgs[i]:-}" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
+                add_stderr="${add_stderr# }"
+                add_stderr="${add_stderr% }"
+                cap_text "$add_stderr" 200
+                add_stderr="$CAP_TEXT"
+                record_error "$MSG_ADD_FAILED $path${add_stderr:+ ($add_stderr)}"
+                trace_event ERROR "$MSG_ADD_FAILED $path"
+            fi
+        elif [[ "$status" = 0 ]] && tm_verify_fixed_removal "${ADMIN_Q_TARGET[i]}"; then
+            TOTAL_REMOVED=$((TOTAL_REMOVED + 1))
+            log_path_result remove "$path" "  $MSG_REMOVING $(path_suffix "$size_col" "$path")"
+            add_report_line "REMOVE $path"
+            trace_event REMOVE "$path"
+        else
+            record_error "$MSG_REMOVE_FAILED $path"
+            trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
+        fi
+    done
+    ADMIN_Q_COUNT=0
+    ADMIN_Q_OP=(); ADMIN_Q_TARGET=(); ADMIN_Q_PATH=(); ADMIN_Q_SIZE=()
+    ADMIN_Q_NP=(); ADMIN_Q_UNSAFE=(); ADMIN_Q_CAT=(); ADMIN_Q_CTX=()
+    flush_path_results
+}
+
 # One decision path for static rules, dynamic matches and discovered paths.
 process_path() {
     local path="$1" status size_col="" tm_rc=0 add_stderr="" sudo_suffix=""
@@ -2906,7 +3092,7 @@ process_path() {
             trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
         elif [[ "$DRY_RUN" -eq 1 ]]; then
             if [[ "$HAS_TMUTIL" -eq 1 ]] && path_needs_privilege "$path"; then
-                sudo_suffix=" $MSG_DRY_RUN_SUDO"
+                sudo_suffix=" $(dry_run_priv_suffix)"
             fi
             TOTAL_REMOVED=$((TOTAL_REMOVED + 1))
             log_path_result remove "$path" "  $MSG_DRY_RUN_PREFIX $MSG_REMOVING $(path_suffix "$size_col" "$path")$sudo_suffix"
@@ -2919,6 +3105,9 @@ process_path() {
                 log_path_result remove "$path" "  $MSG_REMOVING $(path_suffix "$size_col" "$path")"
                 add_report_line "REMOVE $path"
                 trace_event REMOVE "$path"
+            elif [[ "$tm_rc" -eq 4 ]]; then
+                admin_queue_complete "$path" "$size_col"
+                trace_event QUEUED "remove $path"
             elif [[ "$tm_rc" -eq 3 ]]; then
                 # A leftover fixed-path exclusion on a user-writable path.
                 record_blocked "$MSG_SKIP_PRIVILEGED $path"
@@ -2946,7 +3135,7 @@ process_path() {
         trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
     elif [[ "$DRY_RUN" -eq 1 ]]; then
         if [[ "$HAS_TMUTIL" -eq 1 ]] && path_needs_privilege "$path"; then
-            sudo_suffix=" $MSG_DRY_RUN_SUDO"
+            sudo_suffix=" $(dry_run_priv_suffix)"
         fi
         TOTAL_EXCLUDED=$((TOTAL_EXCLUDED + 1))
         excl_track_path "$path"
@@ -2961,6 +3150,10 @@ process_path() {
             log_path_result apply "$path" "  $MSG_APPLYING $(path_suffix "$size_col" "$path")"
             add_report_line "ADD   $path"
             trace_event ADD "$path"
+        elif [[ "$tm_rc" -eq 4 ]]; then
+            # Counted and reported by admin_dialog_flush after the window.
+            admin_queue_complete "$path" "$size_col"
+            trace_event QUEUED "add $path"
         elif [[ "$tm_rc" -eq 3 ]]; then
             # The attribute could not be set on a user-writable path and the
             # fixed-path fallback needs sudo.
@@ -4704,6 +4897,7 @@ main() {
 
     # Check environment
     check_environment
+    priv_route
 
     # Load config
     load_config
@@ -4742,6 +4936,7 @@ main() {
             apply_static_paths
             scan_dynamic_patterns
             apply_extra_paths
+            admin_dialog_flush
             generate_report
             log_info ""
             log_info "${MSG_UNINSTALL_DONE}"
@@ -4750,12 +4945,14 @@ main() {
             apply_static_paths
             scan_dynamic_patterns
             apply_extra_paths
+            admin_dialog_flush
             generate_report
             ;;
         apply|*)
             apply_static_paths
             scan_dynamic_patterns
             apply_extra_paths
+            admin_dialog_flush
             generate_report
             ;;
     esac
