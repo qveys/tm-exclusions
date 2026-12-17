@@ -8,6 +8,13 @@ All notable changes to this project will be documented in this file.
 
 - **Administrator authorization window for non-sudoers.** When the logged-in user cannot use sudo, the run is interactive and a graphical session exists, privileged Time Machine changes (for example `/private/var/folders`) are queued and applied in a single macOS authorization window where an administrator account is typed, instead of staying `Blocked (privileges)`. Sudoers and non-interactive runs are unchanged; cancelling the window blocks the queued changes. Dry-run marks them `(admin)`. Force a route with `TM_EXCLUSIONS_PRIV_ROUTE=auto|sudo|admin-dialog|none`.
 
+### Changes
+
+- **Quick exclusion audits with `--no-size`** ([#223](https://github.com/qveys/tm-exclusions/issues/223)). The flag skips disk size measurements for exclusion paths, like `TM_EXCLUSIONS_SKIP_DU=1`.
+- Apply and uninstall share a per-user mutation lock. Overlapping mutation runs
+  exit before checking Time Machine status or writing a report. Dry runs and
+  report-only runs can proceed independently. ([#218](https://github.com/qveys/tm-exclusions/issues/218))
+
 ## v1.4.2
 
 ### Documentation

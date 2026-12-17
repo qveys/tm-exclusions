@@ -457,6 +457,20 @@ else
     assert_file_contains "$WORK/out-two-panes" "Summary" \
         "the progress/state pane still shows the interactive summary"
 
+    : > "$TMUTIL_CALLS"
+    : > "$TMUX_CALLS"
+    rc=0
+    run_pty "$WORK/out-tmux-apply" \
+        env HOME="$B_HOME" PATH="$STUB_TMUX_DIR:$B_BIN:$PATH" TERM=xterm \
+            TM_EXCLUSIONS_DEFAULT_CONF="$CONF" TMUX_CALLS="$TMUX_CALLS" \
+            bash "$TM_EXCLUSIONS" --tmux || rc=$?
+    assert_eq 0 "$rc" "interactive --tmux apply does not contend with its own wrapper"
+    assert_true "apply uses the tmux child" grep -q '^SUB=new-session' "$TMUX_CALLS"
+    assert_eq 1 "$(grep -c '^addexclusion$' "$TMUTIL_CALLS" || true)" \
+        "tmux apply mutates once"
+    assert_true "tmux apply releases the mutation lock" \
+        test ! -e "$B_HOME/.config/tm_exclusions/mutation.lock"
+
     # --- the wrapper writes its status once, at session close ---
     echo ""
     echo "--- Wrapper: a single status write ---"

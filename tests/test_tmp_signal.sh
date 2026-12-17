@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test_tmp_signal.sh — a signal in the mktemp window never strands a tm_exc_* file (#92)
+# test_tmp_signal.sh — temporary-file signal windows (#92) and mutation lock ownership (#218)
 #
 # Every temporary file of tm_exclusions.sh lives in one private work directory
 # created by a single `mktemp -d`; around that mktemp INT/TERM/HUP are recorded
@@ -279,5 +279,146 @@ assert_eq 0 "$nl_rc" "TMPDIR with a newline: the run still succeeds (falls back 
 assert_true "TMPDIR with a newline: the decoy directory and its file survive" test -f "${DECOY}/keep.txt"
 assert_true "TMPDIR with a newline: nothing is created in the odd TMPDIR" \
     test -z "$(find "${BADTMP}" -mindepth 1 2>/dev/null)"
+
+echo "--- Mutation lock ownership and cleanup ---"
+LOCK_HOME="$WORK/lock home"
+LOCK_DIR="$LOCK_HOME/.config/tm_exclusions/mutation.lock"
+LOCK_REPORT="$WORK/mutation-report"
+LOCK_CONF="$WORK/mutation.conf"
+LOCK_STATE="$WORK/lock-state"
+LOCK_BIN="$WORK/lock-bin"
+mkdir -p "$LOCK_HOME/cache" "$LOCK_HOME/.gradle" "$LOCK_STATE" "$LOCK_BIN"
+printf 'path|%s/cache|lock test\n' "$LOCK_HOME" > "$LOCK_CONF"
+cat > "$LOCK_BIN/tmutil" <<'STUB'
+#!/bin/sh
+printf '%s %s\n' "$1" "${2:-}" >> "$LOCK_CALLS"
+if [ "$1" = "${LOCK_HOLD:-}" ] && [ ! -e "$LOCK_STATE/ready" ]; then
+    : > "$LOCK_STATE/ready"
+    n=0
+    while [ ! -e "$LOCK_STATE/go" ] && [ "$n" -lt 400 ]; do
+        sleep 0.05
+        n=$((n + 1))
+    done
+    [ -e "$LOCK_STATE/go" ] || exit 1
+fi
+case "$1" in
+    isexcluded)
+        if [ -e "$LOCK_STATE/excluded" ] && [ "$2" = "$HOME/cache" ]; then
+            printf '[Excluded] %s\n' "$2"
+        else
+            printf '[Included] %s\n' "$2"
+        fi ;;
+    addexclusion) : > "$LOCK_STATE/excluded" ;;
+    removeexclusion) rm -f "$LOCK_STATE/excluded" ;;
+esac
+STUB
+printf '#!/bin/sh\nexit 0\n' > "$LOCK_BIN/brew"
+chmod +x "$LOCK_BIN/tmutil" "$LOCK_BIN/brew"
+LOCK_ENV=(env -u TM_EXCLUSIONS_EXTRA_CONF HOME="$LOCK_HOME" PATH="$LOCK_BIN:$PATH"
+    LOCK_STATE="$LOCK_STATE" TM_EXCLUSIONS_STATUS_JOBS=1 TM_EXCLUSIONS_SKIP_DU=1
+    TM_EXCLUSIONS_REPORT_DESKTOP=0 TM_EXCLUSIONS_DEFAULT_CONF="$LOCK_CONF"
+    TM_EXCLUSIONS_REPORT="$LOCK_REPORT")
+
+start_lock_owner() {
+    local hold="$1" n=0
+    shift
+    rm -f "$LOCK_STATE/ready" "$LOCK_STATE/go"
+    LOCK_HOLD="$hold" LOCK_CALLS="$LOCK_STATE/owner.calls" \
+        "${LOCK_ENV[@]}" "$BASH" "$TM_EXCLUSIONS" --lang en --quiet "$@" \
+        > "$LOCK_STATE/owner.out" 2>&1 &
+    LOCK_OWNER=$!
+    while [[ ! -e "$LOCK_STATE/ready" && "$n" -lt 200 ]] && kill -0 "$LOCK_OWNER" 2>/dev/null; do
+        sleep 0.05
+        n=$((n + 1))
+    done
+    assert_true "owner reached tmutil $hold ($*)" test -e "$LOCK_STATE/ready"
+}
+
+run_lock_contender() {
+    LOCK_RC=0
+    : > "$LOCK_STATE/contender.calls"
+    LOCK_CALLS="$LOCK_STATE/contender.calls" "${LOCK_ENV[@]}" "$@" \
+        > "$LOCK_STATE/contender.out" 2> "$LOCK_STATE/contender.err" || LOCK_RC=$?
+}
+
+for owner_mode in apply uninstall; do
+    printf 'previous report\n' > "$LOCK_REPORT"
+    : > "$LOCK_STATE/owner.calls"
+    if [[ "$owner_mode" = apply ]]; then
+        start_lock_owner isexcluded
+        assert_file_contains "$LOCK_STATE/owner.calls" "isexcluded $LOCK_HOME/.gradle" \
+            "apply holds the lock before checking retired exclusions"
+    else
+        start_lock_owner isexcluded --uninstall
+    fi
+
+    run_lock_contender "$BASH" "$TM_EXCLUSIONS" --lang en --quiet
+    assert_eq 1 "$LOCK_RC" "$owner_mode blocks another apply"
+    assert_file_contains "$LOCK_STATE/contender.err" "PID: $LOCK_OWNER" \
+        "quiet contention reports the live owner's PID on stderr"
+    assert_true "blocked apply never calls tmutil" test ! -s "$LOCK_STATE/contender.calls"
+    assert_eq 'previous report' "$(cat "$LOCK_REPORT")" "blocked apply leaves the report intact"
+
+    run_lock_contender TM_EXCLUSIONS_DEFAULT_CONF="$CONF" TM_EXCLUSIONS_REPORT="$WORK/contender-report" \
+        "$BASH" "$TM_EXCLUSIONS" --lang fr --quiet --uninstall
+    assert_eq 1 "$LOCK_RC" "$owner_mode blocks uninstall with different config and report paths"
+    assert_file_contains "$LOCK_STATE/contender.err" 'Une autre exécution détient le verrou' \
+        "uninstall contention is localized"
+    assert_true "blocked uninstall never calls tmutil" test ! -s "$LOCK_STATE/contender.calls"
+    assert_true "blocked uninstall does not write its report" test ! -e "$WORK/contender-report"
+
+    for read_only in --dry-run --report-only '--uninstall --dry-run'; do
+        read -r -a read_args <<< "$read_only"
+        run_lock_contender TM_EXCLUSIONS_REPORT="$WORK/read-only-report" \
+            "$BASH" "$TM_EXCLUSIONS" --quiet "${read_args[@]}"
+        assert_eq 0 "$LOCK_RC" "$read_only runs while $owner_mode holds the lock"
+        assert_file_lacks_regex "$LOCK_STATE/contender.calls" '^(addexclusion|removeexclusion) ' \
+            "$read_only does not mutate exclusions"
+    done
+    assert_eq "$LOCK_OWNER" "$(cat "$LOCK_DIR/pid")" "contenders leave the live owner's lock intact"
+    : > "$LOCK_STATE/go"
+    owner_rc=0
+    wait "$LOCK_OWNER" || owner_rc=$?
+    assert_eq 0 "$owner_rc" "$owner_mode completes normally"
+    assert_true "$owner_mode releases the lock on exit" test ! -e "$LOCK_DIR"
+    if [[ "$owner_mode" = apply ]]; then
+        assert_file_contains "$LOCK_STATE/owner.calls" "addexclusion $LOCK_HOME/cache" "apply adds the exclusion"
+    else
+        assert_file_contains "$LOCK_STATE/owner.calls" "removeexclusion $LOCK_HOME/cache" "uninstall removes the exclusion"
+    fi
+done
+
+start_lock_owner addexclusion
+kill -TERM "$LOCK_OWNER"
+# Bash handles a signal to the shell after the foreground tmutil call returns.
+run_lock_contender "$BASH" "$TM_EXCLUSIONS" --quiet --uninstall
+assert_eq 1 "$LOCK_RC" "an interrupted owner still blocks uninstall while tmutil is running"
+assert_true "the waiting owner keeps exclusive access to tmutil" test ! -s "$LOCK_STATE/contender.calls"
+: > "$LOCK_STATE/go"
+owner_rc=0
+wait "$LOCK_OWNER" 2>/dev/null || owner_rc=$?
+assert_eq 143 "$owner_rc" "SIGTERM interrupts the owning apply"
+assert_true "handled interruption releases the lock" test ! -e "$LOCK_DIR"
+run_lock_contender "$BASH" "$TM_EXCLUSIONS" --quiet --uninstall
+assert_eq 0 "$LOCK_RC" "uninstall can run after a handled interruption"
+run_lock_contender "$BASH" "$TM_EXCLUSIONS" --quiet
+assert_eq 0 "$LOCK_RC" "apply can run after a handled interruption"
+
+# Model a lock left by SIGKILL using a process that has already exited.
+mkdir "$LOCK_DIR"
+true &
+dead_pid=$!
+wait "$dead_pid"
+printf '%s\n' "$dead_pid" > "$LOCK_DIR/pid"
+run_lock_contender "$BASH" "$TM_EXCLUSIONS" --lang en --quiet
+assert_eq 1 "$LOCK_RC" "a stale lock blocks mutation until recovery"
+assert_file_contains "$LOCK_STATE/contender.err" 'See the README for recovery' "stale lock identifies the recovery steps"
+assert_true "stale lock never allows tmutil calls" test ! -s "$LOCK_STATE/contender.calls"
+rm "$LOCK_DIR/pid"
+run_lock_contender "$BASH" "$TM_EXCLUSIONS" --lang en --quiet --uninstall
+assert_eq 1 "$LOCK_RC" "an ownerless lock also blocks mutation"
+rmdir "$LOCK_DIR"
+run_lock_contender "$BASH" "$TM_EXCLUSIONS" --quiet --uninstall
+assert_eq 0 "$LOCK_RC" "uninstall can run after manual stale-lock recovery"
 
 test_summary
