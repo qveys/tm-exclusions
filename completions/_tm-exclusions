@@ -1,0 +1,31 @@
+#compdef tm-exclusions
+
+local context state state_descr line
+typeset -A opt_args
+local rule_type=${words[CURRENT-1]}
+
+_arguments -S \
+  '(-h --help)'{-h,--help}'[Show help]' \
+  '--version[Show version]' \
+  '--dry-run[Preview changes]' \
+  '--report-only[Scan and report without applying exclusions]' \
+  '--uninstall[Remove matching exclusions]' \
+  '--force[Also remove missing paths with --uninstall]' \
+  '--desktop-report[Copy the report to the Desktop]' \
+  '--inventory[Include the installed software inventory]' \
+  '(-v --verbose)'{-v,--verbose}'[Show every path]' \
+  '--trace[Trace visited directories and actions]' \
+  '(-q --quiet)'{-q,--quiet}'[Suppress non-essential output]' \
+  '--tmux[Run in a two-pane tmux interface]' \
+  '--lang=[Set output language]:language:(en fr)' \
+  '--add[Add a custom rule]:rule type:(path pattern prune keep):target:->rule-target:reason:' \
+  '--list[List custom rules]' \
+  '--edit[Open the custom config in an editor]' \
+  '--init[Create the custom config directory]'
+
+if [[ $state == rule-target ]]; then
+  case $rule_type in
+    path|prune|keep) _files ;;
+    *) _message 'pattern' ;;
+  esac
+fi

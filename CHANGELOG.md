@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+- **Zsh completion** ([#219](https://github.com/qveys/tm-exclusions/issues/219)) for options, languages and custom rule arguments, installed by Homebrew and `make install`.
+
 ## v1.4.2
 
 ### Documentation

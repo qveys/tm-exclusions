@@ -22,6 +22,9 @@ class TmExclusions < Formula
   depends_on :macos
 
   def install
+    # The pinned release may predate the completion definition.
+    completion = "completions/_tm-exclusions"
+    zsh_completion.install completion if File.exist?(completion)
     bin.install "tm_exclusions.sh" => "tm-exclusions"
     (share/"tm-exclusions").install "config/default.conf"
     (share/"tm-exclusions").install "config/extra-prunes.example.conf"

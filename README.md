@@ -223,6 +223,14 @@ From a git checkout:
 brew install --formula ./Formula/tm-exclusions.rb
 ```
 
+### Zsh completion
+
+The completion file is installed as `share/zsh/site-functions/_tm-exclusions`
+under the Homebrew prefix or the parent of the Makefile's binary directory
+(`/usr/local` for the default `/usr/local/bin`). Start a fresh zsh session with
+`compinit` initialized and press Tab after `tm-exclusions --`. For a custom
+completion directory or a cached setup, see [Zsh completion](docs/PACKAGING.md#zsh-completion).
+
 ### Run
 
 ```bash

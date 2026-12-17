@@ -9,6 +9,7 @@ Default layout (see `Makefile`):
 | CLI | `$(PREFIX)/tm-exclusions` — `PREFIX` defaults to `$(brew --prefix)/bin` when that directory is writable, otherwise `/usr/local/bin` |
 | Built-in rules | `$(SHARE_DIR)/default.conf` with `SHARE_DIR` = `$(abspath $(PREFIX)/../share/tm-exclusions)` |
 | Locale strings | `$(SHARE_DIR)/locales/en.sh` and `$(SHARE_DIR)/locales/fr.sh` |
+| Zsh completion | `$(ZSH_COMPLETION_DIR)/_tm-exclusions`, defaulting to `$(abspath $(PREFIX)/../share/zsh/site-functions)` |
 
 `make install` / `make uninstall` never wrap the payload in `sudo sh -c` (sudoers often allows `sudo -v` but not `/bin/sh -c …`). Elevation order: write as the current user when `PREFIX` and `SHARE_DIR` are writable; else `sudo /usr/bin/install` (or `/bin/rm`) per file; else a macOS admin dialog via `osascript` (`do shell script … with administrator privileges`). Override with `PREFIX=…`, `SUDO=` (skip elevation), or `SUDO=sudo` (force).
 
@@ -17,6 +18,27 @@ Default layout (see `Makefile`):
 Locale files are resolved by `resolve_locales_dir()`: **`TM_EXCLUSIONS_LOCALES_DIR`** when set (ignored under `EUID` 0, so `sudo -E` cannot redirect a `source`d path); else `<script_dir>/locales/` (repo checkout; `<script_dir>` is the directory of the resolved script, file symlinks followed), `<script_dir>/../share/tm-exclusions/locales/` (next to the binary), then the `/usr/local`, `/opt/homebrew` and `/usr` share roots. There is no embedded fallback: a missing locale file is a fatal error.
 
 The displayed version (`--version`, report header) is `VERSION` plus build info from `git describe --match v<VERSION>` only when the resolved script (file symlinks followed) sits in a checkout of this repository: a `.git` file or directory, `locales/en.sh` and `config/default.conf` next to it. Examples: `1.4.1+5 (9171049, dirty)` (commits since the `v1.4.1` tag), `1.4.1 (9171049, untagged)` when that tag is not reachable. The `make install` and Homebrew layouts have no `.git` next to the resolved script (the Homebrew `bin/` link resolves to the keg in the Cellar), so they print the plain `VERSION`, and so does a machine without `git` or a failed `git describe`. The two git calls (`describe`, then `status --porcelain --untracked-files=no` for the dirty flag) run with `--no-optional-locks` and never rewrite `.git/index`; git's own optional features (split index, fsmonitor) may still touch other files under `.git` (for example `.git/sharedindex.*` with `core.splitIndex=true`, or the `.git/fsmonitor--daemon` cookies with `core.fsmonitor=true`); a failed `status` (corrupt index) also gives the plain `VERSION`. `make version`, `make release` and `make tag` read the `readonly VERSION="X.Y.Z"` line, which stays plain.
+
+## Zsh completion
+
+Homebrew installs the definition from releases that ship it into
+`$(brew --prefix)/share/zsh/site-functions/_tm-exclusions`. Source installs use
+the directory in the table above. If you override `ZSH_COMPLETION_DIR`, pass the
+same value to `make uninstall`. Uninstall removes only this command's definition
+from the shared completion directory.
+
+If the directory is already on `fpath`, start a fresh zsh session with completion
+initialized. Otherwise add the directory before your existing `compinit` call in
+`~/.zshrc`. For example, with the default `/usr/local` source install:
+
+```zsh
+fpath=(/usr/local/share/zsh/site-functions "${fpath[@]}")
+autoload -Uz compinit
+compinit
+```
+
+With a cached completion setup, refresh it with `compinit -D`. Try
+`tm-exclusions --` followed by Tab.
 
 ## Homebrew
 
