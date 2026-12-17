@@ -1,9 +1,40 @@
-# Housekeeper : revue de PR par le moteur de crédits API Anthropic (temporaire,
-# crédits expirant le 2026-12-23). `engine: anthropic` n'active rien seul : le
-# déploiement doit aussi lister ce dépôt dans ANTHROPIC_REVIEW_REPOS ; sinon la
-# revue part sur le moteur par défaut. À retirer après le 2026-12-22.
+# Housekeeper (qveys/my-housekeeper) : handlers activés pour ce dépôt.
+#
+# Désactivés exprès : `triage`, `stale` et `sync-labels` doublent déjà
+# .github/workflows/triage.yml et stale.yml (et il n'y a pas de .github/labels.yml) ;
+# `commit-message-check` refuserait les trailers Co-Authored-By de l'historique
+# (le hook .githooks/commit-msg couvre déjà le format) ; `dependency-scan` et
+# `logging-guard` exigent des scripts Swift absents d'un CLI Bash ;
+# `pr-comments-resolver` pousse des commits sur les branches de PR.
 handlers:
   pr-review:
     enabled: true
     checkPolicy: informational
+    # Moteur de crédits API Anthropic (temporaire, crédits expirant le 2026-12-23).
+    # N'active rien seul : le déploiement doit aussi lister ce dépôt dans
+    # ANTHROPIC_REVIEW_REPOS ; sinon la revue part sur le moteur par défaut.
+    # Retirer `engine` après le 2026-12-22.
     engine: anthropic
+  findings-gate:
+    enabled: true
+  post-merge-findings:
+    enabled: true
+  secret-scan:
+    enabled: true
+    checkPolicy: gating
+  require-up-to-date:
+    enabled: true
+    checkPolicy: informational
+  required-checks:
+    enabled: true
+    requiredFiles:
+      - LICENSE
+      - SECURITY.md
+      - CONTRIBUTING.md
+      - CODE_OF_CONDUCT.md
+      - .github/CODEOWNERS
+      - .github/PULL_REQUEST_TEMPLATE.md
+  normalize-title:
+    enabled: true
+  conflict-resolve:
+    enabled: true
