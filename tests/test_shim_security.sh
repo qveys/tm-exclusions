@@ -50,7 +50,47 @@ case "$(uname -s)" in
 esac
 assert_eq "700" "$mode" "shim dir is mode 700"
 assert_exit_code 0 "shim bash runs" "$D2/bash" -c 'exit 0'
+
+mkdir "$T2/elsewhere"
+rm "$D2/bash"
+ln -s "$T2/elsewhere" "$D2/bash"
+assert_exit_code 0 "setup replaces a bash symlink to a directory" \
+    env TEST_SHIM_DIR="$D2" "$TEST_BASH" "$SHIM"
+assert_eq "$TEST_BASH" "$(readlink "$D2/bash")" "replacement stays in the shim dir"
+assert_true "directory symlink target was left empty" \
+    test -z "$(ls -A "$T2/elsewhere")"
 rm -rf "$T2"
+
+echo ""
+echo "--- Concurrent setup ---"
+shared_shim="$WORK/shared-shim"
+ln -s "$TEST_BASH" "$WORK/alternate-bash"
+env TEST_SHIM_DIR="$shared_shim" "$TEST_BASH" "$SHIM" >/dev/null
+
+refresh_shim() {
+    local interpreter="$1" iteration
+    for ((iteration = 0; iteration < 50; iteration++)); do
+        env TEST_SHIM_DIR="$shared_shim" TEST_BASH="$interpreter" \
+            "$TEST_BASH" "$SHIM" >/dev/null || return "$?"
+    done
+}
+
+run_shim() {
+    local iteration
+    for ((iteration = 0; iteration < 200; iteration++)); do
+        "$shared_shim/bash" -c 'exit 0' || return "$?"
+    done
+}
+
+refresh_shim "$TEST_BASH" &
+first_writer=$!
+refresh_shim "$WORK/alternate-bash" &
+second_writer=$!
+shim_exit=0
+run_shim || shim_exit=$?
+assert_eq "0" "$shim_exit" "shim stays executable during concurrent setup"
+assert_exit_code 0 "first concurrent setup loop succeeds" wait "$first_writer"
+assert_exit_code 0 "second concurrent setup loop succeeds" wait "$second_writer"
 
 echo ""
 echo "--- Makefile export ---"
