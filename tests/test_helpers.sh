@@ -45,6 +45,11 @@ TEST_SHIM_DIR="$(TEST_BASH="$_shim_bash" TEST_SHIM_DIR="$_shim_want" \
     "$_shim_bash" "$SCRIPT_DIR/scripts/test-shim.sh")" \
     || { printf 'test_helpers.sh: test shim setup failed\n' >&2; exit 1; }
 export TEST_SHIM_DIR
+
+# Never open the macOS administrator authorization window from a test run: the
+# default route is sudo (stubbed by each suite). tests/test_admin_dialog.sh sets
+# TM_EXCLUSIONS_PRIV_ROUTE per run to exercise the other routes with a stub.
+export TM_EXCLUSIONS_PRIV_ROUTE="${TM_EXCLUSIONS_PRIV_ROUTE:-sudo}"
 case "${PATH}" in
     "${TEST_SHIM_DIR}"|"${TEST_SHIM_DIR}":*) ;;
     *) PATH="${TEST_SHIM_DIR}:${PATH}"; export PATH ;;

@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Features
+
+- **Administrator authorization window for non-sudoers.** When the logged-in user cannot use sudo, the run is interactive and a graphical session exists, privileged Time Machine changes (for example `/private/var/folders`) are queued and applied in a single macOS authorization window where an administrator account is typed, instead of staying `Blocked (privileges)`. Sudoers and non-interactive runs are unchanged; cancelling the window blocks the queued changes. Dry-run marks them `(admin)`. Force a route with `TM_EXCLUSIONS_PRIV_ROUTE=auto|sudo|admin-dialog|none`.
+
 ### Added
 
 - The default catalog covers NuGet global packages and generated project directories for Elixir, Haskell, Bower, CMake, Dart/Flutter, Zig, Elm, and Godot. Project markers qualify the guarded rules. Catalog tests protect every commented opt-in path and pattern. ([#186](https://github.com/qveys/tm-exclusions/issues/186), [#188](https://github.com/qveys/tm-exclusions/issues/188), [#214](https://github.com/qveys/tm-exclusions/issues/214), [#233](https://github.com/qveys/tm-exclusions/issues/233), [#238](https://github.com/qveys/tm-exclusions/issues/238), [#243](https://github.com/qveys/tm-exclusions/issues/243))
@@ -19,6 +23,10 @@ All notable changes to this project will be documented in this file.
 ### Fixes
 
 - **Full Disk Access denials are explained** ([#228](https://github.com/qveys/tm-exclusions/issues/228)): `tmutil` can reject an exclusion change because its caller lacks Full Disk Access. Removals discarded that diagnostic; both additions and removals now keep the raw error on each failed path in the report, and repeated denials print one localized hint per run pointing at System Settings > Privacy & Security > Full Disk Access (terminal app for interactive runs, scheduler for cron/launchd runs). Generic errors and missing sudo credentials keep their existing paths; dry runs and report-only runs still issue no mutation calls.
+
+### Documentation
+
+- **Exclusions, local snapshots and backup history** ([#239](https://github.com/qveys/tm-exclusions/issues/239)): the README and `docs/ARCHITECTURE.md` now state that an exclusion only affects future backups, that existing backup history and existing local APFS snapshots are left to Time Machine and macOS, and why the disk-size figures cannot predict space recovered on the Mac or on the backup destination, with a short example. Documentation only.
 
 ## v1.4.2
 
