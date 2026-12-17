@@ -189,7 +189,7 @@ assert_true "dry-run does not say (sudo)" not grep -q "(sudo)" "$OUT"
 run_route sudo ok 1 --quiet
 assert_eq 0 "$(osa_count)" "sudo route: osascript never invoked"
 assert_eq 2 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "sudo route without sudo: both Blocked, as before"
-run_route auto ok 1 --quiet
+run_route auto ok 1 --quiet </dev/null
 assert_eq 0 "$(osa_count)" "auto route without a terminal: osascript never invoked"
 run_route none ok 1 --quiet
 assert_eq 0 "$(osa_count)" "none route: osascript never invoked"
