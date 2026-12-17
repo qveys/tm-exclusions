@@ -426,8 +426,13 @@ means a failed operation, unknown exclusion status, unavailable required privile
 invalid protection rule, keep conflict, or failed report write. Partial scan results
 are still processed and reported. Only the leading status marker in `tmutil isexcluded` output determines exclusion status. An unknown result never permits
 an add/remove, even with `--force`. Missing paths remain ordinary skips.
-When `tmutil addexclusion` fails, the error in the report and log includes its
-stderr on one line if available.
+When `tmutil addexclusion` or `tmutil removeexclusion` fails, the error in the report and log includes its
+stderr on one line if available. A denial that explicitly requires Full Disk Access
+prints one hint per run pointing at System Settings > Privacy & Security > Full Disk
+Access: allow the app that runs the command — your terminal app for an interactive
+run, the cron or launchd runner for a scheduled run — then run again. Other failures
+(unknown status, missing sudo credentials, filesystem errors) keep their existing
+error or privilege-blocked lines and never print that hint.
 
 Report details include the source config file and line, matching rule and reason.
 For discovery, the origin is indicated instead. Disk totals omit nested paths already

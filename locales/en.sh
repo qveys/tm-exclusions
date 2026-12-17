@@ -134,6 +134,7 @@ declare_i18n_en() {
     MSG_SCAN_FAILED="Incomplete scan:"
     MSG_ADD_FAILED="Error excluding:"
     MSG_REMOVE_FAILED="Error removing exclusion:"
+    MSG_FDA_HINT="Full Disk Access is required: allow it in System Settings > Privacy & Security > Full Disk Access for the app running this command (your terminal for an interactive run, the scheduler for a cron or launchd run), then run again."
     MSG_DISCOVERED="Discovery: brew cache, opted-in VM or disk image"
     MSG_IMAGE_LIMIT="Image discovery limited to 50 candidates; additional images were omitted."
     MSG_IMAGE_LIMIT_UNINSTALL="Image discovery limited to 200 candidates during uninstall; additional images were omitted."

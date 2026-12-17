@@ -155,8 +155,13 @@ Status reads are batched: before each decision pass (static rules, discovered ma
 
 A background **sudo credential refresh** loop may start when a privileged path (outside `$HOME` and not user-writable) is processed, mirroring long interactive runs.
 
-`tm_add_exclusion` captures stderr from both direct and sudo calls. On failure,
-`process_path` puts that text on one line in the report, stderr log and trace.
+`tm_add_exclusion` captures stderr from both direct and sudo calls, and
+`tm_remove_exclusion` does the same on every removal route (home, plain and
+fixed-path). On failure, `process_path` puts that text on one line in the
+report, stderr log and trace. When either diagnostic explicitly names Full
+Disk Access, one localized hint (`MSG_FDA_HINT`) is logged and reported once
+per run, without touching the error and block counters; generic and
+sudo-credential failures keep their existing paths.
 
 ### Cleanup and Signal Traps
 

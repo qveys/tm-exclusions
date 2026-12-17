@@ -134,6 +134,7 @@ declare_i18n_fr() {
     MSG_SCAN_FAILED="Scan incomplet :"
     MSG_ADD_FAILED="Échec de l’exclusion :"
     MSG_REMOVE_FAILED="Échec de la suppression de l’exclusion :"
+    MSG_FDA_HINT="Accès complet au disque requis : autorisez-le dans Réglages Système > Confidentialité et sécurité > Accès complet au disque pour l’app qui exécute cette commande (votre terminal en interactif, le planificateur pour cron ou launchd), puis relancez."
     MSG_DISCOVERED="Découverte : cache brew, VM ou image disque activée explicitement"
     MSG_IMAGE_LIMIT="Découverte limitée à 50 images ; les images supplémentaires ont été ignorées."
     MSG_IMAGE_LIMIT_UNINSTALL="Découverte limitée à 200 images lors de la désinstallation ; les images supplémentaires ont été ignorées."

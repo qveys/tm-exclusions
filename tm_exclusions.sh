@@ -91,6 +91,8 @@ SUDO_KEEPALIVE_PID=""
 INTERACTIVE_TTY=0
 # 1 after a sudo prompt failed: later paths are blocked without a new prompt.
 SUDO_PROMPT_FAILED=0
+# 1 after the Full Disk Access hint was shown: it prints once per run.
+FDA_HINT_SHOWN=0
 # Temporary paths to remove on exit/signal, and the private work directory that
 # holds every temporary file (see ensure_tmp_dir)
 TMP_FILES=""
@@ -2214,6 +2216,29 @@ tm_link_target() {
     printf '%s\n' "$target"
 }
 
+# Retain a printable one-line diagnostic for the path and report the privacy
+# hint once, independently of the per-path error counter.
+record_tm_mutation_error() {
+    local failure="$1" raw="$2" clean
+    clean="$(printf '%s' "$raw" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
+    clean="${clean# }"
+    clean="${clean% }"
+    cap_text "$clean" 200
+    failure="${failure}${CAP_TEXT:+ ($CAP_TEXT)}"
+    record_error "$failure"
+    trace_event ERROR "$failure"
+
+    [[ "$FDA_HINT_SHOWN" -eq 0 ]] || return 0
+    case "$(printf '%s' "$clean" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
+        *"full disk access"*)
+            FDA_HINT_SHOWN=1
+            log_error "$MSG_FDA_HINT"
+            add_report_line "HINT  $MSG_FDA_HINT"
+            trace_event ERROR "$MSG_FDA_HINT"
+            ;;
+    esac
+}
+
 # Returns 0 when the exclusion is added, 1 on failure, 3 when the addition
 # needs sudo and sudo cannot run without blocking. Each tmutil call leaves its
 # stderr in process_path's add_stderr (stdout and status are preserved); when
@@ -2263,21 +2288,24 @@ tm_verify_fixed_removal() {
 }
 
 # Returns 0 when the exclusion is removed, 1 on failure, 3 when sudo is unavailable.
+# Like tm_add_exclusion, each tmutil call leaves its stderr in process_path's
+# remove_stderr (stdout and status are preserved).
 tm_remove_exclusion() {
     local path="$1" target rc=0 plain=0 target_status=1
+    remove_stderr=""
     if [[ "${HAS_TMUTIL}" -ne 1 ]]; then
         trace_event TMUTIL "removeexclusion $path (simulated)"
         return 0
     fi
     if path_under_home "$path"; then
         trace_event TMUTIL "removeexclusion $path"
-        tmutil removeexclusion "$path" 2>/dev/null
+        { remove_stderr="$(tmutil removeexclusion "$path" 2>&1 >&3)"; } 3>&1
         return $?
     fi
     if ! path_needs_privilege "$path"; then
         plain=1
         trace_event TMUTIL "removeexclusion $path"
-        tmutil removeexclusion "$path" 2>/dev/null || rc=$?
+        { remove_stderr="$(tmutil removeexclusion "$path" 2>&1 >&3)"; } 3>&1 || rc=$?
     fi
 
     # Check the target before using the lexical parent to infer inheritance.
@@ -2305,7 +2333,7 @@ tm_remove_exclusion() {
     sudo_usable || return 3
     sudo_refresh || return 3
     trace_event TMUTIL "sudo removeexclusion -p $path"
-    sudo tmutil removeexclusion -p "$path" 2>/dev/null || return 1
+    { remove_stderr="$(sudo tmutil removeexclusion -p "$path" 2>&1 >&3)"; } 3>&1 || return 1
     tm_verify_fixed_removal "$path"
 }
 
@@ -2853,7 +2881,7 @@ cap_text() {
 
 # One decision path for static rules, dynamic matches and discovered paths.
 process_path() {
-    local path="$1" status size_col="" tm_rc=0 add_stderr="" sudo_suffix=""
+    local path="$1" status size_col="" tm_rc=0 add_stderr="" remove_stderr="" sudo_suffix=""
     TOTAL_CHECKED=$((TOTAL_CHECKED + 1))
     if keep_blocks "$path"; then
         TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
@@ -2924,8 +2952,7 @@ process_path() {
                 record_blocked "$MSG_SKIP_PRIVILEGED $path"
                 trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
             else
-                record_error "$MSG_REMOVE_FAILED $path"
-                trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
+                record_tm_mutation_error "$MSG_REMOVE_FAILED $path" "$remove_stderr"
             fi
         fi
     elif [[ "$status" -eq 0 ]]; then
@@ -2969,17 +2996,7 @@ process_path() {
             trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
         else
             excl_track_path "$path" B
-            # One printable line: control bytes (CR, LF, ESC, tab...) become a
-            # space, runs collapse, and a long diagnostic is cut. High bytes
-            # stay, so UTF-8 text survives.
-            add_stderr="$(printf '%s' "$add_stderr" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
-            add_stderr="${add_stderr# }"
-            add_stderr="${add_stderr% }"
-            cap_text "$add_stderr" 200
-            add_stderr="$CAP_TEXT"
-            local failure="$MSG_ADD_FAILED $path${add_stderr:+ ($add_stderr)}"
-            record_error "$failure"
-            trace_event ERROR "$failure"
+            record_tm_mutation_error "$MSG_ADD_FAILED $path" "$add_stderr"
         fi
     fi
 }

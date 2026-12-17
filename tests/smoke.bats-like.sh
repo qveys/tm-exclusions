@@ -3139,5 +3139,117 @@ wide_diag="x$(printf 'é%.0s' $(seq 99))..."
 assert_file_contains "$ADD_HOME/report-wide" "ERROR Error excluding: $ADD_HOME/wide ($wide_diag)" \
     "the byte-locale cut stops before a partial UTF-8 character"
 
+# ---- Full Disk Access denials: per-path diagnostic, hint once ----
+echo "--- Full Disk Access denials ---"
+FDA_HOME="$TEST_HOME/fda-home"
+FDA_SYS="$TEST_HOME/fda-sys"
+FDA_CALLS="$TEST_HOME/fda-calls"
+mkdir -p "$FDA_HOME/bin" "$FDA_HOME/denied1" "$FDA_HOME/denied2" "$FDA_HOME/generic" "$FDA_HOME/r1" "$FDA_SYS/denied-fixed"
+chmod a-w "$FDA_SYS/denied-fixed"
+cat > "$FDA_HOME/rules" <<CONF
+path|$FDA_HOME/denied1|fda plain denial
+path|$FDA_HOME/denied2|second fda plain denial
+path|$FDA_HOME/generic|plain failure without fda
+path|$FDA_SYS/denied-fixed|fda fixed-path denial
+CONF
+cat > "$FDA_HOME/bin/tmutil" <<'STUB'
+#!/bin/sh
+if [ "$1" = isexcluded ]; then printf '[%s] %s\n' "${FDA_STATE:-Included}" "$2"; exit 0; fi
+printf '%s %s\n' "$1" "$2" >> "$FDA_CALLS"
+case "$1" in
+    addexclusion|removeexclusion)
+        if [ "$2" = -p ]; then
+            printf '%s\n' 'tmutil: This operation requires Full Disk Access' >&2
+            exit 1
+        fi
+        case "$2" in
+            */denied1|*/denied2|*/denied-fixed|*/r1)
+                printf '%s\n' 'tmutil: This operation requires Full Disk Access' >&2 ;;
+            *) printf '%s\n' 'Operation not permitted' >&2 ;;
+        esac
+        exit 1 ;;
+esac
+exit 0
+STUB
+chmod +x "$FDA_HOME/bin/tmutil"
+: > "$FDA_CALLS"
+FDA_RC=0
+env HOME="$FDA_HOME" PATH="$FDA_HOME/bin:$PATH" FDA_STATE=Included FDA_CALLS="$FDA_CALLS" \
+    TM_EXCLUSIONS_DEFAULT_CONF="$FDA_HOME/rules" TM_EXCLUSIONS_REPORT="$FDA_HOME/report" \
+    bash "$TM_EXCLUSIONS" > "$FDA_HOME/out" 2> "$FDA_HOME/err" || FDA_RC=$?
+assert_eq 1 "$FDA_RC" "fda denials still exit nonzero on apply"
+assert_file_contains "$FDA_HOME/report" "ERROR Error excluding: $FDA_HOME/denied1 (tmutil: This operation requires Full Disk Access)" \
+    "plain add denial keeps its diagnostic in the report"
+assert_file_contains "$FDA_HOME/report" "ERROR Error excluding: $FDA_HOME/denied2 (tmutil: This operation requires Full Disk Access)" \
+    "a second plain add denial keeps its diagnostic in the report"
+assert_file_contains "$FDA_HOME/report" "ERROR Error excluding: $FDA_SYS/denied-fixed (tmutil: This operation requires Full Disk Access)" \
+    "fixed-path add denial keeps its diagnostic in the report"
+assert_file_contains "$FDA_HOME/report" "ERROR Error excluding: $FDA_HOME/generic (Operation not permitted)" \
+    "a generic failure keeps its own diagnostic in the report"
+assert_eq 1 "$(grep -cF -- 'Full Disk Access is required' "$FDA_HOME/report" || true)" \
+    "repeated apply denials show the hint once in the report"
+assert_eq 1 "$(grep -cF -- 'Full Disk Access is required' "$FDA_HOME/err" || true)" \
+    "repeated apply denials show the hint once on stderr"
+printf 'path|%s|generic only\n' "$FDA_HOME/generic" > "$FDA_HOME/g-rules"
+env HOME="$FDA_HOME" PATH="$FDA_HOME/bin:$PATH" FDA_STATE=Included FDA_CALLS="$FDA_CALLS" \
+    TM_EXCLUSIONS_DEFAULT_CONF="$FDA_HOME/g-rules" TM_EXCLUSIONS_REPORT="$FDA_HOME/g-report" \
+    bash "$TM_EXCLUSIONS" > "$FDA_HOME/g-out" 2> "$FDA_HOME/g-err" || true
+assert_file_lacks_regex "$FDA_HOME/g-report" 'Full Disk Access is required' \
+    "a generic failure alone shows no fda hint in the report"
+assert_file_lacks_regex "$FDA_HOME/g-err" 'Full Disk Access is required' \
+    "a generic failure alone shows no fda hint on stderr"
+: > "$FDA_CALLS"
+env HOME="$FDA_HOME" PATH="$FDA_HOME/bin:$PATH" FDA_STATE=Included FDA_CALLS="$FDA_CALLS" \
+    TM_EXCLUSIONS_DEFAULT_CONF="$FDA_HOME/rules" TM_EXCLUSIONS_REPORT="$FDA_HOME/dry-report" \
+    bash "$TM_EXCLUSIONS" --dry-run > "$FDA_HOME/dry-out" 2> "$FDA_HOME/dry-err" || true
+assert_file_lacks_regex "$FDA_CALLS" 'addexclusion|removeexclusion' \
+    "a dry run issues no mutation calls to probe permissions"
+assert_file_lacks_regex "$FDA_HOME/dry-report" 'Full Disk Access is required' \
+    "a dry run shows no fda hint"
+env HOME="$FDA_HOME" PATH="$FDA_HOME/bin:$PATH" FDA_STATE=Included FDA_CALLS="$FDA_CALLS" \
+    TM_EXCLUSIONS_DEFAULT_CONF="$FDA_HOME/rules" TM_EXCLUSIONS_REPORT="$FDA_HOME/ro-report" \
+    bash "$TM_EXCLUSIONS" --report-only > "$FDA_HOME/ro-out" 2> "$FDA_HOME/ro-err" || true
+assert_file_lacks_regex "$FDA_CALLS" 'addexclusion|removeexclusion' \
+    "a report-only run issues no mutation calls to probe permissions"
+cat > "$FDA_HOME/u-rules" <<CONF
+path|$FDA_HOME/r1|plain removal denial
+path|$FDA_SYS/denied-fixed|fixed removal denial
+CONF
+FDA_U_RC=0
+env HOME="$FDA_HOME" PATH="$FDA_HOME/bin:$PATH" FDA_STATE=Excluded FDA_CALLS="$FDA_CALLS" \
+    TM_EXCLUSIONS_DEFAULT_CONF="$FDA_HOME/u-rules" TM_EXCLUSIONS_REPORT="$FDA_HOME/u-report" \
+    bash "$TM_EXCLUSIONS" --uninstall > "$FDA_HOME/u-out" 2> "$FDA_HOME/u-err" || FDA_U_RC=$?
+assert_eq 1 "$FDA_U_RC" "fda denials still exit nonzero on uninstall"
+assert_file_contains "$FDA_HOME/u-report" "ERROR Error removing exclusion: $FDA_HOME/r1 (tmutil: This operation requires Full Disk Access)" \
+    "plain removal denial keeps its diagnostic in the report"
+assert_file_contains "$FDA_HOME/u-report" "ERROR Error removing exclusion: $FDA_SYS/denied-fixed (tmutil: This operation requires Full Disk Access)" \
+    "fixed-path removal denial keeps its diagnostic in the report"
+assert_eq 1 "$(grep -cF -- 'Full Disk Access is required' "$FDA_HOME/u-report" || true)" \
+    "repeated uninstall denials show the hint once in the report"
+assert_eq 1 "$(grep -cF -- 'Full Disk Access is required' "$FDA_HOME/u-err" || true)" \
+    "repeated uninstall denials show the hint once on stderr"
+printf 'path|%s|denial in french\n' "$FDA_HOME/denied1" > "$FDA_HOME/fr-rules"
+env HOME="$FDA_HOME" PATH="$FDA_HOME/bin:$PATH" FDA_STATE=Included FDA_CALLS="$FDA_CALLS" \
+    TM_EXCLUSIONS_DEFAULT_CONF="$FDA_HOME/fr-rules" TM_EXCLUSIONS_REPORT="$FDA_HOME/fr-report" \
+    bash "$TM_EXCLUSIONS" --lang fr > "$FDA_HOME/fr-out" 2> "$FDA_HOME/fr-err" || true
+assert_file_contains "$FDA_HOME/fr-report" "Accès complet au disque requis" \
+    "the french run reports the localized hint"
+# Missing credentials must still take the privilege-blocked path.
+cat > "$FDA_HOME/bin/sudo" <<'STUB'
+#!/bin/sh
+exit 1
+STUB
+chmod +x "$FDA_HOME/bin/sudo"
+printf 'path|%s|missing sudo credentials\n' "$FDA_SYS/denied-fixed" > "$FDA_HOME/b-rules"
+FDA_RC=0
+env HOME="$FDA_HOME" PATH="$FDA_HOME/bin:$PATH" FDA_STATE=Included FDA_CALLS="$FDA_CALLS" \
+    TM_EXCLUSIONS_DEFAULT_CONF="$FDA_HOME/b-rules" TM_EXCLUSIONS_REPORT="$FDA_HOME/b-report" \
+    bash "$TM_EXCLUSIONS" > "$FDA_HOME/b-out" 2> "$FDA_HOME/b-err" || FDA_RC=$?
+assert_eq 1 "$FDA_RC" "missing sudo credentials still exit nonzero"
+assert_file_contains "$FDA_HOME/b-report" "BLOCKED " "missing sudo credentials remain privilege-blocked"
+assert_file_lacks_regex "$FDA_HOME/b-report" 'Full Disk Access is required' \
+    "missing sudo credentials show no fda hint"
+chmod u+w "$FDA_SYS/denied-fixed"
+
 # ---- Summary ----
 test_summary
