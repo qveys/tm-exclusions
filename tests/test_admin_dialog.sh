@@ -70,7 +70,7 @@ exit 0
 STUB
 # osascript: records one line per invocation and each argument (NUL-safe enough
 # for these tests); answers like the window would. TEST_OSA_MODE: ok | fail |
-# cancel | refuse | inject. `fail` answers rc 1 for every change.
+# cancel | refuse | inject | failsecond. `fail` answers rc 1 for every change.
 cat > "$BIN/osascript" <<'STUB'
 #!/bin/bash
 printf 'call\n' >> "$TEST_STATE/osa_calls"
@@ -82,15 +82,18 @@ case "${TEST_OSA_MODE:-ok}" in
     refuse) echo "execution error: The administrator user name or password was incorrect. (-60007)" >&2; exit 1 ;;
 esac
 shift  # the prompt text
+tok="$1"; shift  # per-run token
 # Like the real `do shell script`: CR separators, no final line break.
 idx=0; res=""; cr="$(printf '\r')"
 while [ $# -ge 2 ]; do
     if [ "${TEST_OSA_MODE:-ok}" = fail ]; then
-        res="${res}tmutil: boom${cr}${cr}@@rc:$idx:1${cr}"
+        res="${res}tmutil: boom${cr}${cr}@@rc:$tok:$idx:1${cr}"
+    elif [ "${TEST_OSA_MODE:-ok}" = failsecond ] && [ "$idx" = 1 ]; then
+        res="${res}tmutil: bad${cr}${cr}@@rc:$tok:$idx:1${cr}"
     elif [ "${TEST_OSA_MODE:-ok}" = inject ]; then
-        res="${res}tmutil: noise @@rc:0:0${cr}@@rc:7:0${cr}${cr}@@rc:$idx:1${cr}"
+        res="${res}tmutil: noise @@rc:0:0${cr}@@rc:$idx:0${cr}@@rc:7:$idx:0${cr}${cr}@@rc:$tok:$idx:1${cr}"
     else
-        res="${res}${cr}@@rc:$idx:0${cr}"
+        res="${res}${cr}@@rc:$tok:$idx:0${cr}"
         [ "$1" = remove ] && printf '%s\n' included > "$TEST_STATE/status"
     fi
     idx=$((idx + 1)); shift 2
@@ -142,6 +145,23 @@ run_route admin-dialog inject 1 --quiet
 assert_eq 2 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "inject: both changes keep their own (failed) status"
 assert_true "inject: look-alike stays in the message" \
     grep -q "tmutil: noise @@rc:0:0" "$TM_EXCLUSIONS_REPORT"
+
+# Same path listed twice around another (A, B, A): queued once, reported once,
+# and a failure on B stays on B.
+cp "$TM_EXCLUSIONS_DEFAULT_CONF" "$WORK/default.conf.orig"
+cat > "$TM_EXCLUSIONS_DEFAULT_CONF" <<CONF
+path|$P1|system cache one
+path|$P2|system cache two
+path|$P1|system cache one again
+CONF
+run_route admin-dialog failsecond 1 --quiet
+assert_eq 2 "$(grep -cx 'add' "$STATE/osa_args")" "A,B,A: two queued operations"
+assert_eq 1 "$(grep -c "^ADD   $P1" "$TM_EXCLUSIONS_REPORT")" "A,B,A: A has exactly one ADD line"
+assert_eq 0 "$(grep -c "^ADD   $P2" "$TM_EXCLUSIONS_REPORT")" "A,B,A: B is not reported as added"
+assert_eq 1 "$(grep -c "^ERROR Error excluding: $P2 (tmutil: bad)" "$TM_EXCLUSIONS_REPORT")" "A,B,A: B's error stays on B"
+assert_eq 1 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "A,B,A: only one error"
+assert_true "A,B,A: A counted once" grep -q '^Newly excluded: 1$' "$TM_EXCLUSIONS_REPORT"
+cp "$WORK/default.conf.orig" "$TM_EXCLUSIONS_DEFAULT_CONF"
 
 # b: window cancelled (-128) and refused credentials
 for mode in cancel refuse; do
@@ -200,7 +220,7 @@ if [[ "$(uname -s)" = Darwin ]] && [[ -x /usr/bin/osascript ]]; then
         require_functions admin_dialog_script
         QP="$SYS/it's; \"q\" x"
         admin_dialog_script /bin/echo "" |
-            /usr/bin/osascript - "prompt" add "$QP" remove "$SYS/two words" 2>&1
+            /usr/bin/osascript - "prompt" TOK add "$QP" remove "$SYS/two words" 2>&1
     )" || true
     REAL_OUT="${REAL_OUT//$'\r'/$'\n'}"
     assert_true "real osascript: path with ' ; \" arrives intact" \
@@ -208,7 +228,7 @@ if [[ "$(uname -s)" = Darwin ]] && [[ -x /usr/bin/osascript ]]; then
     assert_true "real osascript: second path with spaces arrives intact" \
         grep -Fq "removeexclusion -p $SYS/two words" <<<"$REAL_OUT"
     assert_true "real osascript: status markers are indexed on their own line" \
-        grep -Fxq "@@rc:1:0" <<<"$REAL_OUT"
+        grep -Fxq "@@rc:TOK:1:0" <<<"$REAL_OUT"
 else
     test_skip osascript "real osascript test needs macOS"
 fi
