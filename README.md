@@ -404,6 +404,7 @@ setting|desktop_report|true
 | `pattern` | 🔍 Directory name matched by `find -name` during scan |
 | `prune` | ✂️ Directory ignored by the scan, with or without a trailing `/` (no TM exclusion applied) |
 | `keep` | Protect a literal path and its descendants; blocks exclusions of ancestors too |
+| `disable` | Turn off one built-in rule: `disable\|<path\|pattern\|prune>:<target>\|reason`; only in `custom.conf` or the extra config file |
 | `setting` | ⚙️ Preference (`report_path`, `desktop_report`, `scan_images`, `inventory`); not a Time Machine rule |
 
 ### Category sections
@@ -449,6 +450,33 @@ Use `tm-exclusions --add keep ~/VMs "VM data"` to add a protection.
 excluded, the report flags the conflict and the command exits 1. Check the target
 and its parents with `tmutil isexcluded`, then remove the relevant exclusion manually.
 For a missing target, only future exclusions by this tool are prevented.
+
+#### Disabling a built-in rule
+
+`keep` names one literal path. To switch off a whole built-in rule, for example
+the `target` pattern or one cache path, add a `disable` entry to `custom.conf`
+(or to the extra config file). The target is `<kind>:<value>`, where `<kind>` is
+`path`, `pattern` or `prune` and `<value>` is written exactly as in the built-in
+catalog (`~` and `$HOME` are interchangeable, a trailing `/` is ignored):
+
+```text
+disable|pattern:target|I want Rust build output in my backups
+disable|path:$HOME/.npm/_npx|Keep the npx cache in backups
+```
+
+The matching rule of `config/default.conf` is not loaded, so it creates no
+exclusion in apply, dry-run or report-only runs, and `--uninstall` no longer
+manages it. Your own rules with the same target are not affected. Use
+`tm-exclusions --add disable pattern:target "reason"` to add one; `--add` and
+`make check-conf` reject an entry that matches no built-in rule.
+
+`disable` does **not** remove an exclusion an earlier run already set. The saved
+report lists every disabled rule (`DISABLED pattern|target …`), and for a `path`
+rule whose target is still excluded it adds a line saying so, with the command
+to remove it (`tmutil removeexclusion <path>`); the same line is printed in the
+terminal. Existing exclusions of `pattern` matches are not looked up (that would
+need the full scan); the report line says they are not removed. If the built-in
+catalog later drops a rule you disabled, the run warns and goes on.
 
 Mixed roots (Docker data, `/opt/homebrew`, `.pulumi`, Xcode Archives, simulator
 Devices, IDE workspaceStorage, agent directories) and generic `build`/`dist`
@@ -531,7 +559,7 @@ setting|report_path|~/Documents/tm-exclusions-last.txt
 setting|desktop_report|true
 ```
 
-`report_path` is a **file** path (`~/` and `$HOME` expand like other config targets). `desktop_report` and `inventory` accept `true`/`1`/`yes` or `false`/`0`/`no` (`setting|inventory|true` is the persistent form of `--inventory`; the inventory is off by default). Later config files override earlier `setting` lines (last wins); rule types (`path`/`pattern`/`prune`/`keep`) still append; `keep` always wins.
+`report_path` is a **file** path (`~/` and `$HOME` expand like other config targets). `desktop_report` and `inventory` accept `true`/`1`/`yes` or `false`/`0`/`no` (`setting|inventory|true` is the persistent form of `--inventory`; the inventory is off by default). Later config files override earlier `setting` lines (last wins); rule types (`path`/`pattern`/`prune`/`keep`) still append; `keep` always wins; `disable` removes built-in rules of `default.conf` only.
 
 **Precedence** (highest first):
 
@@ -544,7 +572,7 @@ The `inventory` setting has its own order (highest first): `TM_EXCLUSIONS_SKIP_I
 
 The report lists installed apps, `PATH` directories and project paths, so the saved file and the Desktop copy are readable by their owner only (mode `0600`). An existing file you own is set to `0600` on the next write, even when it is read-only (`0444`).
 
-`--add` accepts `path`, `pattern`, `prune`, and `keep`. Add `setting` lines with `--edit` or by editing `custom.conf`.
+`--add` accepts `path`, `pattern`, `prune`, `keep`, and `disable`. Add `setting` lines with `--edit` or by editing `custom.conf`.
 A target must be non-empty, and a `pattern` target must be a directory name glob without `/`.
 Pass `--lang fr` or `--lang=fr` before or after the three `--add` operands.
 

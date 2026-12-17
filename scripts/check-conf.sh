@@ -30,7 +30,9 @@ Validate tm-exclusions config files (type|target|reason).
 With no arguments, checks every config/*.conf in the repository.
 
 Checks: known type, pipe-delimited fields, non-empty target and reason,
-\$HOME/~ usage, path traversal (..), and valid setting keys/values.
+\$HOME/~ usage, path traversal (..), valid setting keys/values, and that each
+disable|<kind>:<target> entry names a rule of the built-in catalog
+(TM_EXCLUSIONS_DEFAULT_CONF, else config/default.conf).
 
 Exit status: 0 valid, 1 syntax errors found, 2 usage error.
 EOF
@@ -76,6 +78,75 @@ check_path_target() {
   return 0
 }
 
+# Comparison form of a rule target: a leading ~ is spelled $HOME, and path and
+# prune targets ignore trailing slashes (as tm_exclusions.sh does after expansion).
+normalize_target() {
+  local kind="$1" target="$2"
+  case "$target" in
+    \~|\~/*) target="\$HOME${target#\~}" ;;
+  esac
+  case "$kind" in
+    path|prune) while [[ "$target" == ?*/ ]]; do target="${target%/}"; done ;;
+  esac
+  printf '%s' "$target"
+}
+
+# True when the built-in catalog has a <kind> rule with target <value>.
+catalog_has_rule() {
+  local kind="$1" want line rest target
+  local catalog="${TM_EXCLUSIONS_DEFAULT_CONF:-${ROOT}/config/default.conf}"
+  [[ -f "$catalog" && -r "$catalog" ]] || return 1
+  want="$(normalize_target "$kind" "$2")"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      ""|\#*) continue ;;
+    esac
+    [[ "${line%%|*}" == "$kind" ]] || continue
+    rest="${line#*|}"
+    target="$(normalize_target "$kind" "${rest%%|*}")"
+    [[ "$target" == "$want" ]] && return 0
+  done < "$catalog"
+  return 1
+}
+
+# Validate a disable target "<kind>:<value>" and its match in the catalog.
+check_disable_target() {
+  local file="$1" num="$2" target="$3" kind value msg
+  kind="${target%%:*}"
+  value="${target#*:}"
+  if [[ "$target" != *:* ]]; then
+    report "$file" "$num" "disable target must be <path|pattern|prune>:<target> (got: ${target})"
+    return 0
+  fi
+  case "$kind" in
+    path|prune)
+      if ! msg="$(check_path_target "$value")"; then
+        report "$file" "$num" "$msg"
+        return 0
+      fi
+      ;;
+    pattern)
+      case "$value" in
+        ""|*/*)
+          report "$file" "$num" "disable pattern must be a directory name without '/' (got: ${value})"
+          return 0
+          ;;
+      esac
+      ;;
+    *)
+      report "$file" "$num" "unknown disable kind '${kind}' (expected path, pattern or prune)"
+      return 0
+      ;;
+  esac
+  if has_traversal "$value"; then
+    report "$file" "$num" "path traversal ('..') not allowed in disable target: ${value}"
+    return 0
+  fi
+  if ! catalog_has_rule "$kind" "$value"; then
+    report "$file" "$num" "disable ${kind}:${value} matches no built-in rule"
+  fi
+}
+
 check_line() {
   local file="$1" num="$2" line="$3"
 
@@ -109,9 +180,9 @@ check_line() {
   fi
 
   case "$type" in
-    path|pattern|prune|keep|setting) ;;
+    path|pattern|prune|keep|disable|setting) ;;
     *)
-      report "$file" "$num" "unknown type '${type}' (expected path, pattern, prune, keep or setting)"
+      report "$file" "$num" "unknown type '${type}' (expected path, pattern, prune, keep, disable or setting)"
       return 0
       ;;
   esac
@@ -149,6 +220,9 @@ check_line() {
       if has_traversal "$target"; then
         report "$file" "$num" "path traversal ('..') not allowed in pattern: ${target}"
       fi
+      ;;
+    disable)
+      check_disable_target "$file" "$num" "$target"
       ;;
     setting)
       case "$target" in

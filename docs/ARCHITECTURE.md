@@ -17,12 +17,14 @@ main()
   ├── acquire_mutation_lock()     ← apply and uninstall, except --dry-run
   ├── check_environment()
   ├── load_config()
-  │   ├── parse_config_file(default.conf)
+  │   ├── collect_disables(custom.conf, extra)  [disable| entries, before the catalog]
+  │   ├── parse_config_file(default.conf, builtin)  [skips disabled rules]
   │   ├── parse_config_file(custom.conf)  [merged]
   │   └── parse_config_file($TM_EXCLUSIONS_EXTRA_CONF)  [optional, append]
   ├── collect_post_scan_paths()  ← brew --cache + opt-in VM/disk images (deduped list)
   ├── migrate_retired_exclusions() ← remove retired exclusions (preview in --dry-run)
   ├── check_keeps()              ← flag existing exclusions on protected paths
+  ├── report_disabled_rules()    ← list disabled built-in rules, flag exclusions they left
   ├── apply_static_paths()       ← process 'path' entries
   ├── scan_dynamic_patterns()    ← process 'pattern' entries with find
   ├── apply_extra_paths()        ← apply paths from collect_post_scan_paths()
@@ -61,7 +63,7 @@ After all three config files are parsed, `derive_bak_old_prunes()` runs a one-ti
 
 Strings for **en** / **fr** live in `locales/{en,fr}.sh`; see **`docs/I18N.md`**.
 
-Later **rule** entries (`path` / `pattern` / `prune` / `keep`) are appended; there is no override or deduplication. **`setting`** lines are last-wins (a later file or later line replaces the earlier value for that key). Both files use the same `type|target|reason` format.
+Later **rule** entries (`path` / `pattern` / `prune` / `keep`) are appended; there is no override or deduplication, except through `disable` (see below). **`setting`** lines are last-wins (a later file or later line replaces the earlier value for that key). Both files use the same `type|target|reason` format.
 
 Targets may use leading `~` (expanded to `$HOME`) or the literal substring `$HOME` (expanded at parse time). For `setting|report_path|<file>`, those expansions apply to the **value** (third field). `path` targets may also contain glob metacharacters (`*`, `?`, `[`); they are expanded with `compgen -G` at load time. Unmatched globs are dropped so a literal `*` is never passed to `tmutil`. This is how versioned folders such as `$HOME/Library/Application Support/JetBrains/IntelliJIdea2026.3/plugins` are covered without listing every IDE release.
 
@@ -73,6 +75,7 @@ Targets may use leading `~` (expanded to `$HOME`) or the literal substring `$HOM
 | `pattern` | Dynamic scan: a single `find $HOME -maxdepth 6 -type d \( -name <p1> -o -name <p2> … \)` over all patterns, then exclude matches |
 | `prune` | Scan skip: paths under this prefix are ignored during dynamic pattern scanning (not excluded from backup) |
 | `keep` | Protect a literal path and descendants across all modes; also block ancestor exclusions. Existing exclusions are reported, not automatically removed — except retired catalog exclusions (`migrate_retired_exclusions()`): the migration drops those before keeps are checked, so a `keep` below a retired path gets its parent exclusion removed, unless an active static `path` rule still asks for that path. |
+| `disable` | Remove one built-in rule: `disable\|<path\|pattern\|prune>:<target>\|reason`. Read from `custom.conf` and the extra config only (in `default.conf` it is an unknown type). `load_config()` first collects these entries (`collect_disables()`, which also validates them: unknown kind, missing `:`, a path that is not absolute/`~`/`$HOME`, a pattern with `/` are errors), then parses the catalog with the `builtin` flag: `disable_matches_builtin()` compares the kind and the expanded target (trailing `/` ignored for `path`/`prune`; globs are compared as written) and skips the rule, so `CONF_PATHS`, `CONF_PATTERNS`, `CONF_PRUNES` and the derived `.bak`/`.old` prunes never see it. Only built-in rules are affected; a user rule with the same target stays. Each removed rule goes to `CONF_DISABLED_RULES`; `report_disabled_rules()` writes one `DISABLED` report line per rule (under the rule's category) and, for `path` rules, one more per target that `tm_is_excluded` still reports as excluded, with the `tmutil removeexclusion` command. Exclusions already set are never removed, and `pattern`/`prune` matches are not scanned for old exclusions. A disable that matches nothing is a `WARN` at run time (a catalog change must not break a run); `--add` (`default_catalog_has_rule()`) and `scripts/check-conf.sh` reject it. |
 | `setting` | Preference, not a Time Machine rule. Keys: `report_path` (saved report **file** path) and boolean `desktop_report` / `scan_images` / `inventory` (`true`/`1`/`yes` or `false`/`0`/`no`). Unknown keys and invalid `desktop_report` / `inventory` values warn on stderr and are ignored. |
 
 ## Scan Logic
