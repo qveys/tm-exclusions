@@ -2065,6 +2065,35 @@ pattern_match_allowed() {
             fi
             return 1
             ;;
+        _build)
+            # Uninstall can remove a previous exclusion after markers disappear.
+            [[ "${MODE}" = "uninstall" ]] && return 0
+            [[ -f "${parent}/mix.exs" ]]
+            ;;
+        deps)
+            [[ "${MODE}" = "uninstall" ]] && return 0
+            [[ -f "${parent}/mix.exs" && -f "${parent}/mix.lock" ]]
+            ;;
+        CMakeFiles)
+            [[ "${MODE}" = "uninstall" ]] && return 0
+            [[ -f "${parent}/CMakeCache.txt" ]]
+            ;;
+        .dart_tool)
+            [[ "${MODE}" = "uninstall" ]] && return 0
+            [[ -f "${parent}/pubspec.yaml" && -f "${dir}/package_config.json" ]]
+            ;;
+        .zig-cache|zig-out)
+            [[ "${MODE}" = "uninstall" ]] && return 0
+            [[ -f "${parent}/build.zig" ]]
+            ;;
+        elm-stuff)
+            [[ "${MODE}" = "uninstall" ]] && return 0
+            [[ -f "${parent}/elm.json" ]]
+            ;;
+        .godot)
+            [[ "${MODE}" = "uninstall" ]] && return 0
+            [[ -f "${parent}/project.godot" ]]
+            ;;
         *)
             return 0
             ;;
@@ -3168,6 +3197,7 @@ scan_root_reachable() {
 pattern_is_guarded() {
     case "$1" in
         target|worktrees|site-packages|.gradle|venv|virtualenv|Pods|.output) return 0 ;;
+        _build|deps|CMakeFiles|.dart_tool|.zig-cache|zig-out|elm-stuff|.godot) return 0 ;;
     esac
     return 1
 }
