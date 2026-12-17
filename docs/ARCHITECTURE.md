@@ -13,18 +13,38 @@ main()
   ├── parse_args() and validate mode and force combinations
   ├── Handle config commands (--init, --add, --list, --edit, --help, --version)
   ├── tmux_launch()               ← optional --tmux (interactive TTY only; exits with the inner run's status)
+  ├── acquire_mutation_lock()     ← apply and uninstall, except --dry-run
   ├── check_environment()
   ├── load_config()
   │   ├── parse_config_file(default.conf)
   │   ├── parse_config_file(custom.conf)  [merged]
   │   └── parse_config_file($TM_EXCLUSIONS_EXTRA_CONF)  [optional, append]
   ├── collect_post_scan_paths()  ← brew --cache + opt-in VM/disk images (deduped list)
+  ├── migrate_retired_exclusions() ← remove retired exclusions (preview in --dry-run)
   ├── check_keeps()              ← flag existing exclusions on protected paths
   ├── apply_static_paths()       ← process 'path' entries
   ├── scan_dynamic_patterns()    ← process 'pattern' entries with find
   ├── apply_extra_paths()        ← apply paths from collect_post_scan_paths()
   └── generate_report()
 ```
+
+## Mutation Lock
+
+Apply and uninstall acquire the same private directory under
+`~/.config/tm_exclusions` using atomic `mkdir`. The path is independent of
+catalog and report overrides. The inner tmux process acquires the lock after
+the handoff. The lock spans status reads, retired-rule migration, all mutations,
+and report generation. A contending mutation run returns 1 with a localized
+stderr diagnostic before making any status reads or writing a report.
+Read-only invocations bypass acquisition and can write reports independently.
+
+The directory holds the owner's PID. INT, TERM and HUP are deferred during
+acquisition until ownership is registered. The existing signal and exit
+cleanup removes the owner's PID file and directory. A missing, invalid or
+unreachable PID still blocks acquisition. The PID can be reused, and an
+in-flight `tmutil` can outlive a killed CLI. For a stale lock, follow the
+[manual recovery steps](../README.md#overlapping-scheduled-and-manual-runs)
+with scheduled runs paused.
 
 ## Config Merge Order
 
