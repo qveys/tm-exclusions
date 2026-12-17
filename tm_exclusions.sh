@@ -2130,6 +2130,35 @@ pattern_match_allowed() {
             fi
             return 1
             ;;
+        _build)
+            # Uninstall can remove a previous exclusion after markers disappear.
+            [[ "${MODE}" = "uninstall" ]] && return 0
+            [[ -f "${parent}/mix.exs" ]]
+            ;;
+        deps)
+            [[ "${MODE}" = "uninstall" ]] && return 0
+            [[ -f "${parent}/mix.exs" && -f "${parent}/mix.lock" ]]
+            ;;
+        CMakeFiles)
+            [[ "${MODE}" = "uninstall" ]] && return 0
+            [[ -f "${parent}/CMakeCache.txt" ]]
+            ;;
+        .dart_tool)
+            [[ "${MODE}" = "uninstall" ]] && return 0
+            [[ -f "${parent}/pubspec.yaml" && -f "${dir}/package_config.json" ]]
+            ;;
+        .zig-cache|zig-out)
+            [[ "${MODE}" = "uninstall" ]] && return 0
+            [[ -f "${parent}/build.zig" ]]
+            ;;
+        elm-stuff)
+            [[ "${MODE}" = "uninstall" ]] && return 0
+            [[ -f "${parent}/elm.json" ]]
+            ;;
+        .godot)
+            [[ "${MODE}" = "uninstall" ]] && return 0
+            [[ -f "${parent}/project.godot" ]]
+            ;;
         *)
             return 0
             ;;
@@ -2831,6 +2860,20 @@ cmd_config_add() {
         log_error "$MSG_INVALID_KEEP"
         exit 1
     fi
+    local line rest
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        case "$line" in
+            \#*) continue ;;
+            *'|'*) ;;
+            *) continue ;;
+        esac
+        rest="${line#*|}"
+        if [[ "${line%%|*}" = "$entry_type" && "${rest%%|*}" = "$entry_path" ]]; then
+            log_info "${MSG_CONFIG_ALREADY_PRESENT} ${entry_type}|${entry_path}"
+            return 0
+        fi
+    done < "$CUSTOM_CONF"
+
     local separator=""
     if [[ -s "$CUSTOM_CONF" ]]; then
         # Command substitution strips a final newline, leaving other bytes intact.
@@ -3403,6 +3446,7 @@ scan_root_reachable() {
 pattern_is_guarded() {
     case "$1" in
         target|worktrees|site-packages|.gradle|venv|virtualenv|Pods|.output) return 0 ;;
+        _build|deps|CMakeFiles|.dart_tool|.zig-cache|zig-out|elm-stuff|.godot) return 0 ;;
     esac
     return 1
 }

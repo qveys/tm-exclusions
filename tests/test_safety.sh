@@ -532,8 +532,20 @@ touch "$HOME/.nvm/versions/node/v22.1.0/etc/npmrc"
 jb="$HOME/Library/Application Support/JetBrains"
 mkdir -p "$jb/IntelliJIdea2026.3/plugins" "$jb/WebStorm2026.2/plugins" "$jb/Toolbox/plugins/ssh"
 parse_config_file "$ROOT/config/default.conf"
-for target in "$jb/Toolbox/plugins" /opt/homebrew "$HOME/.pulumi" "$HOME/Library/Developer/Xcode/Archives" \
-    "$HOME/Library/Containers/com.docker.docker" "$HOME/Library/Developer/CoreSimulator/Devices"; do
+for target in "$jb/Toolbox/plugins" /Applications "$HOME/Applications" /opt/homebrew \
+    "$HOME/Library/pnpm" "$HOME/.local/share/pnpm" "$HOME/.bun" "$HOME/.nvm" "$HOME/.nvm/versions" \
+    "$HOME/Library/Python" "$HOME/.local/share/uv" "$HOME/.uv" \
+    "$HOME/.conda" "$HOME/miniconda3" "$HOME/anaconda3" "$HOME/miniforge3" \
+    "$HOME/Library/Containers/com.docker.docker" "$HOME/Library/Group Containers/group.com.docker" \
+    "$HOME/Library/Application Support/Docker Desktop" \
+    "$HOME/.sbt" "$HOME/.android/avd" "$HOME/.rvm" "$HOME/.gem" "$HOME/.cocoapods" \
+    "$HOME/Library/Developer/Xcode/Archives" "$HOME/Library/Developer/CoreSimulator/Devices" \
+    "$HOME/Library/Logs" "$HOME/.pulumi" "$HOME/.helm" "$HOME/.ollama/models" "$HOME/.nuget" \
+    "$HOME/Library/Application Support/Claude/local-agent-mode-sessions" \
+    "$HOME/Library/Application Support/Code" \
+    "$HOME/Library/Application Support/Cursor/User/workspaceStorage" \
+    "$HOME/Library/Application Support/Antigravity/User/workspaceStorage" \
+    "$HOME/Library/Application Support/Antigravity IDE/User/workspaceStorage"; do
     assert_true "catalog does not ship $target" \
         not grep -Fxq "$target" <<<"$CONF_PATHS"
 done
@@ -541,6 +553,7 @@ done
 for target in "$jb/IntelliJIdea2026.3/plugins" "$jb/WebStorm2026.2/plugins" \
     "$HOME/.cache/npm/_cacache" "$HOME/.cache/npm/_npx" "$HOME/.local/share/pnpm/store" \
     "$HOME/.local/share/gradle/caches" "$HOME/.local/share/gradle/wrapper" \
+    "$HOME/.nuget/packages" \
     "$HOME/.bun/install/cache" "$HOME/.nvm/.cache" "$HOME/.cache/uv" \
     "$HOME/.local/share/uv/python" "$HOME/.local/share/uv/tools" \
     "$HOME/Library/pnpm/store" "$HOME/Library/Android/sdk" /opt/homebrew/Cellar \
@@ -548,11 +561,6 @@ for target in "$jb/IntelliJIdea2026.3/plugins" "$jb/WebStorm2026.2/plugins" \
     "$HOME/Library/Application Support/Code/CachedData"; do
     assert_true "catalog ships $target" \
         grep -Fxq "$target" <<<"$CONF_PATHS"
-done
-for target in "$HOME/.bun" "$HOME/.nvm" "$HOME/.nvm/versions" "$HOME/.local/share/uv" "$HOME/Library/pnpm" \
-    "$HOME/.android/avd" "$HOME/.ollama/models" "$HOME/Library/Application Support/Code"; do
-    assert_true "catalog does not ship $target" \
-        not grep -Fxq "$target" <<<"$CONF_PATHS"
 done
 # nvm: only per-version lib/ and bin/ are excluded; etc/npmrc (global npm
 # config, possibly an auth token) stays in backups.
@@ -565,11 +573,14 @@ assert_eq "$(printf '%s\n' "$hf/hub" "$hf/xet")" "$(grep -F "$hf" <<<"$CONF_PATH
     "Hugging Face rules cover only downloaded caches"
 assert_eq "$vm/claudevm.bundle/rootfs.img" "$(grep -F "$vm" <<<"$CONF_PATHS")" \
     "Claude VM rule covers only the base image"
-for pattern in .codex .auto-claude worktrees build dist; do
+for pattern in .codex .auto-claude worktrees build dist .cache; do
     assert_true "catalog does not ship the $pattern pattern" \
         not grep -Fxq "$pattern" <<<"$CONF_PATTERNS"
 done
-assert_true "catalog still ships the node_modules pattern" \
-    grep -Fxq node_modules <<<"$CONF_PATTERNS"
+for pattern in node_modules bower_components _build deps .stack-work dist-newstyle \
+    CMakeFiles .dart_tool .zig-cache zig-out elm-stuff .godot; do
+    assert_true "catalog ships the $pattern pattern" \
+        grep -Fxq "$pattern" <<<"$CONF_PATTERNS"
+done
 printf 'Safety checks passed.\n'
 test_summary

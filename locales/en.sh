@@ -97,6 +97,7 @@ declare_i18n_en() {
     MSG_DEFAULT_CONF_UNREADABLE="Default catalog missing or unreadable:"
     MSG_CONFIG_CREATE_FAILED="Could not create the default custom config:"
     MSG_CONFIG_ADDED="Rule added to custom config:"
+    MSG_CONFIG_ALREADY_PRESENT="Rule already present in custom config:"
     MSG_CONFIG_EMPTY="No custom rules found."
     MSG_CONFIG_NO_FILE="Custom config file not found. Run --init first."
     MSG_ERROR_INVALID_ARG="Unknown argument:"
