@@ -79,6 +79,7 @@ cat >/dev/null  # AppleScript on stdin
 printf '%s\n' "$@" >> "$TEST_STATE/osa_args"
 case "${TEST_OSA_MODE:-ok}" in
     cancel) echo "execution error: User canceled. (-128)" >&2; exit 1 ;;
+    compile) echo "execution error: syntax error: Expected end of line. (-2741)" >&2; exit 1 ;;
     refuse) echo "execution error: The administrator user name or password was incorrect. (-60007)" >&2; exit 1 ;;
 esac
 shift  # the prompt text
@@ -170,6 +171,13 @@ for mode in cancel refuse; do
     assert_eq 2 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "$mode: both changes are Blocked"
     assert_true "$mode: no ERROR line" not grep -q '^ERROR' "$TM_EXCLUSIONS_REPORT"
 done
+
+# b2: a real osascript failure (script compile error) is an ERROR with its
+# diagnostic, not a silent "cancelled or refused" Blocked.
+run_route admin-dialog compile 1 --quiet
+assert_eq 2 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "compile error: both changes are Errors"
+assert_true "compile error: diagnostic is reported" grep -q 'syntax error' "$TM_EXCLUSIONS_REPORT"
+assert_true "compile error: not counted as Blocked" not grep -q '^BLOCKED' "$TM_EXCLUSIONS_REPORT"
 
 # c: uninstall removals in one window
 TEST_STATUS_START=excluded run_route admin-dialog ok 0 --uninstall --quiet

@@ -3064,7 +3064,27 @@ admin_dialog_flush() {
         args+=("${ADMIN_Q_OP[i]}" "${ADMIN_Q_TARGET[i]}")
     done
     trace_event TMUTIL "osascript admin dialog ($n change(s))"
-    out="$(admin_dialog_script | osascript - "${args[@]}" 2>/dev/null)" || rc=$?
+    # stderr is kept (not discarded) to tell a cancelled or refused window from
+    # a real osascript failure such as a script compile error.
+    local errf="" osa_err="" osa_denied=1
+    make_tmp_file errf "osascript-err" 2>/dev/null || errf=""
+    out="$(admin_dialog_script | osascript - "${args[@]}" 2>"${errf:-/dev/null}")" || rc=$?
+    if [[ "$rc" -ne 0 && -n "$errf" ]]; then
+        osa_err="$(LC_ALL=C tr '\000-\037\177' ' ' < "$errf" 2>/dev/null | LC_ALL=C tr -s ' ')"
+        osa_err="${osa_err# }"
+        osa_err="${osa_err% }"
+        cap_text "$osa_err" 200
+        osa_err="$CAP_TEXT"
+        # Only a diagnostic that is not a known cancel/refusal is an error; an
+        # empty one stays the historical "cancelled or refused".
+        if [[ -n "$osa_err" ]]; then
+            case "$osa_err" in
+                *"User canceled"*|*"-128"*|*"-60007"*|*[Aa]uthori[sz]ation*) ;;
+                *) osa_denied=0 ;;
+            esac
+        fi
+    fi
+    [[ -z "$errf" ]] || rm -f -- "$errf" 2>/dev/null || true
     # `do shell script` hands back CR instead of LF: normalize before reading.
     out="${out//$'\r'/$'\n'}"
     if [[ "$rc" -eq 0 ]]; then
@@ -3096,6 +3116,11 @@ RESULTS
         if [[ "$rc" -ne 0 ]]; then
             # Window cancelled or refused: nothing ran for this change.
             if [[ "${ADMIN_Q_OP[i]}" = add ]]; then excl_track_path "$path" B; fi
+            if [[ "$osa_denied" -eq 0 ]]; then
+                record_error "$MSG_ADMIN_DIALOG_FAILED $path ($osa_err)"
+                trace_event ERROR "$path ($MSG_ADMIN_DIALOG_FAILED $osa_err)"
+                continue
+            fi
             record_blocked "$MSG_ADMIN_DIALOG_DENIED $path"
             trace_event BLOCKED "$path ($MSG_ADMIN_DIALOG_DENIED)"
             continue
