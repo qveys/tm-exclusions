@@ -648,6 +648,47 @@ assert_output_contains "/tmp/test" \
     "--list shows added rule" \
     bash "$TM_EXCLUSIONS" --list
 
+ADD_HOME="$(mktemp -d "$TEST_HOME/add.XXXXXX")"
+ADD_CONF="$ADD_HOME/.config/tm_exclusions/custom.conf"
+mkdir -p "$(dirname "$ADD_CONF")"
+ADD_TARGET='/tmp/cache [x]*?'
+printf '#@Caches\n#path|%s|Commented out\n' "$ADD_TARGET" > "$ADD_CONF"
+cp "$ADD_CONF" "$ADD_HOME/expected.conf"
+
+for add_type in path prune keep pattern; do
+    add_target="$ADD_TARGET"
+    if [[ "$add_type" = pattern ]]; then
+        add_target='cache [x]*?'
+    fi
+    assert_exit_code 0 "--add appends a distinct $add_type rule" \
+        env HOME="$ADD_HOME" bash "$TM_EXCLUSIONS" --add "$add_type" "$add_target" 'original | reason'
+    printf '%s|%s|original | reason\n' "$add_type" "$add_target" >> "$ADD_HOME/expected.conf"
+    assert_exit_code 0 "--add retains the comment and appends exactly one $add_type row" \
+        cmp -s "$ADD_HOME/expected.conf" "$ADD_CONF"
+
+    assert_success_output "$ADD_HOME/output" "duplicate --add $add_type succeeds" \
+        env HOME="$ADD_HOME" bash "$TM_EXCLUSIONS" --lang en --add "$add_type" "$add_target" 'different reason'
+    assert_file_contains "$ADD_HOME/output" 'Rule already present in custom config:' \
+        "duplicate --add $add_type reports the existing rule"
+    assert_exit_code 0 "duplicate --add $add_type preserves the config bytes" \
+        cmp -s "$ADD_HOME/expected.conf" "$ADD_CONF"
+done
+
+printf '#@Caches\npattern|cache abc|original | reason\npattern|cache [x]*?|original | reason' > "$ADD_CONF"
+cp "$ADD_CONF" "$ADD_HOME/expected.conf"
+assert_success_output "$ADD_HOME/output" "duplicate --add succeeds without a final newline" \
+    env HOME="$ADD_HOME" bash "$TM_EXCLUSIONS" --lang fr --add pattern 'cache [x]*?' 'different reason'
+assert_file_contains "$ADD_HOME/output" 'Règle déjà présente dans la configuration' \
+    "duplicate --add reports the existing rule in French"
+assert_exit_code 0 "duplicate --add preserves an unterminated config byte for byte" \
+    cmp -s "$ADD_HOME/expected.conf" "$ADD_CONF"
+
+assert_exit_code 0 "--add treats glob characters literally when appending a distinct rule" \
+    env HOME="$ADD_HOME" bash "$TM_EXCLUSIONS" --add pattern 'cache [ab]*?' 'distinct reason'
+printf '\npattern|cache [ab]*?|distinct reason\n' >> "$ADD_HOME/expected.conf"
+assert_exit_code 0 "--add preserves the old row and separates the distinct new row" \
+    cmp -s "$ADD_HOME/expected.conf" "$ADD_CONF"
+
 assert_exit_code 1 \
     "--add rejects an empty target" \
     bash "$TM_EXCLUSIONS" --add pattern "" "empty target"
