@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Documentation
+
+- **Exclusions, local snapshots and backup history** ([#239](https://github.com/qveys/tm-exclusions/issues/239)): the README and `docs/ARCHITECTURE.md` now state that an exclusion only affects future backups, that existing backup history and existing local APFS snapshots are left to Time Machine and macOS, and why the disk-size figures cannot predict space recovered on the Mac or on the backup destination, with a short example. Documentation only.
+
 ## v1.4.2
 
 ### Documentation

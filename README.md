@@ -118,6 +118,7 @@ of its own figure and the sum of its disjoint descendant figures. The three disk
 
 None of the three lines is shown by `--uninstall` or with `TM_EXCLUSIONS_SKIP_DU=1`. Interactive terminals only: `--quiet`, pipes and `NO_COLOR` runs print no banner (`--quiet` stdout keeps only the excluded-on-disk line — the new-this-run and blocked lines stay in the saved report — but it benefits from the size-formatting fix at unit boundaries, e.g. `1048575K` now prints `1.0G` instead of `1024.0M`;
 the figure is in the saved report and, for non-quiet plain runs, in the printed counters).
+These figures are sizes on the Mac, not recovered space: see [What an exclusion changes](#what-an-exclusion-changes-and-what-it-does-not).
 
 Try `bash tm_exclusions.sh --dry-run --lang fr` in your terminal.
 Pipes, redirected output, `TERM=dumb` and `NO_COLOR=1` use the same compact
@@ -129,6 +130,30 @@ prune decision and missing path, regardless of verbosity. Prune decisions use
 category. The report and console count them as **Prune zones:** separately from
 **Skipped:**; pruning does not create a Time Machine exclusion. Saved reports and
 debug logs always remain plain text. No extra dependencies are required.
+
+### What an exclusion changes (and what it does not)
+
+The disk-size lines above report how large the paths are on the Mac. They do not
+report space you have recovered, on the Mac or on the backup destination.
+
+- **Future backups:** once a path is excluded, Time Machine leaves it out of later backups.
+- **Existing backup history:** copies already stored on the backup destination stay there.
+  Time Machine manages that history and its retention; excluding a path does not purge it.
+- **Existing local APFS snapshots:** a snapshot already taken on the Mac is not rewritten.
+  It can keep holding the blocks of files it captured, until Time Machine and macOS
+  thin or delete it. `tm-exclusions` only marks paths (`tmutil addexclusion`) and
+  never creates, inspects or deletes snapshots or backups.
+- **Files on the Mac:** excluding a path deletes nothing, so the Mac's free space does not
+  change by itself.
+
+For example, a project's `node_modules` of 8 GB is listed under **New this run** and
+excluded. The next backup omits it, but older backups still hold it. If you then delete
+the folder to reclaim space, a local snapshot taken before the exclusion can still
+retain those 8 GB, and the Mac's free space barely moves until that snapshot is
+thinned or removed. The same 8 GB figure is therefore neither the space freed
+on the Mac nor the space saved on the backup destination.
+
+See "Exclusions, local snapshots and backup history" in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## 🖥️ Two-pane tmux interface (`--tmux`)
 
