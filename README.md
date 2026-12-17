@@ -46,7 +46,7 @@ archives and agent sessions require an explicit choice because they can hold uni
 - **Human-readable reports** after each run (host/user/version, `du` summary; the installed apps / Homebrew / PATH inventory is opt-in with `--inventory`)
 - Reports group actions by rule and distinguish missing and privilege-blocked paths.
 
-Optional environment variables (see **`docs/ARCHITECTURE.md`**): `TM_EXCLUSIONS_REPORT`, `TM_EXCLUSIONS_REPORT_DESKTOP`, `TM_EXCLUSIONS_SKIP_INVENTORY`, `TM_EXCLUSIONS_DEBUG_FIFO`.
+Optional environment variables (see **`docs/ARCHITECTURE.md`**): `TM_EXCLUSIONS_PRIV_ROUTE`, `TM_EXCLUSIONS_REPORT`, `TM_EXCLUSIONS_REPORT_DESKTOP`, `TM_EXCLUSIONS_SKIP_INVENTORY`, `TM_EXCLUSIONS_DEBUG_FIFO`.
 
 Preview the selected exclusions with `tm-exclusions --dry-run` before applying them.
 
@@ -116,7 +116,7 @@ of its own figure and the sum of its disjoint descendant figures. The three disk
 - **New this run**: the paths this run newly excludes (the figure formerly labelled "Space excluded"). With `--dry-run` it reads "Space that would be excluded (simulated)", with `--report-only` "Space needing exclusion".
 - **Under blocked or failed rules (upper bound)**: the paths whose exclusion was blocked (privileges) or failed. They are **not** excluded, so they are kept apart from the total above. It is an upper bound: a blocked rule can cover children that are already excluded (for example `CoreSimulator`), whose size is then counted here too. The line only appears when such a path was met. A path whose Time Machine status could not be read is not measured.
 
-None of the three lines is shown by `--uninstall` or with `TM_EXCLUSIONS_SKIP_DU=1`. Interactive terminals only: `--quiet`, pipes and `NO_COLOR` runs print no banner (`--quiet` stdout keeps only the excluded-on-disk line — the new-this-run and blocked lines stay in the saved report — but it benefits from the size-formatting fix at unit boundaries, e.g. `1048575K` now prints `1.0G` instead of `1024.0M`;
+None of the three lines is shown by `--uninstall` or with either `--no-size` or `TM_EXCLUSIONS_SKIP_DU=1`. Interactive terminals only: `--quiet`, pipes and `NO_COLOR` runs print no banner (`--quiet` stdout keeps only the excluded-on-disk line — the new-this-run and blocked lines stay in the saved report — but it benefits from the size-formatting fix at unit boundaries, e.g. `1048575K` now prints `1.0G` instead of `1024.0M`;
 the figure is in the saved report and, for non-quiet plain runs, in the printed counters).
 
 Try `bash tm_exclusions.sh --dry-run --lang fr` in your terminal.
@@ -229,6 +229,7 @@ brew install --formula ./Formula/tm-exclusions.rb
 tm-exclusions --dry-run      # 👀 Preview (no changes)
 tm-exclusions                # 🛡️ Apply all exclusions
 tm-exclusions --report-only  # 📊 Generate report only
+tm-exclusions --report-only --no-size  # Quick audit without disk size measurements
 tm-exclusions --lang en      # 🇬🇧 Force English
 ```
 
@@ -246,15 +247,23 @@ Config files are loaded, merged, then applied via a dual `tmutil` strategy (attr
 | Category | Examples |
 |---|---|
 | 🍎 **Applications** | Opt-in: `/Applications`, `$HOME/Applications` |
-| 📗 **Node.js / JavaScript** | npm/yarn/pnpm caches (incl. `~/Library/pnpm/store`), Bun package cache, nvm per-version `lib`/`bin` (not `etc/npmrc`), Puppeteer downloads; opt-in whole `.bun` and `.nvm` roots;  dynamic `node_modules`, `.next`, `.turbo`, `.parcel-cache`, `.output` (only with the Nitro `nitro.json` marker) |
+| 📗 **Node.js / JavaScript** | npm/yarn/pnpm caches (incl. `~/Library/pnpm/store`), Bun package cache, nvm per-version `lib`/`bin` (not `etc/npmrc`), Puppeteer downloads; opt-in whole `.bun` and `.nvm` roots; dynamic `node_modules`, `bower_components`, `.next`, `.turbo`, `.parcel-cache`, `.output` (only with the Nitro `nitro.json` marker) |
 | 🐍 **Python** | pip/pipx/uv caches, uv Python builds and tools, Python environments; opt-in mixed uv/conda roots; dynamic `.venv`, `venv` (real environments only), `__pycache__`, `.pytest_cache`, `.ruff_cache` |
 | 🐳 **Docker** | Opt-in Docker Desktop data (may contain databases and persistent volumes) |
 | 🍺 **Homebrew** | `Cellar` and `Caskroom` under `/opt/homebrew` and `/usr/local`, and discovered `brew --cache`; the whole `/opt/homebrew` is opt-in (includes `etc` and `var`) |
 | 🦀 **Rust / Cargo** | Cargo registry/git, rustup toolchains; dynamic `target` |
 | ☕ **Java / JVM** | Maven, Gradle, Ivy and Coursier caches; opt-in SBT root; dynamic `.gradle` (project caches only, never `~/.gradle`) |
+| 📦 **.NET / NuGet** | Global-packages cache at `~/.nuget/packages` |
 | 🤖 **Android** | Android SDK, tooling cache; emulator images (`~/.android/avd`) are opt-in |
 | 🐹 **Go** | Go module cache, build cache |
 | 💎 **Ruby / iOS** | rbenv; opt-in mixed RVM/gems/CocoaPods roots; dynamic `Pods` (next to a `Podfile` or `Podfile.lock`) |
+| 💧 **Elixir** | Mix `_build` next to `mix.exs`; `deps` next to both `mix.exs` and `mix.lock` |
+| 🧮 **Haskell** | Stack `.stack-work` and Cabal `dist-newstyle` |
+| ⚙️ **C/C++** | CMake `CMakeFiles` next to `CMakeCache.txt` |
+| 🎯 **Dart / Flutter** | `.dart_tool` next to `pubspec.yaml` and containing `package_config.json`. Regenerate with `dart pub get` or `flutter pub get`. |
+| ⚡ **Zig** | `.zig-cache` and `zig-out` next to `build.zig` |
+| 🌳 **Elm** | `elm-stuff` next to `elm.json` |
+| 🎮 **Godot** | Godot 4 `.godot` next to `project.godot` |
 | 🔨 **Xcode / Apple Dev Tools** | DerivedData, DeviceSupport, CoreSimulator Caches/Temp/Volumes; Archives and Devices are opt-in |
 | 🗄️ **macOS Caches** | `~/Library/Caches`, `/private/var/folders`; Logs are opt-in |
 | 🛠️ **Dev Tools** | IDE caches (JetBrains, VS Code), Terraform and kubectl caches; mixed Pulumi/Helm roots are opt-in |
@@ -295,6 +304,7 @@ Other:
   --trace          Trace every visited directory and action (debug log / --tmux pane)
   --desktop-report Write a report copy to ~/Desktop (default: off; avoids clutter on cron/launchd runs)
   --inventory      Add the installed apps, Homebrew and PATH tools inventory to the report (default: off)
+  --no-size        Skip disk size measurements for exclusion paths
   --lang <fr|en>, --lang=<fr|en>  Force language
   --tmux           Two-pane tmux interface (progress/status + debug log stream; requires tmux)
   --version        Show version
@@ -356,7 +366,10 @@ path|~/MyLargeDataset|Large dataset not needed in backup
 ```
 
 `--add` writes each rule on its own line in the last section, even when the file
-ends with an unterminated rule or comment.
+ends with an unterminated rule or comment. If an active rule in `custom.conf`
+has the same type and literal target, `--add` reports that it is already present
+and succeeds without changing the file. Use `--edit` to change the existing
+reason or category.
 
 ### Protect data and choose broader exclusions
 
@@ -433,6 +446,24 @@ Report details include the source config file and line, matching rule and reason
 For discovery, the origin is indicated instead. Disk totals omit nested paths already
 covered by a parent; they remain approximate disk usage, not guaranteed backup savings
 (hard links, APFS clones and partial `du` totals can affect estimates).
+
+### Overlapping scheduled and manual runs
+
+Apply and `--uninstall` share a lock at
+`~/.config/tm_exclusions/mutation.lock` for the account running the command,
+regardless of the rules or report path. A second mutation run exits with status
+1 and a diagnostic on stderr (including with `--quiet`), before reading exclusion
+status or writing a report. Retry after the first run finishes. `--dry-run` and
+`--report-only` can still run concurrently. Give them a separate report path if
+you want to keep the mutation run's report.
+
+The lock is released on exit and on handled interrupts (INT, TERM, HUP). After
+a crash or SIGKILL, pause scheduled runs and hold off on manual runs during
+recovery. Read `mutation.lock/pid`, if present. Verify that the recorded process
+is no longer an active `tm-exclusions` run and that no `tm-exclusions` or `tmutil` process from
+the interrupted run is still running. Once confirmed, remove the `pid` file
+and then remove the empty `mutation.lock` directory with `rmdir`. Retry the
+command and resume the schedule.
 
 ### Report destination preference
 
@@ -579,7 +610,7 @@ launchctl load ~/Library/LaunchAgents/com.tm-exclusions.weekly.plist
 |---|---|
 | 🍎 macOS | Any version with Time Machine |
 | 🐚 Bash | 3.2+ (macOS stock) |
-| 🔑 sudo | Optional — only for system paths the user cannot write |
+| 🔑 sudo or an administrator account | Optional — only for system paths the user cannot write |
 
 ---
 
@@ -593,7 +624,7 @@ launchctl load ~/Library/LaunchAgents/com.tm-exclusions.weekly.plist
 | `TM_EXCLUSIONS_REPORT_DESKTOP=1` | Also write a report copy to `~/Desktop` (opt-in; equivalent to `--desktop-report`; overrides `setting\|desktop_report`) |
 | `TM_EXCLUSIONS_SKIP_INVENTORY=1` | Skip the inventory block (installed apps with sizes, Homebrew, PATH and its CLI tools survey) even when `--inventory` or `setting\|inventory\|true` asks for it. The inventory is off by default |
 | `TM_EXCLUSIONS_SYSTEM_PATHS` | Colon-separated PATH directories treated as system (count only) in the PATH tools survey; default `/bin:/sbin:/usr/bin:/usr/sbin` |
-| `TM_EXCLUSIONS_SKIP_DU=1` | Skip the per-path `du` size column and the disk-usage section in the report |
+| `TM_EXCLUSIONS_SKIP_DU=1` | Equivalent to `--no-size`: skip per-path `du` measurements, the size column, and aggregate disk usage for exclusion paths |
 | `TM_EXCLUSIONS_DEBUG_FIFO` | Mirror `log_info` output to FD 5 |
 | `TM_EXCLUSIONS_TMUX_BIN` | Use this exact `tmux` binary for `--tmux` (escape hatch for unusual installs and tests; a missing/non-executable path forces the fallback) |
 | `TM_EXCLUSIONS_TMUX_NO_HOLD=1` | Close the `--tmux` panes immediately at the end instead of waiting for a keypress |
@@ -605,13 +636,15 @@ launchctl load ~/Library/LaunchAgents/com.tm-exclusions.weekly.plist
 - Paths outside `$HOME` that the user can write (for example `/opt/homebrew/Cellar` and `/opt/homebrew/Caskroom`) are excluded like user paths, with `tmutil addexclusion` and no sudo. Only paths the user cannot write (for example `/private/var/folders`) need `sudo tmutil addexclusion -p`. If the attribute cannot be set on such a path (ACL, SIP), the run falls back to `sudo tmutil addexclusion -p`, privilege-blocked without sudo. `--uninstall` follows the same rule, and still removes a fixed-path exclusion that an older version set with sudo on a now user-writable path (with sudo; privilege-blocked without it). On writable paths, an excluded parent does not trigger the sudo fallback. If a writable child has its own fixed-path exclusion and its rule comes before the excluded parent, run `--uninstall` again after the parent exclusion is removed. An unreadable status after a privileged removal reports an error.
 - When an item remains excluded through its parent after a successful privileged removal, `--uninstall` reports `ERROR` if `xattr` cannot read the item.
 - Status checks, including dry-run and report-only, read system paths with unprivileged `tmutil isexcluded`. When stdin is a terminal at startup, the first privileged change prompts for the sudo password once; a background keepalive then keeps the credentials for the rest of the run. If that prompt fails, the remaining privileged changes are privilege-blocked without a new prompt. In non-interactive runs (cron, launchd, CI, stdin redirected) without cached/passwordless sudo (`sudo -n`), each required system-path change is recorded as a privilege-blocked entry in the report and counted under `Blocked (privileges)` (separately from `Errors`), so the run exits non-zero (see [Results and exit codes](#results-and-exit-codes)); no prompt is shown. Privileged exclusions such as `/private/var/folders` use `sudo tmutil addexclusion -p` when credentials are available.
-- In `--dry-run` and `--uninstall --dry-run`, paths whose changes require unavailable sudo are reported as `BLOCKED`. When sudo is usable (cached credentials, or a terminal on which the real run would prompt), the verbose terminal output and report append `(sudo)` to the planned change. The dry run never prompts for sudo: it only calls `sudo -n`.
+- **Not a sudoer?** When the logged-in user cannot use sudo (not in the `admin` group, no passwordless sudo), the run is interactive and a graphical session exists, privileged changes are queued and applied in a single macOS authorization window (`osascript` with `do shell script … with administrator privileges`). Type the name and password of an administrator account of the machine in that window. No sudoers rule, stored secret or lasting privilege is involved, and paths are passed as arguments, never interpolated into a shell string. Cancelling the window, or a refused password, records every queued change as `Blocked (privileges)` (not as an error). Sudoers and non-interactive runs (cron, launchd, SSH, CI) behave exactly as before. Force the route with `TM_EXCLUSIONS_PRIV_ROUTE=auto|sudo|admin-dialog|none` (default `auto`; `none` never prompts and only uses cached or passwordless sudo). `TM_EXCLUSIONS_PRIV_ROUTE=sudo` covers a named sudoer who is not in the `admin` group; forcing `admin-dialog` skips the terminal and graphical-session checks.
+- In `--dry-run` and `--uninstall --dry-run`, paths whose changes require unavailable sudo are reported as `BLOCKED`. When sudo is usable (cached credentials, or a terminal on which the real run would prompt), the verbose terminal output and report append `(sudo)` to the planned change. The dry run never prompts for sudo: it only calls `sudo -n`. With the administrator window route, the suffix is `(admin)` and the dry run never opens the window.
 - Report disk-usage uses `du -sk` and ignores permission-denied children, so partially-readable trees like `/private/var/folders` cannot abort a run under `set -euo pipefail`.
 - Verbose runs show a right-aligned, human-readable size (e.g. `1.0G`) next to each processed path; missing or unreadable paths show `-` without failing, and the summary/report gain the per-status size lines (`Excluded on disk (total):`, `New this run:`, `Under blocked or failed rules (upper bound):`). Each path is measured once (`du -sk`) and the report reuses that measurement, so trees are never walked twice. `--quiet` adds no per-path lines; `TM_EXCLUSIONS_SKIP_DU=1` disables the size column as well.
 - Reports include a rule summary, separate missing-path and privilege-blocked counts.
 - `--uninstall` removes exclusions matching current configured static rules, dynamic matches, and discovered extra paths. It also drops retired catalog paths that are still excluded (today: the former `$HOME/Library/Developer/CoreSimulator` parent, and `$HOME/.gradle`, which the `.gradle` pattern used to match as a whole).
 - Apply and `--dry-run` drop those same retired exclusions when `tmutil` still has them, then add the granular rules (CoreSimulator subdirs, `~/.gradle/caches` and `~/.gradle/wrapper`); `--dry-run` only reports the removal. A retired path you still exclude with your own `path` rule is not migrated (`--uninstall` still removes it, like any static rule), and a `keep` rule below a retired path never blocks its removal. Manual equivalent: `tmutil removeexclusion "$HOME/Library/Developer/CoreSimulator"` and `tmutil removeexclusion "$HOME/.gradle"`.
 - Dynamic scan depth is intentionally capped to `find -maxdepth 6`.
+- Project patterns with markers in the catalog table require regular files at the listed locations. For CMake, only the `CMakeFiles` directory is selected. Its neighbouring `CMakeCache.txt` and other contents of the build tree remain eligible for backup. A source `CMakeLists.txt` alone leaves `CMakeFiles` eligible for backup.
 - Apply, dry-run, and report-only show discovered pattern matches inside real `.app` bundles as `SKIP`. The guard matches the `.app` suffix and the `Contents` directory name without regard to case and checks for `Info.plist` inside that directory. A `keep` rule can let the scan discover both a parent match and nested matches, so each appears in the report. An Electron build inside a repository (for example `dist/mac/My.app/Contents/Resources/node_modules`) also qualifies as a bundle when the scan reaches it: the dynamic scan stops at `-maxdepth 6`, so in a deep checkout (depth 8 under `$HOME` for a checkout at `~/Git/proj`) that path is never discovered and no `SKIP` appears. The guard protects bundle contents for both build output and installed apps. Use an explicit `path|` rule to exclude build output; static rules work at any depth. Uninstall still finds bundle matches to remove exclusions added by earlier versions.
 - Dynamic scanning preserves tabs in paths and skips paths containing newlines.
 - Default stdout shows grouped results and counters. `--verbose` adds per-path status lines; in plain output it also prints the full report. `--quiet` continues to print the full report without status lines and takes precedence over `--verbose`. The full report is always saved.

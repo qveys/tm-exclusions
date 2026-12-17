@@ -13,18 +13,38 @@ main()
   ├── parse_args() and validate mode and force combinations
   ├── Handle config commands (--init, --add, --list, --edit, --help, --version)
   ├── tmux_launch()               ← optional --tmux (interactive TTY only; exits with the inner run's status)
+  ├── acquire_mutation_lock()     ← apply and uninstall, except --dry-run
   ├── check_environment()
   ├── load_config()
   │   ├── parse_config_file(default.conf)
   │   ├── parse_config_file(custom.conf)  [merged]
   │   └── parse_config_file($TM_EXCLUSIONS_EXTRA_CONF)  [optional, append]
   ├── collect_post_scan_paths()  ← brew --cache + opt-in VM/disk images (deduped list)
+  ├── migrate_retired_exclusions() ← remove retired exclusions (preview in --dry-run)
   ├── check_keeps()              ← flag existing exclusions on protected paths
   ├── apply_static_paths()       ← process 'path' entries
   ├── scan_dynamic_patterns()    ← process 'pattern' entries with find
   ├── apply_extra_paths()        ← apply paths from collect_post_scan_paths()
   └── generate_report()
 ```
+
+## Mutation Lock
+
+Apply and uninstall acquire the same private directory under
+`~/.config/tm_exclusions` using atomic `mkdir`. The path is independent of
+catalog and report overrides. The inner tmux process acquires the lock after
+the handoff. The lock spans status reads, retired-rule migration, all mutations,
+and report generation. A contending mutation run returns 1 with a localized
+stderr diagnostic before making any status reads or writing a report.
+Read-only invocations bypass acquisition and can write reports independently.
+
+The directory holds the owner's PID. INT, TERM and HUP are deferred during
+acquisition until ownership is registered. The existing signal and exit
+cleanup removes the owner's PID file and directory. A missing, invalid or
+unreachable PID still blocks acquisition. The PID can be reused, and an
+in-flight `tmutil` can outlive a killed CLI. For a stale lock, follow the
+[manual recovery steps](../README.md#overlapping-scheduled-and-manual-runs)
+with scheduled runs paused.
 
 ## Config Merge Order
 
@@ -91,9 +111,11 @@ Paths containing newlines are pruned before discovery output reaches the line-ba
 
 - **Layer 1** prints each zone root once before pruning it; the scan reports one `PRUNE  <path> (scan skipped, not an exclusion)` entry per zone root (and the `Prune zones:` counter counts zones). Before #13 it reported one entry per nested match, which the traversal no longer visits. The zone is still never excluded from Time Machine.
 - **Layer 2** reuses the kept-file seed of the prefix-prune (#23): a static path seeded there already covers all of its descendants, so descending adds nothing. Static paths protected by (or protecting) a `keep` are not seeded and not pruned.
-- **Layer 3** applies to patterns without their own match guard. Every descendant of a skipped bundle match is also inside the bundle, so pruning below that match is safe. Guarded patterns (`target`, `worktrees`, `site-packages`, `.gradle`, `venv`, `virtualenv`, `Pods`, `.output`, listed in `pattern_is_guarded()`; a test keeps both lists in sync) may be dropped after discovery while leaving eligible descendants, so their subtrees keep being traversed. With any `keep` rule configured the layer is off: a `keep` decides per match whether a directory is excluded, so nothing can be assumed covered.
+- **Layer 3** applies to patterns without their own match guard. Every descendant of a skipped bundle match is also inside the bundle, so pruning below that match is safe. Patterns listed in `pattern_is_guarded()` may be dropped after discovery while leaving eligible descendants, so their subtrees keep being traversed. A test keeps that list in sync with `pattern_match_allowed()`. With any `keep` rule configured the layer is off: a `keep` decides per match whether a directory is excluded, so nothing can be assumed covered.
 - `--uninstall` bypasses the kept-prefix filter on purpose (every nested exclusion added by older versions must be removed individually), so only layer 1 applies there.
 - Only existing, shallow-enough (depth ≤ 6) directories that are not symbolic links become `-path` clauses; glob metacharacters in zone names are escaped. Anything else is simply handled by the post-filters.
+
+Elixir, CMake, Dart/Flutter, Zig, Elm, and Godot guards check for the regular marker files listed in the built-in catalog table in the [README](../README.md). CMake checks the candidate's immediate parent for `CMakeCache.txt` and selects only `CMakeFiles`. Dart and Flutter check the parent for `pubspec.yaml` and the candidate `.dart_tool` directory for `package_config.json`. Traversal continues below a rejected `.dart_tool`, where other pattern rules can still match. Uninstall can remove an exclusion from these directories after their project markers disappear.
 
 `TM_EXCLUSIONS_NO_SCAN_PRUNE=1` disables all three layers (old full traversal, per-match prune entries). It exists to measure and to roll back.
 
@@ -152,6 +174,15 @@ After a successful `sudo tmutil removeexclusion -p`, `tm_verify_fixed_removal()`
 All `tmutil` interaction goes through wrapper functions (`tm_is_excluded`, `tm_add_exclusion`, `tm_remove_exclusion`). On non-macOS systems or when `tmutil` is absent, these functions simulate behavior (always report "not excluded," no-op on add/remove). This allows the tool to run its scan and config logic anywhere for testing.
 
 Status reads are batched: before each decision pass (static rules, discovered matches, extra paths), `status_prefetch_file` reads every candidate path with `TM_EXCLUSIONS_STATUS_JOBS` (default 4) concurrent `tmutil isexcluded` processes and records the answers in `STATUS_CACHE`. `tm_is_excluded` then reads that table instead of paying one XPC round trip per path (0.07-0.15 s each, around a thousand paths per run). Writes stay sequential and in order, and the cache is dropped after each pass so the verification and migration phases read the real status.
+
+### Administrator authorization window (`admin-dialog` route)
+
+`priv_route()` runs once in `main()` (after `check_environment`) and sets `PRIV_ROUTE`, from `TM_EXCLUSIONS_PRIV_ROUTE=auto|sudo|admin-dialog|none` (default `auto`):
+
+- `auto` picks `admin-dialog` only when `tmutil` exists, `INTERACTIVE_TTY=1`, `osascript` exists, `sudo -n true` fails, the user is not a member of the `admin` group (`dseditgroup -o checkmember`) and the session is graphical (`launchctl managername` is `Aqua`). Otherwise it keeps `sudo`: sudoers and non-interactive runs are unchanged.
+- `sudo` and `admin-dialog` force a route. `sudo` handles a named sudoer outside the `admin` group; forcing `admin-dialog` ignores the TTY and Aqua guards. `none` never prompts: `sudo_usable()` only accepts `sudo -n`.
+
+With `admin-dialog`, `sudo_usable()` is true (no check before the window), no keepalive starts, and `tm_add_exclusion()` / `tm_remove_exclusion()` do not call `sudo`: they queue the change (`admin_queue_push`, parallel `ADMIN_Q_*` arrays, no associative array for Bash 3.2) and return `4`. `process_path()` completes the entry with its display path, size state and rule category/context (`admin_queue_complete`) and defers the counters and report line. `admin_dialog_flush()` runs after `apply_extra_paths` and before `generate_report`: one `osascript -` call whose AppleScript (`on run argv`) (`admin_dialog_script`) builds `/usr/bin/tmutil addexclusion|removeexclusion -p <quoted form of path> 2>&1` followed by an `@@rc:<token>:<index>:<status>` marker (the token is random per run and passed in argv, so tmutil output cannot forge a status) for each item and runs them in one `do shell script … with administrator privileges`. `do shell script` runs `without altering line endings` so the output already uses LF, and the Bash CR-to-LF conversion is an extra safeguard; only markers with the run token and the expected index count as statuses. Identical (op, target) pairs are queued once. The flush reads the markers in order, then uses the same accounting as the sudo route (`TOTAL_EXCLUDED`, `ADD`/`REMOVE` report lines, `tm_verify_fixed_removal()` for removals). A cancelled (-128) or refused window makes every queued change `Blocked` via `record_blocked`; `Errors` is unchanged. A non-zero `tmutil` status is an `ERROR` with its message. In `--dry-run` the suffix is `(admin)` (`MSG_DRY_RUN_ADMIN`) and nothing opens. Tests: `tests/test_admin_dialog.sh` (stubbed `osascript`).
 
 A background **sudo credential refresh** loop may start when a privileged path (outside `$HOME` and not user-writable) is processed, mirroring long interactive runs.
 

@@ -648,6 +648,47 @@ assert_output_contains "/tmp/test" \
     "--list shows added rule" \
     bash "$TM_EXCLUSIONS" --list
 
+ADD_HOME="$(mktemp -d "$TEST_HOME/add.XXXXXX")"
+ADD_CONF="$ADD_HOME/.config/tm_exclusions/custom.conf"
+mkdir -p "$(dirname "$ADD_CONF")"
+ADD_TARGET='/tmp/cache [x]*?'
+printf '#@Caches\n#path|%s|Commented out\n' "$ADD_TARGET" > "$ADD_CONF"
+cp "$ADD_CONF" "$ADD_HOME/expected.conf"
+
+for add_type in path prune keep pattern; do
+    add_target="$ADD_TARGET"
+    if [[ "$add_type" = pattern ]]; then
+        add_target='cache [x]*?'
+    fi
+    assert_exit_code 0 "--add appends a distinct $add_type rule" \
+        env HOME="$ADD_HOME" bash "$TM_EXCLUSIONS" --add "$add_type" "$add_target" 'original | reason'
+    printf '%s|%s|original | reason\n' "$add_type" "$add_target" >> "$ADD_HOME/expected.conf"
+    assert_exit_code 0 "--add retains the comment and appends exactly one $add_type row" \
+        cmp -s "$ADD_HOME/expected.conf" "$ADD_CONF"
+
+    assert_success_output "$ADD_HOME/output" "duplicate --add $add_type succeeds" \
+        env HOME="$ADD_HOME" bash "$TM_EXCLUSIONS" --lang en --add "$add_type" "$add_target" 'different reason'
+    assert_file_contains "$ADD_HOME/output" 'Rule already present in custom config:' \
+        "duplicate --add $add_type reports the existing rule"
+    assert_exit_code 0 "duplicate --add $add_type preserves the config bytes" \
+        cmp -s "$ADD_HOME/expected.conf" "$ADD_CONF"
+done
+
+printf '#@Caches\npattern|cache abc|original | reason\npattern|cache [x]*?|original | reason' > "$ADD_CONF"
+cp "$ADD_CONF" "$ADD_HOME/expected.conf"
+assert_success_output "$ADD_HOME/output" "duplicate --add succeeds without a final newline" \
+    env HOME="$ADD_HOME" bash "$TM_EXCLUSIONS" --lang fr --add pattern 'cache [x]*?' 'different reason'
+assert_file_contains "$ADD_HOME/output" 'Règle déjà présente dans la configuration' \
+    "duplicate --add reports the existing rule in French"
+assert_exit_code 0 "duplicate --add preserves an unterminated config byte for byte" \
+    cmp -s "$ADD_HOME/expected.conf" "$ADD_CONF"
+
+assert_exit_code 0 "--add treats glob characters literally when appending a distinct rule" \
+    env HOME="$ADD_HOME" bash "$TM_EXCLUSIONS" --add pattern 'cache [ab]*?' 'distinct reason'
+printf '\npattern|cache [ab]*?|distinct reason\n' >> "$ADD_HOME/expected.conf"
+assert_exit_code 0 "--add preserves the old row and separates the distinct new row" \
+    cmp -s "$ADD_HOME/expected.conf" "$ADD_CONF"
+
 assert_exit_code 1 \
     "--add rejects an empty target" \
     bash "$TM_EXCLUSIONS" --add pattern "" "empty target"
@@ -851,7 +892,7 @@ fi
 
 # Distinct #@ category labels == EXPECTED_CATEGORY_COUNT. Single source of the
 # number; scripts/add-category.sh bumps this exact line when it adds a category.
-EXPECTED_CATEGORY_COUNT=18 # add-category: expected category count
+EXPECTED_CATEGORY_COUNT=26 # add-category: expected category count
 LABEL_COUNT=$({ grep -E '^#@' "${CONF}" || true; } | sort -u | wc -l | tr -d ' ')
 TESTS_RUN=$((TESTS_RUN + 1))
 if [[ "${LABEL_COUNT}" -eq "${EXPECTED_CATEGORY_COUNT}" ]]; then
@@ -1392,6 +1433,77 @@ assert_file_contains "${SZ_SD_OUT}" \
 assert_file_lacks_regex "${SZ_SD_OUT}" \
     'exclusion: +([0-9.]+[KMGT]?|-)  ' \
     "SKIP_DU=1 shows no size column (#45)"
+
+# Keep the audit fixture stable between runs by using only the two readable caches.
+cat > "${SZ_CONF}" << EOF
+path|${SZ_HOME}/caches/big|big cache
+path|${SZ_HOME}/caches/small|small cache
+EOF
+cat > "${SZ_BIN}/uname" <<'STUB'
+#!/bin/sh
+echo Darwin
+STUB
+cat > "${SZ_BIN}/tmutil" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/audit-tmutil"
+case "$1" in
+    isexcluded)
+        shift
+        for path do
+            case "$path" in
+                */small) printf '[Excluded] %s\n' "$path" ;;
+                *) printf '[Included] %s\n' "$path" ;;
+            esac
+        done
+        ;;
+    *) exit 1 ;;
+esac
+STUB
+chmod +x "${SZ_BIN}/uname" "${SZ_BIN}/tmutil"
+
+for audit_mode in --dry-run --report-only; do
+    for sizing in default env flag; do
+        audit_env=()
+        audit_args=()
+        case "$sizing" in
+            env) audit_env=(TM_EXCLUSIONS_SKIP_DU=1) ;;
+            flag) audit_args=(--no-size) ;;
+        esac
+        : > "${SZ_CALLS}"
+        : > "${SZ_HOME}/audit-tmutil"
+        assert_success_output "${SZ_HOME}/audit-${sizing}.stdout" "$audit_mode ($sizing) succeeds" \
+            "${SZ_ENV[@]}" ${audit_env[@]+"${audit_env[@]}"} TM_EXCLUSIONS_REPORT="${SZ_HOME}/audit-${sizing}.report" \
+            bash "$TM_EXCLUSIONS" --lang en --verbose "$audit_mode" ${audit_args[@]+"${audit_args[@]}"}
+        assert_file_contains "${SZ_HOME}/audit-tmutil" 'isexcluded ' "$audit_mode ($sizing) checks Time Machine status"
+        assert_file_lacks_regex "${SZ_HOME}/audit-tmutil" '^(add|remove)exclusion ' \
+            "$audit_mode ($sizing) issues no exclusion mutations"
+        case "$sizing" in
+            default)
+                assert_true "$audit_mode measures paths by default" test -s "${SZ_CALLS}"
+                assert_file_contains "${SZ_HOME}/audit-default.report" 'Excluded on disk (total): 42K' \
+                    "$audit_mode reports the measured excluded size by default"
+                ;;
+            *) assert_true "$audit_mode ($sizing) never calls du" test ! -s "${SZ_CALLS}" ;;
+        esac
+        grep -E '^(Paths checked:|Would exclude:|Paths not yet excluded|Already excluded:)' \
+            "${SZ_HOME}/audit-${sizing}.report" > "${SZ_HOME}/audit-${sizing}.decisions"
+    done
+    assert_true "$audit_mode --no-size preserves exclusion decisions" \
+        cmp -s "${SZ_HOME}/audit-default.decisions" "${SZ_HOME}/audit-flag.decisions"
+    for output in stdout report; do
+        # Report timestamps and output filenames can legitimately differ between runs.
+        for sizing in env flag; do
+            sed -e '/^Date: /d' -e '/Report saved to:/d' "${SZ_HOME}/audit-${sizing}.${output}" \
+                > "${SZ_HOME}/audit-${sizing}.normalized"
+        done
+        assert_true "$audit_mode --no-size matches the environment opt-out in $output" \
+            cmp -s "${SZ_HOME}/audit-env.normalized" "${SZ_HOME}/audit-flag.normalized"
+    done
+done
+for audit_lang in en fr; do
+    assert_output_contains '--no-size' "$audit_lang help lists --no-size" \
+        bash "$TM_EXCLUSIONS" --lang "$audit_lang" --help
+done
 
 # Unit check (#77 review): du_total_kb is the single source of the cumulative
 # total — a path deleted after its measurement must be skipped, exactly like
