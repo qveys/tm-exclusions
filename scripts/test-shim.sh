@@ -39,8 +39,13 @@ case "$(uname -s)" in
 esac
 [[ "$mode" == "700" ]] || fail "refusing shim dir $dir: mode is $mode, want 700"
 
-# (Re)point the symlink; -n keeps a hostile symlink from being followed.
-ln -sfn "$TEST_BASH" "$dir/bash" || fail "cannot link $dir/bash"
+# Stage the link on the same filesystem so mv can replace it atomically.
+staging="$(mktemp -d "$dir/.bash.XXXXXXXX")" || fail "cannot stage link in $dir"
+trap 'rm -rf -- "$staging"' EXIT
+ln -s -- "$TEST_BASH" "$staging/bash" || fail "cannot stage link for $dir/bash"
+# Use the parent as the destination so mv replaces bash even if it is a
+# symlink to a directory. The staged link's basename supplies the final name.
+mv -f -- "$staging/bash" "$dir/" || fail "cannot replace $dir/bash"
 [[ -x "$dir/bash" ]] || fail "shim $dir/bash is not executable"
 
 printf '%s\n' "$dir"
