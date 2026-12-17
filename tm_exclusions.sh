@@ -95,6 +95,7 @@ SUDO_PROMPT_FAILED=0
 # holds every temporary file (see ensure_tmp_dir)
 TMP_FILES=""
 TMP_DIR=""
+MUTATION_LOCK_DIR=""
 # When 1, log_info also appends to FD 5 (opened from TM_EXCLUSIONS_DEBUG_FIFO,
 # a FIFO or, in --tmux mode, the run's debug log file)
 DEBUG_LOG_FD=0
@@ -1339,21 +1340,95 @@ $f"
     fi
 }
 
+# Defer handled signals while a filesystem resource is being created and
+# registered for cleanup. The caller saves its trap definitions first.
+PENDING_CLEANUP_SIGNAL=""
+defer_cleanup_signals() {
+    PENDING_CLEANUP_SIGNAL=""
+    trap 'PENDING_CLEANUP_SIGNAL="${PENDING_CLEANUP_SIGNAL:-INT}"' INT
+    trap 'PENDING_CLEANUP_SIGNAL="${PENDING_CLEANUP_SIGNAL:-TERM}"' TERM
+    trap 'PENDING_CLEANUP_SIGNAL="${PENDING_CLEANUP_SIGNAL:-HUP}"' HUP
+}
+
+restore_cleanup_signals() {
+    local sig
+    if [[ -n "$1" ]]; then eval "$1"; else trap - INT; fi
+    if [[ -n "$2" ]]; then eval "$2"; else trap - TERM; fi
+    if [[ -n "$3" ]]; then eval "$3"; else trap - HUP; fi
+    if [[ -n "$PENDING_CLEANUP_SIGNAL" ]]; then
+        sig="$PENDING_CLEANUP_SIGNAL"
+        PENDING_CLEANUP_SIGNAL=""
+        kill -s "$sig" "$$"
+    fi
+}
+
+acquire_mutation_lock() {
+    local base lock owner="" saved_int saved_term saved_hup
+    # Pin cleanup to the same parent if a config directory symlink is retargeted.
+    # The sentinel preserves trailing newlines in the resolved directory name.
+    if ! base="$(CDPATH='' cd -P -- "${CUSTOM_CONF_DIR}" 2>/dev/null && pwd -P && printf x)"; then
+        log_error "$MSG_ERROR_MUTATION_LOCK_CREATE ${CUSTOM_CONF_DIR}/mutation.lock"
+        return 1
+    fi
+    lock="${base%$'\nx'}/mutation.lock"
+    saved_int="$(trap -p INT)"
+    saved_term="$(trap -p TERM)"
+    saved_hup="$(trap -p HUP)"
+    defer_cleanup_signals
+    if (trap '' INT TERM HUP; exec /bin/mkdir -m 700 -- "$lock" 2>/dev/null); then
+        if printf '%s\n' "$$" 2>/dev/null > "$lock/pid"; then
+            MUTATION_LOCK_DIR="$lock"
+        else
+            (trap '' INT TERM HUP; rm -f -- "$lock/pid" && rmdir -- "$lock") 2>/dev/null || true
+        fi
+    fi
+    restore_cleanup_signals "$saved_int" "$saved_term" "$saved_hup"
+    [[ -n "$MUTATION_LOCK_DIR" ]] && return 0
+
+    if [[ -d "$lock" && ! -L "$lock" ]]; then
+        if [[ -f "$lock/pid" && ! -L "$lock/pid" ]]; then
+            IFS= read -r owner 2>/dev/null < "$lock/pid" || owner=""
+        fi
+        if [[ "$owner" =~ ^[1-9][0-9]*$ ]] && kill -0 "$owner" 2>/dev/null; then
+            log_error "$MSG_ERROR_MUTATION_LOCK_BUSY $owner ($lock)"
+        else
+            log_error "$MSG_ERROR_MUTATION_LOCK_UNVERIFIED $lock"
+        fi
+    else
+        log_error "$MSG_ERROR_MUTATION_LOCK_CREATE $lock"
+    fi
+    return 1
+}
+
+release_mutation_lock() {
+    local lock="$MUTATION_LOCK_DIR"
+    [[ -n "$lock" ]] || return 0
+    # Only remove our own lock, including if cleanup is entered again by a signal.
+    (
+        trap '' INT TERM HUP
+        local owner
+        if [[ -d "$lock" && ! -L "$lock" && -f "$lock/pid" && ! -L "$lock/pid" ]] &&
+            IFS= read -r owner < "$lock/pid" && [[ "$owner" = "$$" ]]; then
+            rm -f -- "$lock/pid" && rmdir -- "$lock"
+        fi
+    ) 2>/dev/null || true
+    MUTATION_LOCK_DIR=""
+}
+
 # Every temporary file lives in ONE private directory created on first use, so
 # a signal can never strand a loose tm_exc_* file in TMPDIR (#92). The window
 # between `mktemp -d` and the assignment of TMP_DIR (the one thing the cleanup
 # removes) is never without a handler: INT/TERM/HUP switch atomically from
-# on_signal to a recorder (TMP_PENDING_SIG), the mktemp child ignores them (so a
+# on_signal to a recorder, the mktemp child ignores them (so a
 # terminal Ctrl-C cannot kill it half-way), then the caller's own handlers are
 # put back and the recorded signal is replayed to them (cleanup, exit 128+n).
 # Files inside the directory get fixed names and go with it. A TMPDIR holding a
 # control character (newline) falls back to /tmp, TMPDIR is resolved once to its
 # physical path, and only the exact path returned by mktemp, with the expected
 # name, is ever kept or removed.
-TMP_PENDING_SIG=""
 ensure_tmp_dir() {
     [[ -n "${TMP_DIR}" ]] && return 0
-    local base="${TMPDIR:-/tmp}" cdir="" phys="" d="" s saved_int saved_term saved_hup
+    local base="${TMPDIR:-/tmp}" cdir="" phys="" d="" saved_int saved_term saved_hup
     case "$base" in *[[:cntrl:]]*) base=/tmp ;; esac
     # Resolve TMPDIR once to its physical path: if it is a symbolic link that is
     # retargeted while mktemp runs, the directory is still found (and removed)
@@ -1373,10 +1448,7 @@ ensure_tmp_dir() {
     saved_int="$(trap -p INT)"
     saved_term="$(trap -p TERM)"
     saved_hup="$(trap -p HUP)"
-    TMP_PENDING_SIG=""
-    trap 'TMP_PENDING_SIG="${TMP_PENDING_SIG:-INT}"' INT
-    trap 'TMP_PENDING_SIG="${TMP_PENDING_SIG:-TERM}"' TERM
-    trap 'TMP_PENDING_SIG="${TMP_PENDING_SIG:-HUP}"' HUP
+    defer_cleanup_signals
     d="$(trap '' INT TERM HUP; exec mktemp -d "${base}/tm_exc_work.XXXXXX" 2>/dev/null)" || d=""
     case "$d" in
         "${base}"/tm_exc_work.??????)
@@ -1387,14 +1459,7 @@ ensure_tmp_dir() {
             ;;
     esac
     if [[ -z "${TMP_DIR}" && -n "$d" && -d "$d" ]]; then rmdir -- "$d" 2>/dev/null || true; fi
-    if [[ -n "$saved_int" ]]; then eval "$saved_int"; else trap - INT; fi
-    if [[ -n "$saved_term" ]]; then eval "$saved_term"; else trap - TERM; fi
-    if [[ -n "$saved_hup" ]]; then eval "$saved_hup"; else trap - HUP; fi
-    if [[ -n "${TMP_PENDING_SIG}" ]]; then
-        s="${TMP_PENDING_SIG}"
-        TMP_PENDING_SIG=""
-        kill -s "$s" "$$"
-    fi
+    restore_cleanup_signals "$saved_int" "$saved_term" "$saved_hup"
     [[ -n "${TMP_DIR}" ]]
 }
 
@@ -1440,6 +1505,7 @@ cleanup() {
     sudo_keepalive_stop
     tmux_cleanup
     cleanup_tmp_files
+    release_mutation_lock
 }
 
 # Stop the run inside the panes before the session is removed. tmux
@@ -4718,6 +4784,11 @@ main() {
 
     if [[ "${DEBUG_LOG_FD}" -eq 1 && "${UI}" -eq 1 && -n "${TM_EXCLUSIONS_TMUX_CHILD:-}" ]]; then
         DEBUG_LOG_STYLED=1
+    fi
+
+    # Acquire in the process doing the exclusion pass, after the tmux handoff.
+    if [[ "$DRY_RUN" -eq 0 && ( "$MODE" = apply || "$MODE" = uninstall ) ]]; then
+        acquire_mutation_lock || return 1
     fi
 
     # Check environment
