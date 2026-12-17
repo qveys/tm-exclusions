@@ -69,14 +69,14 @@ Targets may use leading `~` (expanded to `$HOME`) or the literal substring `$HOM
 | Type | Behavior |
 |---|---|
 | `path` | Static exclusion: apply `tmutil addexclusion` to the expanded path (optional glob expansion at load time) |
-| `pattern` | Dynamic scan: a single `find $HOME -maxdepth 6 -type d \( -name <p1> -o -name <p2> … \)` over all patterns, then exclude matches |
+| `pattern` | Dynamic scan: a single `find "$HOME" -maxdepth <N> -type d \( -name <p1> -o -name <p2> … \)` over all patterns, then exclude matches. Depth defaults to 6 (`--scan-depth <N>` overrides it). |
 | `prune` | Scan skip: paths under this prefix are ignored during dynamic pattern scanning (not excluded from backup) |
 | `keep` | Protect a literal path and descendants across all modes; also block ancestor exclusions. Existing exclusions are reported, not automatically removed — except retired catalog exclusions (`migrate_retired_exclusions()`): the migration drops those before keeps are checked, so a `keep` below a retired path gets its parent exclusion removed, unless an active static `path` rule still asks for that path. |
 | `setting` | Preference, not a Time Machine rule. Keys: `report_path` (saved report **file** path) and boolean `desktop_report` / `scan_images` / `inventory` (`true`/`1`/`yes` or `false`/`0`/`no`). Unknown keys and invalid `desktop_report` / `inventory` values warn on stderr and are ignored. |
 
 ## Scan Logic
 
-Dynamic scanning walks `$HOME` with a single `find` — the default `-maxdepth 6` keeps execution time practical — that ORs every configured pattern into one expression: `find $HOME -maxdepth 6 -type d \( -name p1 -o -name p2 … \)`. One traversal of the tree discovers all patterns at once (#50), and the traversal itself is pruned in three layers (#13, see [Scan pruning layers](#scan-pruning-layers)) so subtrees whose matches would be discarded anyway are never walked. The `scan_dynamic_patterns()` function then uses a two-phase approach to collect and process matches:
+Dynamic scanning walks `$HOME` with a single `find` that ORs every configured pattern into one expression. The default depth of 6 keeps execution time practical. One traversal of the tree discovers all patterns at once (#50), and the traversal itself is pruned in three layers (#13, see [Scan pruning layers](#scan-pruning-layers)) so subtrees whose matches would be discarded anyway are never walked. The `scan_dynamic_patterns()` function then uses a two-phase approach to collect and process matches:
 
 **Phase 1: Collect**  
 The single consolidated `find` locates every directory matching any configured pattern. Each discovered directory is tagged with every configured pattern whose glob matches its basename (the same `(dir, pattern)` pairs the per-pattern `find -name <pattern>` calls produced). Each temporary record starts with a numeric pattern ID or prune marker, followed by a tab and the complete path. Pattern IDs follow C lexical order.

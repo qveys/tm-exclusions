@@ -323,11 +323,21 @@ for mode in apply dry-run report-only uninstall; do
         "$mode: trace and work traversal visit the same directories"
 done
 
+run_scan "$D_HOME" "$D_CONF" depth_equals "$BASH32" 0 --dry-run --scan-depth=008
+assert_files_equal "$TEST_DIR/visited.depth_dry-run" "$TEST_DIR/visited.depth_equals" \
+    "equals form visits the same directories as the separate value"
+assert_file_contains "$TEST_DIR/report.depth_equals" "$D_MATCH" \
+    "equals form processes the match at depth 8"
+
 for lang in en fr; do
-    for invalid in missing '' -1 1.5 2147483648 18446744073709551616; do
+    for invalid in missing '' --scan-depth= -1 1.5 2147483648 18446744073709551616; do
         reset_logs
         depth_args=(--scan-depth)
-        if [[ "$invalid" != missing ]]; then depth_args+=("$invalid"); fi
+        case "$invalid" in
+            missing) ;;
+            --scan-depth=) depth_args=("$invalid") ;;
+            *) depth_args+=("$invalid") ;;
+        esac
         rc=0
         env HOME="$D_HOME" TM_EXCLUSIONS_DEFAULT_CONF="$D_CONF" \
             "$BASH32" "$TM_EXCLUSIONS" --lang "$lang" "${depth_args[@]}" \

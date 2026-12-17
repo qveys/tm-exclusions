@@ -4883,7 +4883,7 @@ parse_scan_depth() {
 }
 
 parse_args() {
-    local lang
+    local lang depth
     while [[ $# -gt 0 ]]; do
         if [[ "$CONFIG_CMD" = add && "$1" != --lang && "$1" != --lang=* ]]; then
             log_error "${MSG_ERROR_INVALID_ARG} $1"
@@ -4920,12 +4920,17 @@ parse_args() {
             --no-size)
                 TM_EXCLUSIONS_SKIP_DU=1
                 ;;
-            --scan-depth)
-                if ! parse_scan_depth "${2-}"; then
+            --scan-depth|--scan-depth=*)
+                if [[ "$1" = --scan-depth ]]; then
+                    shift
+                    depth="${1-}"
+                else
+                    depth="${1#*=}"
+                fi
+                if ! parse_scan_depth "$depth"; then
                     log_error "$MSG_ERROR_INVALID_SCAN_DEPTH"
                     exit 1
                 fi
-                shift
                 ;;
             --verbose|-v)
                 VERBOSE=1

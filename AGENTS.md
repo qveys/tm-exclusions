@@ -70,7 +70,7 @@ This file provides guidance to AI agentic LLM CLI tools when working with code i
   - Generates and persists a report (default `~/.config/tm_exclusions/last_report.txt`; overridable via `setting|report_path`, `TM_EXCLUSIONS_REPORT`, and optional Desktop copy).
 - Processing model:
   - Static rules (`path`) are handled directly.
-  - Dynamic rules (`pattern`) are discovered with one consolidated `find "$HOME" -maxdepth 6 -type d \( -name <p1> -o -name <p2> … \)`.
+  - Dynamic rules (`pattern`) are discovered with one consolidated `find "$HOME" -maxdepth <N> -type d \( -name <p1> -o -name <p2> … \)`. The depth defaults to 6 and can be overridden with `--scan-depth <N>`.
   - Prune rules (`prune`) do not create Time Machine exclusions. They are never excluded and nothing below them is scanned: the `find` expression stops at each existing prune zone (`-path <zone> -print -prune`, all modes), and the same prefix filter still runs on matches afterward. Static `path` rules and unguarded pattern matches prune the traversal too (outside `--uninstall`); see "Scan pruning layers" in `docs/ARCHITECTURE.md`. `TM_EXCLUSIONS_NO_SCAN_PRUNE=1` restores the full traversal.
 - `tmutil` integration:
   - All Time Machine operations are wrapped via `tm_is_excluded`, `tm_add_exclusion`, `tm_remove_exclusion`.
