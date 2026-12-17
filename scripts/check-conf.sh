@@ -146,7 +146,9 @@ check_line() {
           report "$file" "$num" "${type} must be a directory name without '/' (got: ${target})"
           ;;
       esac
-      if has_traversal "$target"; then
+      if [[ "$type" = prune-pattern && ( "$target" == . || "$target" == .. ) ]]; then
+        report "$file" "$num" "prune-pattern cannot be '.' or '..' (got: ${target})"
+      elif has_traversal "$target"; then
         report "$file" "$num" "path traversal ('..') not allowed in ${type}: ${target}"
       fi
       ;;

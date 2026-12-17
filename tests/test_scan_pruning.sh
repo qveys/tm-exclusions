@@ -569,8 +569,22 @@ assert_file_lacks_regex "$TEST_DIR/out.name_trace" 'WALK +.*/ArchivedWork[^ /]*/
 assert_file_contains "$TEST_DIR/out.name_trace" "$NH/two/deeper/ArchivedWork" \
     "prune-pattern: the trace lists each reached root"
 
-# Validation: loader and --add reject empty targets and path separators.
-printf 'prune-pattern|a/b|nested\nprune-pattern||empty\nprune-pattern|ok*|fine\n' > "$TEST_DIR/bad.conf"
+# Both traversals must recognize a prune root even when HOME ends in '/'.
+for no_prune in 0 1; do
+    label="name_slash$no_prune"
+    run_scan "$NH/" "$NCONF" "$label" "$BASH32" "$no_prune" --dry-run
+    expected_prune="$NH/one/ArchivedWork-a"
+    if [[ "$no_prune" -eq 1 ]]; then expected_prune="$expected_prune/node_modules"; fi
+    assert_file_contains "$TEST_DIR/report.$label" "PRUNE  $expected_prune (scan skipped, not an exclusion)" \
+        "prune-pattern: records a prune with a trailing slash in HOME (no_prune=$no_prune)"
+    assert_file_lacks_regex "$TEST_DIR/report.$label" '^WOULD .*/ArchivedWork[^/]*/' \
+        "prune-pattern: skips descendants with a trailing slash in HOME (no_prune=$no_prune)"
+    assert_file_contains "$TEST_DIR/report.$label" "WOULD $NH/three/proj/node_modules" \
+        "prune-pattern: a match outside the prune tree is still discovered (no_prune=$no_prune)"
+done
+
+# Validation rejects empty targets, path separators and dot entries.
+printf 'prune-pattern|a/b|nested\nprune-pattern||empty\nprune-pattern|.|dot\nprune-pattern|..|parent\nprune-pattern|ok*|fine\n' > "$TEST_DIR/bad.conf"
 # shellcheck disable=SC2016
 assert_true "prune-pattern: check-conf fails on invalid lines" \
     bash -c '! bash "$1" "$2" >"$3" 2>&1' _ "$SCAN_DIR/../scripts/check-conf.sh" "$TEST_DIR/bad.conf" "$TEST_DIR/bad.out"
@@ -578,9 +592,13 @@ assert_file_contains "$TEST_DIR/bad.out" "bad.conf:1: error: prune-pattern must 
     "prune-pattern: check-conf rejects a path separator"
 assert_file_contains "$TEST_DIR/bad.out" "bad.conf:2: error: empty target field for 'prune-pattern'" \
     "prune-pattern: check-conf rejects an empty target"
+for line in 3 4; do
+    assert_file_contains "$TEST_DIR/bad.out" "bad.conf:$line: error: prune-pattern " \
+        "prune-pattern: check-conf rejects the dot entry on line $line"
+done
 mkdir -p "$TEST_DIR/addhome/.config/tm_exclusions"
 : > "$TEST_DIR/addhome/.config/tm_exclusions/custom.conf"
-for bad in "a/b" ""; do
+for bad in "a/b" "" . ..; do
     # shellcheck disable=SC2016
     assert_true "prune-pattern: --add rejects '$bad'" \
         bash -c '! HOME="$1" bash "$2" -q --add prune-pattern "$3" reason >/dev/null 2>&1' _ \
@@ -590,6 +608,30 @@ assert_true "prune-pattern: --add accepts a basename glob" \
     env HOME="$TEST_DIR/addhome" bash "$TM_EXCLUSIONS" -q --add prune-pattern 'Old*' reason
 assert_file_contains "$TEST_DIR/addhome/.config/tm_exclusions/custom.conf" "prune-pattern|Old*|reason" \
     "prune-pattern: --add writes the rule"
+
+# shellcheck disable=SC2016
+assert_true "prune-pattern: loader rejects invalid targets" \
+    bash -c '! HOME="$1" TM_EXCLUSIONS_DEFAULT_CONF="$2" bash "$3" -q --dry-run >/dev/null 2>&1' _ \
+        "$TEST_DIR/addhome" "$TEST_DIR/bad.conf" "$TM_EXCLUSIONS"
+for line in 3 4; do
+    assert_file_contains "$TM_EXCLUSIONS_REPORT" "bad.conf:$line" \
+        "prune-pattern: loader rejects the dot entry on line $line"
+done
+
+mkdir -p "$TEST_DIR/addhome/~Archive/node_modules" "$TEST_DIR/addhome/\$HOMEArchive/node_modules"
+# shellcheck disable=SC2016
+for glob in '~Arch*' '$HOMEArch*'; do
+    assert_true "prune-pattern: --add accepts the literal glob '$glob'" \
+        env HOME="$TEST_DIR/addhome" bash "$TM_EXCLUSIONS" -q --add prune-pattern "$glob" reason
+done
+assert_true "prune-pattern: check-conf accepts literal globs" \
+    bash "$SCAN_DIR/../scripts/check-conf.sh" "$TEST_DIR/addhome/.config/tm_exclusions/custom.conf"
+run_scan "$TEST_DIR/addhome" "$NCONF" name_literal "$BASH32" 0 --dry-run
+# shellcheck disable=SC2016
+for root in '~Archive' '$HOMEArchive'; do
+    assert_file_contains "$TEST_DIR/report.name_literal" "PRUNE  $TEST_DIR/addhome/$root (scan skipped, not an exclusion)" \
+        "prune-pattern: the loader preserves the literal glob for '$root'"
+done
 
 # ---------------------------------------------------------------------------
 # Guard list drift: pattern_is_guarded must name every pattern that

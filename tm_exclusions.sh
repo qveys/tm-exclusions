@@ -2588,14 +2588,16 @@ parse_config_file() {
                 ;;
         esac
 
-        # Expand ~ to $HOME
-        case "$entry_target" in
-            "~"*) entry_target="${HOME}${entry_target#\~}" ;;
-        esac
-        # Expand $HOME in targets (legacy default.conf style; one global replace)
-        local home_token
-        home_token="\$HOME"
-        entry_target="${entry_target//${home_token}/$HOME}"
+        # A prune-pattern is a basename glob, including any literal ~ or $HOME.
+        if [[ "$entry_type" != prune-pattern ]]; then
+            case "$entry_target" in
+                "~"*) entry_target="${HOME}${entry_target#\~}" ;;
+            esac
+            # Expand $HOME in targets (legacy default.conf style; one global replace)
+            local home_token
+            home_token="\$HOME"
+            entry_target="${entry_target//${home_token}/$HOME}"
+        fi
 
         RULE_CONTEXT="${file}:${line_num} | ${entry_type}|${entry_target} | ${entry_reason}"
         case "$entry_type" in
@@ -2644,8 +2646,12 @@ ${entry_target}"
                 ;;
             prune-pattern)
                 # Scan-only basename glob: one directory name, never a path.
-                if [[ -z "$entry_target" || "$entry_target" == */* || "$entry_target" == . || "$entry_target" == .. ]]; then
+                if [[ -z "$entry_target" || "$entry_target" == */* ]]; then
                     record_error "$MSG_ERROR_PATTERN_SLASH ${file}:${line_num}"
+                    continue
+                fi
+                if [[ "$entry_target" == . || "$entry_target" == .. ]]; then
+                    record_error "$MSG_ERROR_PRUNE_PATTERN_DOT ${file}:${line_num}"
                     continue
                 fi
                 local prune_name_rule="prune-pattern|${entry_target}|${RULE_CATEGORY}|${RULE_CONTEXT}
@@ -2877,6 +2883,10 @@ cmd_config_add() {
     fi
     if [[ ( "$entry_type" = pattern || "$entry_type" = prune-pattern ) && "$entry_path" == */* ]]; then
         log_error "$MSG_ERROR_PATTERN_SLASH"
+        exit 1
+    fi
+    if [[ "$entry_type" = prune-pattern && ( "$entry_path" == . || "$entry_path" == .. ) ]]; then
+        log_error "$MSG_ERROR_PRUNE_PATTERN_DOT"
         exit 1
     fi
     # Literal config placeholders are expanded when loading.
@@ -3419,9 +3429,11 @@ remove_exclusion() {
 # newline list $2 (`prune-pattern` rules). The scan root itself never counts.
 # `case` with extglob off mirrors find -name, as in the scan's classifier.
 path_has_pruned_name() {
-    local rel="$1" glob name rc=1 extglob_was_on=0
+    local rel="$1" root="$HOME" glob name rc=1 extglob_was_on=0
+    # find can join a child to HOME without adding a second separator.
+    while [[ "$root" == */ ]]; do root="${root%/}"; done
     case "$rel" in
-        "$HOME"/*) rel="${rel#"$HOME"/}" ;;
+        "$root"/*) rel="${rel#"$root"/}" ;;
         *) return 1 ;;
     esac
     if shopt -q extglob; then extglob_was_on=1; fi

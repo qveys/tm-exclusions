@@ -403,7 +403,7 @@ setting|desktop_report|true
 | `path` | 🎯 Static exclusion → `tmutil addexclusion` (targets may include `*` `?` `[` globs, expanded at load time) |
 | `pattern` | 🔍 Directory name matched by `find -name` during scan |
 | `prune` | ✂️ Directory ignored by the scan, with or without a trailing `/` (no TM exclusion applied) |
-| `prune-pattern` | ✂️ Scan-only prune by directory name: a single basename glob (no `/`, for example `ArchivedWork*`). Every matching directory below `$HOME` is skipped by the developer-pattern scan and by `--trace`, and never excluded; none ships by default |
+| `prune-pattern` | ✂️ Scan-only prune by directory name: a single basename glob (for example `ArchivedWork*`). The developer-pattern scan and `--trace` skip every matching directory below `$HOME`. Explicit `path` rules still apply. No active rules ship by default |
 | `keep` | Protect a literal path and its descendants; blocks exclusions of ancestors too |
 | `setting` | ⚙️ Preference (`report_path`, `desktop_report`, `scan_images`, `inventory`); not a Time Machine rule |
 
@@ -549,6 +549,7 @@ The report lists installed apps, `PATH` directories and project paths, so the sa
 
 `--add` accepts `path`, `pattern`, `prune-pattern`, `prune`, and `keep`. Add `setting` lines with `--edit` or by editing `custom.conf`.
 A target must be non-empty, and a `pattern` or `prune-pattern` target must be a directory name glob without `/`.
+For `prune-pattern`, `.` and `..` are invalid targets. The glob treats `~` and `$HOME` as literal text.
 Pass `--lang fr` or `--lang=fr` before or after the three `--add` operands.
 
 ### Add custom exclusions

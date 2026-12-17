@@ -141,6 +141,7 @@ declare_i18n_en() {
     MSG_INVALID_KEEP="Invalid keep rule: use an absolute path, ~ or \$HOME."
     MSG_ERROR_EMPTY_TARGET="The target must not be empty."
     MSG_ERROR_PATTERN_SLASH="A pattern must be a directory name without '/'."
+    MSG_ERROR_PRUNE_PATTERN_DOT="A prune-pattern cannot be '.' or '..'."
     MSG_INVALID_RULE="Invalid rule: separators or control characters in target."
     MSG_INVALID_IMAGES="Invalid scan_images value (true/false):"
     MSG_KEEP_EXCLUDED="Protected path is still excluded (possibly by an ancestor); remove that exclusion manually:"
