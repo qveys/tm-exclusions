@@ -83,8 +83,9 @@ This file provides guidance to AI agentic LLM CLI tools when working with code i
 
 - Bash compatibility target is Bash 3.2+ (stock macOS). Avoid Bash 4+ features.
 - Keep quoting strict and portable shell style consistent with current script.
-- Config file format is `type|target|reason`; supported types are `path`, `pattern`, `prune`, `prune-pattern`, `keep`, and `setting`.
-  - `path` and `pattern` define exclusions. `prune` and `prune-pattern` filter the scan. `keep` protects a path from exclusions (including by a parent rule), and `setting` configures tool behavior.
+- Config file format is `type|target|reason`; supported types are `path`, `pattern`, `pattern-if`, `prune`, `prune-pattern`, `keep`, and `setting`.
+  - `pattern-if` targets use `marker-glob/directory-glob`; a matching regular file must sit beside the candidate directory.
+  - `path`, `pattern` and `pattern-if` define exclusions. `prune` and `prune-pattern` filter the scan. `keep` protects a path from exclusions (including by a parent rule), and `setting` configures tool behavior.
   - Raw `keep` targets must be `/...`, `~`, `~/...`, `$HOME`, or `$HOME/...` before expansion; see `parse_config_file` in `tm_exclusions.sh`.
   - Keep `config/default.conf`'s format header, the README, and this list in sync when a new type is added.
 - Conventional Commits with leading emoji are enforced by local hooks in `.githooks/`.
