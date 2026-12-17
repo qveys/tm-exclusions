@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Features
+
+- **Administrator authorization window for non-sudoers.** When the logged-in user cannot use sudo, the run is interactive and a graphical session exists, privileged Time Machine changes (for example `/private/var/folders`) are queued and applied in a single macOS authorization window where an administrator account is typed, instead of staying `Blocked (privileges)`. Sudoers and non-interactive runs are unchanged; cancelling the window blocks the queued changes. Dry-run marks them `(admin)`. Force a route with `TM_EXCLUSIONS_PRIV_ROUTE=auto|sudo|admin-dialog|none`.
+
 ### Added
 
 - Added guarded project rules for Yarn Plug'n'Play, Angular, Swift Package Manager, Carthage, Composer, Go modules, Bundler, .NET, Terraform, Terragrunt and AWS CDK. The `target` guard now recognizes sbt and Clojure projects. Yarn's project-local cache and Xcode Command Line Tools have opt-in examples. ([#210](https://github.com/qveys/tm-exclusions/issues/210), [#211](https://github.com/qveys/tm-exclusions/issues/211), [#212](https://github.com/qveys/tm-exclusions/issues/212), [#213](https://github.com/qveys/tm-exclusions/issues/213), [#222](https://github.com/qveys/tm-exclusions/issues/222), [#241](https://github.com/qveys/tm-exclusions/issues/241), [#242](https://github.com/qveys/tm-exclusions/issues/242), [#244](https://github.com/qveys/tm-exclusions/issues/244))
@@ -17,6 +21,10 @@ All notable changes to this project will be documented in this file.
 - Apply and uninstall share a per-user mutation lock. Overlapping mutation runs
   exit before checking Time Machine status or writing a report. Dry runs and
   report-only runs can proceed independently. ([#218](https://github.com/qveys/tm-exclusions/issues/218))
+
+### Documentation
+
+- **Exclusions, local snapshots and backup history** ([#239](https://github.com/qveys/tm-exclusions/issues/239)): the README and `docs/ARCHITECTURE.md` now state that an exclusion only affects future backups, that existing backup history and existing local APFS snapshots are left to Time Machine and macOS, and why the disk-size figures cannot predict space recovered on the Mac or on the backup destination, with a short example. Documentation only.
 
 ## v1.4.2
 
