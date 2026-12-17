@@ -100,6 +100,14 @@ A temporary file (`kept_file`) tracks all paths that have been kept. This file i
 
 ## Scan pruning layers
 
+With `--one-file-system`, both the consolidated traversal and the `--trace`
+walk use BSD/GNU `find -xdev` in every run mode. Since `-xdev` can still emit a
+mountpoint, both passes compare emitted directories' device IDs with the scan
+root's device ID before classifying candidates or logging `WALK` entries.
+The existing prune layers and pattern guards apply within that filesystem.
+The report records the scan scope. Explicit `path` rules still use normal path
+handling and can target other filesystems.
+
 The scan used to filter after discovery: `find` walked every directory under `$HOME` (down to depth 6) and the results were then dropped by the prune zones and the kept-prefix check. Since #13 the `find` expression itself stops descending where the post-filters are guaranteed to drop everything below, in three layers. Each layer only skips subtrees whose matches the filters would discard, so the set of excluded paths is identical to the full traversal; the post-filters (`pattern_match_allowed`, `is_pruned`, `keep_blocks`, `is_covered_by_kept`) are unchanged and stay as the safety net.
 
 | Layer | Expression | Skips | Active |

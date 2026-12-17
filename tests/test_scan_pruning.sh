@@ -32,12 +32,13 @@ export VISITED="$TEST_DIR/visited"
 export LANG=C LC_ALL=C
 unset TM_EXCLUSIONS_EXTRA_CONF TM_EXCLUSIONS_REPORT_DESKTOP TM_EXCLUSIONS_LOCALES_DIR
 unset TM_EXCLUSIONS_DEFAULT_CONF TM_EXCLUSIONS_NO_SCAN_PRUNE
+unset TEST_MOUNT TEST_MATCHING_MOUNT
 
 cat > "$TEST_DIR/bin/tmutil" <<'STUB'
 #!/bin/sh
 printf '%s %s\n' "$1" "$2" >> "$TEST_CALLS"
 if [ "$1" = isexcluded ]; then
-    if [ "${TEST_STUB_EXCLUDED:-0}" = "1" ]; then
+    if [ "${TEST_STUB_EXCLUDED:-0}" = "1" ] && [ "$2" != "${TEST_STUB_INCLUDED:-}" ]; then
         printf '[Excluded] %s\n' "$2"
     else
         printf '[Included] %s\n' "$2"
@@ -64,6 +65,13 @@ STUB
 cat > "$TEST_DIR/bin/find" <<'STUB'
 #!/bin/sh
 root="$1"; depth_flag="$2"; depth="$3"; shift 3
+# Simulate -xdev: evaluate each mountpoint, but skip its descendants.
+if [ "${TEST_MOUNT:-}" ] && [ "$1" = -xdev ]; then
+    shift
+    exec /usr/bin/find "$root" "$depth_flag" "$depth" \
+        '(' -path "$TEST_MOUNT" -o -path "$TEST_MATCHING_MOUNT" ')' -prune '(' "$@" ')' \
+        -o '(' ! -path "$TEST_MOUNT" ! -path "$TEST_MATCHING_MOUNT" '(' "$@" ')' ')'
+fi
 # The -exec clause disables find's implicit -print, so add it back for
 # expressions (e.g. the pre-#13 one) that rely on it.
 for a in "$@"; do
@@ -76,6 +84,13 @@ done
 exec /usr/bin/find "$root" "$depth_flag" "$depth" \
     '(' -type d -exec sh -c 'printf "%s\n" "$@" >> "$VISITED"' sh '{}' + ! -type d ')' \
     -o '(' "$@" ')' -print
+STUB
+cat > "$TEST_DIR/bin/stat" <<'STUB'
+#!/bin/sh
+case "$3" in
+    "$TEST_MOUNT"|"$TEST_MOUNT"/*|"$TEST_MATCHING_MOUNT"|"$TEST_MATCHING_MOUNT"/*) echo 2 ;;
+    *) echo 1 ;;
+esac
 STUB
 chmod +x "$TEST_DIR/bin/"*
 export PATH="$TEST_DIR/bin:$PATH"
@@ -508,6 +523,58 @@ for path in mix/_build mix/deps cmake/cmake-build-debug/CMakeFiles dart/.dart_to
     zig/.zig-cache zig/zig-out elm/elm-stuff godot/.godot; do
     assert_true "uninstall removes the exclusion on $path after its marker disappears" \
         grep -Fxq "removeexclusion $CATALOG_HOME/$path" "$TEST_DIR/calls.catalog_uninstall"
+done
+
+echo ""
+echo "--- Filesystem boundary (#236) ---"
+MOUNT_HOME="$TEST_DIR/mount home"
+MOUNT_CONF="$TEST_DIR/mount.conf"
+export TEST_MOUNT="$MOUNT_HOME/share"
+export TEST_MATCHING_MOUNT="$MOUNT_HOME/matching/node_modules"
+mkdir -p "$TEST_MOUNT/"{project/node_modules,explicit} "$TEST_MATCHING_MOUNT/deep" \
+    "$MOUNT_HOME/"{cargo/target,nocargo/target,prune/node_modules,protected/node_modules}
+touch "$MOUNT_HOME/cargo/Cargo.toml"
+cat > "$MOUNT_CONF" <<'CONF'
+pattern|node_modules|Node modules
+pattern|target|Rust target
+path|$HOME/share/explicit|Explicit path on the share
+prune|$HOME/prune|Pruned tree
+keep|$HOME/protected/node_modules|Protected modules
+CONF
+
+run_scan "$MOUNT_HOME" "$MOUNT_CONF" all_fs "$BASH32" 0 --dry-run --trace
+all_report="$TEST_DIR/report.all_fs"
+assert_file_contains "$all_report" "Pattern scan scope: all filesystems under HOME" "default scope is reported"
+assert_file_contains "$all_report" "WOULD $TEST_MOUNT/project/node_modules" "default scan discovers a match across the boundary"
+assert_file_contains "$all_report" "WOULD $TEST_MATCHING_MOUNT" "default scan discovers a matching mountpoint"
+assert_file_contains "$TEST_DIR/out.all_fs" "WALK    $TEST_MOUNT/project/node_modules" "default trace visits the mounted subtree"
+
+for mode in apply dry-run report-only uninstall; do
+    mode_args=()
+    already_excluded=0
+    case "$mode" in
+        apply) action="ADD   " ;;
+        dry-run) mode_args=(--dry-run); action="WOULD " ;;
+        report-only) mode_args=(--report-only); action="NEED  " ;;
+        uninstall) mode_args=(--uninstall); action="REMOVE "; already_excluded=1 ;;
+    esac
+    TEST_STUB_EXCLUDED="$already_excluded" TEST_STUB_INCLUDED="$MOUNT_HOME/protected/node_modules" \
+        run_scan "$MOUNT_HOME" "$MOUNT_CONF" "$mode-fs" "$BASH32" 0 \
+        --one-file-system --trace ${mode_args[@]+"${mode_args[@]}"}
+    out="$TEST_DIR/out.$mode-fs"
+    report="$TEST_DIR/report.$mode-fs"
+    assert_file_contains "$report" "HOME filesystem only (--one-file-system)" "$mode reports the selected scope"
+    assert_file_lacks_regex "$report" '/(share/project/node_modules|matching/node_modules)' "$mode ignores foreign matches"
+    assert_file_lacks_regex "$out" 'WALK[[:space:]].*/(share|matching/node_modules)(/|$)' "$mode trace stays on the root filesystem"
+    assert_file_contains "$report" "${action}$TEST_MOUNT/explicit" "$mode processes the explicit path on another filesystem"
+    assert_file_contains "$report" "${action}$MOUNT_HOME/cargo/target" "$mode processes the same-device Cargo match"
+    assert_file_contains "$report" "PRUNE  $MOUNT_HOME/prune" "$mode retains same-device pruning"
+    assert_file_contains "$report" "KEEP  $MOUNT_HOME/protected/node_modules" "$mode retains same-device keep protection"
+done
+assert_file_lacks_regex "$TEST_DIR/report.dry-run-fs" '^(WOULD|ALREADY) .*nocargo/target' "same-device matches still need to pass their guard"
+assert_file_contains "$TEST_DIR/out.dry-run-fs" "nocargo/target (guard: target)" "trace shows the same-device guard decision"
+for lang in en fr; do
+    assert_output_contains "--one-file-system" "$lang help describes the flag" "$BASH32" "$TM_EXCLUSIONS" --lang "$lang" --help
 done
 
 # ---------------------------------------------------------------------------
