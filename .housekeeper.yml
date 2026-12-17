@@ -22,7 +22,10 @@ handlers:
     enabled: true
   secret-scan:
     enabled: true
-    checkPolicy: gating
+    # `informational` au démarrage : `housekeeper` est un check requis et la config est
+    # lue sur master, donc une panne durable du scan rendrait rouge la PR qui la corrige.
+    # Passer à `gating` dans une PR suivante, après une dizaine de PR sans erreur du scan.
+    checkPolicy: informational
     # Branche dont les push sont scannés (défaut : main). Un scan de push couvre tout l'historique.
     baseBranch: master
   require-up-to-date:
