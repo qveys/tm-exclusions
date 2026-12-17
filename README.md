@@ -338,6 +338,7 @@ Other:
   --trace          Trace every visited directory and action (debug log / --tmux pane)
   --desktop-report Write a report copy to ~/Desktop (default: off; avoids clutter on cron/launchd runs)
   --inventory      Add the installed apps, Homebrew and PATH tools inventory to the report (default: off)
+  --export-brewfile <file>  Dump installed Homebrew packages and taps to a Brewfile (standalone, default: off)
   --no-size        Skip disk size measurements for exclusion paths
   --lang <fr|en>, --lang=<fr|en>  Force language
   --tmux           Two-pane tmux interface (progress/status + debug log stream; requires tmux)
@@ -353,6 +354,26 @@ An installed copy prints the plain version.
 
 `--report-only` and `--uninstall` are mutually exclusive. `--force` requires
 `--uninstall`. Invalid combinations exit with status 1 before scanning.
+
+### Brewfile export
+
+The default Homebrew rules exclude installed package payloads (the `Cellar`
+and `Caskroom`), so a restore from backup brings back the exclusion but not
+an installable package list. `--export-brewfile <file>` writes that list: a
+standalone `brew bundle dump` of the installed formulae, casks and taps to
+the path you choose. It never scans, modifies exclusions, or uses sudo, and
+no other mode writes a Brewfile.
+
+```bash
+tm-exclusions --export-brewfile ~/Documents/Brewfile
+brew bundle --file ~/Documents/Brewfile   # after a restore, reinstalls everything listed
+```
+
+Pick a destination that Time Machine includes (check with
+`tmutil isexcluded <file>`): the manifest is only useful on a new Mac if it
+was backed up. The file is replaced atomically — a failed dump keeps the
+previous export. The manifest describes packages and taps only; Homebrew
+configuration and service data need their own backups.
 
 ---
 
