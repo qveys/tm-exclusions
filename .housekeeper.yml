@@ -1,0 +1,9 @@
+# Housekeeper : revue de PR par le moteur de crédits API Anthropic (temporaire,
+# crédits expirant le 2026-12-23). `engine: anthropic` n'active rien seul : le
+# déploiement doit aussi lister ce dépôt dans ANTHROPIC_REVIEW_REPOS ; sinon la
+# revue part sur le moteur par défaut. À retirer après le 2026-12-22.
+handlers:
+  pr-review:
+    enabled: true
+    checkPolicy: informational
+    engine: anthropic
