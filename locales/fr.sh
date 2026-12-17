@@ -136,6 +136,7 @@ declare_i18n_fr() {
     MSG_ADMIN_DIALOG_DENIED="Autorisation administrateur annulée ou refusée, changements de chemins système non appliqués :"
     MSG_ADMIN_DIALOG_FAILED="Échec de la fenêtre d’autorisation administrateur, changements de chemins système non appliqués :"
     MSG_ADMIN_DIALOG_PROMPT="tm-exclusions a besoin d’un compte administrateur pour modifier les exclusions Time Machine des chemins système."
+    MSG_ADMIN_USER_PROMPT="sudo refuse tmutil pour ce compte. Compte administrateur à utiliser pour autoriser les changements :"
     MSG_SKIP_PRIVILEGED="Ignoré (non interactif / pas de cache sudo) pour chemin système :"
     MSG_RETIRED_EXCLUSION="Suppression d'une exclusion retirée :"
     MSG_INVALID_KEEP="Règle keep invalide : utiliser un chemin absolu, ~ ou \$HOME."

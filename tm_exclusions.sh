@@ -103,6 +103,8 @@ PRIV_ROUTE=sudo
 # per change) and run in a single macOS authorization window by
 # admin_dialog_flush. ADMIN_Q_COUNT guards every expansion (Bash 3.2 + set -u).
 ADMIN_Q_COUNT=0
+# Administrator account chosen for the admin-user route (admin_user_resolve).
+ADMIN_USER=""
 # 1 when the last admin_queue_push found its (op, target) already queued.
 ADMIN_Q_DUP=0
 ADMIN_Q_OP=()
@@ -1938,7 +1940,7 @@ sudo_refresh() {
 # runs here, so dry-run can call it and never prompts.
 sudo_usable() {
     # The authorization window is the prompt: nothing to check before it opens.
-    [[ "${PRIV_ROUTE}" = admin-dialog ]] && return 0
+    priv_route_queued && return 0
     if sudo -n true 2>/dev/null; then
         return 0
     fi
@@ -1961,6 +1963,10 @@ priv_route() {
     PRIV_ROUTE=sudo
     case "$want" in
         sudo|none) PRIV_ROUTE="$want"; return 0 ;;
+        admin-user)
+            if [[ -x /usr/bin/su ]]; then PRIV_ROUTE=admin-user; fi
+            return 0
+            ;;
         admin-dialog)
             if command -v osascript >/dev/null 2>&1; then PRIV_ROUTE=admin-dialog; fi
             return 0
@@ -1987,17 +1993,57 @@ sudo_refused_by_policy() {
 
 # After sudoers refused a privileged tmutil call: later paths must not retry it
 # (SUDO_PROMPT_FAILED blocks them in sudo_usable). Returns 0 after switching to
-# the authorization window, which needs an auto route, an interactive run, a
-# graphical session and osascript; returns 1 otherwise (explicit sudo/none route
-# included: the user's choice is kept).
+# the admin-user route (the run's user picks an administrator account, see
+# admin_user_resolve), which needs an auto route, a terminal and su(1); returns 1
+# otherwise (explicit sudo/none route included: the user's choice is kept).
 sudo_policy_fallback() {
     SUDO_PROMPT_FAILED=1
     case "${TM_EXCLUSIONS_PRIV_ROUTE:-auto}" in auto) ;; *) return 1 ;; esac
     [[ "${INTERACTIVE_TTY}" -eq 1 ]] || return 1
-    command -v osascript >/dev/null 2>&1 || return 1
-    [[ "$(launchctl managername 2>/dev/null)" = Aqua ]] || return 1
-    PRIV_ROUTE=admin-dialog
+    [[ -x /usr/bin/su ]] || return 1
+    PRIV_ROUTE=admin-user
     return 0
+}
+
+# True when privileged changes are queued and run after the scan in one
+# authorization step (macOS window or chosen administrator account).
+priv_route_queued() {
+    [[ "${PRIV_ROUTE}" = admin-dialog || "${PRIV_ROUTE}" = admin-user ]]
+}
+
+# POSIX single-quote one string for a shell command line (any shell parses it).
+shell_quote() {
+    local s="$1" q="'"
+    printf "'%s'" "${s//$q/$q\\$q$q}"
+}
+
+# Administrator account for the admin-user route, chosen by whoever runs the
+# script: TM_EXCLUSIONS_ADMIN_USER, else asked on the terminal (default: the
+# current user). Sets ADMIN_USER; returns 1 when no valid account results.
+admin_user_resolve() {
+    local def answer="${TM_EXCLUSIONS_ADMIN_USER:-}"
+    def="${USER:-$(id -un 2>/dev/null)}"
+    if [[ -z "$answer" ]]; then
+        printf '%s [%s] ' "$MSG_ADMIN_USER_PROMPT" "$def" >/dev/tty 2>/dev/null || return 1
+        IFS= read -r answer </dev/tty 2>/dev/null || return 1
+        answer="${answer:-$def}"
+    fi
+    # A plain account name only: it is passed to su(1) as an argument.
+    [[ "$answer" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || return 1
+    id -u "$answer" >/dev/null 2>&1 || return 1
+    ADMIN_USER="$answer"
+}
+
+# Shell text run as the chosen administrator: one `sudo tmutil` per queued
+# change, each followed by `@@rc:<token>:<index>:<status>` on its own line.
+# Paths are single-quoted here, never left to the shell's own parsing.
+admin_user_script() {
+    local tok="$1" i verb cmds=""
+    for ((i = 0; i < ADMIN_Q_COUNT; i++)); do
+        if [[ "${ADMIN_Q_OP[i]}" = add ]]; then verb=addexclusion; else verb=removeexclusion; fi
+        cmds="$cmds/usr/bin/sudo /usr/bin/tmutil $verb -p $(shell_quote "${ADMIN_Q_TARGET[i]}") 2>&1; rc=\$?; echo; echo @@rc:$tok:$i:\$rc; "
+    done
+    printf '%s' "$cmds"
 }
 
 # Queue one privileged change for the single authorization window (op: add or
@@ -2422,7 +2468,7 @@ tm_add_exclusion() {
             path_under_home "$path" && return 1
             # Writable by `-w`, yet the attribute cannot be set (ACL, SIP, an
             # admin-group quirk): fall back to the fixed-path route.
-            if [[ "${PRIV_ROUTE}" = admin-dialog ]]; then
+            if priv_route_queued; then
                 admin_queue_push add "$path"
                 return 4
             fi
@@ -2432,7 +2478,7 @@ tm_add_exclusion() {
             if ! privileged_tmutil_ok "$path"; then
                 return 3
             fi
-            if [[ "${PRIV_ROUTE}" = admin-dialog ]]; then
+            if priv_route_queued; then
                 admin_queue_push add "$path"
                 return 4
             fi
@@ -2517,7 +2563,7 @@ tm_remove_exclusion() {
             0|2) return "$rc" ;;
         esac
     fi
-    if [[ "${PRIV_ROUTE}" = admin-dialog ]]; then
+    if priv_route_queued; then
         admin_queue_push remove "$path"
         return 4
     fi
@@ -3136,7 +3182,7 @@ cap_text() {
 # Dry-run marker for a privileged change: (admin) with the authorization
 # window, (sudo) otherwise.
 dry_run_priv_suffix() {
-    if [[ "${PRIV_ROUTE}" = admin-dialog ]]; then
+    if priv_route_queued; then
         printf '%s' "$MSG_DRY_RUN_ADMIN"
     else
         printf '%s' "$MSG_DRY_RUN_SUDO"
@@ -3200,13 +3246,24 @@ admin_dialog_flush() {
     for ((i = 0; i < n; i++)); do
         args+=("${ADMIN_Q_OP[i]}" "${ADMIN_Q_TARGET[i]}")
     done
-    trace_event TMUTIL "osascript admin dialog ($n change(s))"
     # stderr is kept (not discarded) to tell a cancelled or refused window from
     # a real osascript failure such as a script compile error.
     local errf="" osa_err="" osa_denied=1
     make_tmp_file errf "osascript-err" 2>/dev/null || errf=""
-    out="$(admin_dialog_script | osascript - "${args[@]}" 2>"${errf:-/dev/null}")" || rc=$?
-    if [[ "$rc" -ne 0 && -n "$errf" ]]; then
+    if [[ "${PRIV_ROUTE}" = admin-user ]]; then
+        # su(1) and sudo read the passwords on the terminal. A failed su, a
+        # wrong password or no valid account blocks every queued change.
+        if admin_user_resolve; then
+            trace_event TMUTIL "su $ADMIN_USER admin ($n change(s))"
+            out="$(su "$ADMIN_USER" -c "/bin/sh -c $(shell_quote "$(admin_user_script "$tok")")" 2>/dev/null)" || rc=$?
+        else
+            rc=1
+        fi
+    else
+        trace_event TMUTIL "osascript admin dialog ($n change(s))"
+        out="$(admin_dialog_script | osascript - "${args[@]}" 2>"${errf:-/dev/null}")" || rc=$?
+    fi
+    if [[ "$rc" -ne 0 && -n "$errf" && "${PRIV_ROUTE}" != admin-user ]]; then
         osa_err="$(LC_ALL=C tr '\000-\037\177' ' ' < "$errf" 2>/dev/null | LC_ALL=C tr -s ' ')"
         osa_err="${osa_err# }"
         osa_err="${osa_err% }"
