@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Changes
 
 - **Quick exclusion audits with `--no-size`** ([#223](https://github.com/qveys/tm-exclusions/issues/223)). The flag skips disk size measurements for exclusion paths, like `TM_EXCLUSIONS_SKIP_DU=1`.
+- Repeating `--add` for the same custom rule type and literal target succeeds without changing the existing rule.
 - Apply and uninstall share a per-user mutation lock. Overlapping mutation runs
   exit before checking Time Machine status or writing a report. Dry runs and
   report-only runs can proceed independently. ([#218](https://github.com/qveys/tm-exclusions/issues/218))

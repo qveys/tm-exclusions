@@ -97,6 +97,7 @@ declare_i18n_fr() {
     MSG_DEFAULT_CONF_UNREADABLE="Catalogue par défaut absent ou illisible :"
     MSG_CONFIG_CREATE_FAILED="Impossible de créer la configuration personnalisée :"
     MSG_CONFIG_ADDED="Règle ajoutée à la configuration :"
+    MSG_CONFIG_ALREADY_PRESENT="Règle déjà présente dans la configuration :"
     MSG_CONFIG_EMPTY="Aucune règle personnalisée trouvée."
     MSG_CONFIG_NO_FILE="Fichier de configuration non trouvé. Exécutez --init d'abord."
     MSG_ERROR_INVALID_ARG="Argument inconnu :"

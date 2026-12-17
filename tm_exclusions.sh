@@ -2788,6 +2788,20 @@ cmd_config_add() {
         log_error "$MSG_INVALID_KEEP"
         exit 1
     fi
+    local line rest
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        case "$line" in
+            \#*) continue ;;
+            *'|'*) ;;
+            *) continue ;;
+        esac
+        rest="${line#*|}"
+        if [[ "${line%%|*}" = "$entry_type" && "${rest%%|*}" = "$entry_path" ]]; then
+            log_info "${MSG_CONFIG_ALREADY_PRESENT} ${entry_type}|${entry_path}"
+            return 0
+        fi
+    done < "$CUSTOM_CONF"
+
     local separator=""
     if [[ -s "$CUSTOM_CONF" ]]; then
         # Command substitution strips a final newline, leaving other bytes intact.

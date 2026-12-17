@@ -358,7 +358,10 @@ path|~/MyLargeDataset|Large dataset not needed in backup
 ```
 
 `--add` writes each rule on its own line in the last section, even when the file
-ends with an unterminated rule or comment.
+ends with an unterminated rule or comment. If an active rule in `custom.conf`
+has the same type and literal target, `--add` reports that it is already present
+and succeeds without changing the file. Use `--edit` to change the existing
+reason or category.
 
 ### Protect data and choose broader exclusions
 
