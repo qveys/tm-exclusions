@@ -136,24 +136,33 @@ debug logs always remain plain text. No extra dependencies are required.
 The disk-size lines above report how large the paths are on the Mac. They do not
 report space you have recovered, on the Mac or on the backup destination.
 
-- **Future backups:** once a path is excluded, Time Machine leaves it out of later backups.
+- **Future backups on the backup destination:** once a path is excluded, Time Machine
+  leaves it out of later backups there.
 - **Existing backup history:** copies already stored on the backup destination stay there.
   Time Machine manages that history and its retention; excluding a path does not purge it.
-- **Existing local APFS snapshots:** a snapshot already taken on the Mac is not rewritten.
-  It can keep holding the blocks of files it captured, until Time Machine and macOS
-  thin or delete it. `tm-exclusions` only marks paths (`tmutil addexclusion`) and
-  never creates, inspects or deletes snapshots or backups.
+- **Local APFS snapshots:** Apple's Time Machine guide states that excluded items still
+  appear in local snapshots, so an exclusion does not keep a path out of snapshots taken
+  later either. A snapshot already taken is not rewritten and can keep holding the blocks
+  of files it captured until Time Machine deletes it (Apple says it does so as snapshots
+  age or as space is needed). `tm-exclusions` only marks paths (`tmutil addexclusion`)
+  and never creates, inspects or deletes snapshots or backups.
 - **Files on the Mac:** excluding a path deletes nothing, so the Mac's free space does not
   change by itself.
 
-For example, a project's `node_modules` of 8 GB is listed under **New this run** and
-excluded. The next backup omits it, but older backups still hold it. If you then delete
-the folder to reclaim space, a local snapshot taken before the exclusion can still
-retain those 8 GB, and the Mac's free space barely moves until that snapshot is
-thinned or removed. The same 8 GB figure is therefore neither the space freed
-on the Mac nor the space saved on the backup destination.
+For example, a project's `node_modules` is excluded and the report lists 8 GB under
+**New this run**. The next backup to the destination omits it, but older backups still
+hold it. If you then delete the folder, a local snapshot can still keep some of its
+blocks allocated, so the storage figure macOS shows may not change as much as the
+report figure suggests. How much stays allocated depends on the snapshots and cannot be
+derived from the 8 GB. macOS counts the space used by local snapshots as available
+storage, so what it calls available can include space that snapshots still hold. The
+report figure is therefore neither the space freed on the Mac nor the space saved on
+the backup destination.
 
-See "Exclusions, local snapshots and backup history" in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+See Apple's [local snapshots and available storage](https://support.apple.com/en-tm/102154)
+and [exclusion in Time Machine](https://support.apple.com/en-euro/guide/mac-help/mh15622/mac)
+pages, and "Exclusions, local snapshots and backup history" in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## 🖥️ Two-pane tmux interface (`--tmux`)
 
