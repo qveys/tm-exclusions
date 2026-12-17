@@ -4996,6 +4996,9 @@ parse_args() {
                 fi
                 if ! parse_scan_depth "$depth"; then
                     log_error "$MSG_ERROR_INVALID_SCAN_DEPTH"
+                    exit 1
+                fi
+                ;;
             --export-brewfile)
                 if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
                     log_error "${MSG_ERROR_MISSING_ARGS}"
