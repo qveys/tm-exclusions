@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
+- **`--export-brewfile <file>` exports a restore manifest for Homebrew packages** ([#220](https://github.com/qveys/tm-exclusions/issues/220)): a standalone `brew bundle dump` of the installed formulae, casks and taps to an explicitly chosen path, for reinstalling with `brew bundle --file <file>` after a restore. It runs without scanning, modifying exclusions, sudo or a report, and no other mode writes a Brewfile; combining it with a run mode, config command, `--inventory` or `--tmux` exits 1. The dump goes to a temporary file beside the destination and replaces it only after success, so a failed refresh keeps the previous export. Missing Homebrew, a failed dump or an unwritable destination exits nonzero with a localized (en/fr) diagnostic. Covered by `tests/test_export_brewfile.sh` (stubbed `brew`, temporary HOME, destinations with spaces).
 - **Administrator authorization window for non-sudoers.** When the logged-in user cannot use sudo, the run is interactive and a graphical session exists, privileged Time Machine changes (for example `/private/var/folders`) are queued and applied in a single macOS authorization window where an administrator account is typed, instead of staying `Blocked (privileges)`. Sudoers and non-interactive runs are unchanged; cancelling the window blocks the queued changes. Dry-run marks them `(admin)`. Force a route with `TM_EXCLUSIONS_PRIV_ROUTE=auto|sudo|admin-dialog|none`.
 
 - **Exclusion audit and path status** ([#207](https://github.com/qveys/tm-exclusions/issues/207), [#208](https://github.com/qveys/tm-exclusions/issues/208), [#224](https://github.com/qveys/tm-exclusions/issues/224)). `--audit` lists the exclusions that exist on the Mac, read-only, from the Spotlight index (attribute exclusions, each confirmed with `tmutil isexcluded`) and the system Time Machine preferences (fixed-path exclusions), classified as managed, unmanaged, conflict with `keep`, or stale, with the exact removal commands and an explicit lower-bound notice; an unavailable index exits non-zero instead of printing an empty list, and an unreadable preferences file is reported, never shown as empty. `--status <path> [--children]` shows whether one file or directory (and its immediate entries) is `included`, `excluded` or `unknown`.
@@ -22,6 +23,10 @@ All notable changes to this project will be documented in this file.
 - Apply and uninstall share a per-user mutation lock. Overlapping mutation runs
   exit before checking Time Machine status or writing a report. Dry runs and
   report-only runs can proceed independently. ([#218](https://github.com/qveys/tm-exclusions/issues/218))
+
+### Documentation
+
+- **Exclusions, local snapshots and backup history** ([#239](https://github.com/qveys/tm-exclusions/issues/239)): the README and `docs/ARCHITECTURE.md` now state that an exclusion only affects future backups, that existing backup history and existing local APFS snapshots are left to Time Machine and macOS, and why the disk-size figures cannot predict space recovered on the Mac or on the backup destination, with a short example. Documentation only.
 
 ## v1.4.2
 
