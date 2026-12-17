@@ -366,7 +366,10 @@ path|~/MyLargeDataset|Large dataset not needed in backup
 ```
 
 `--add` writes each rule on its own line in the last section, even when the file
-ends with an unterminated rule or comment.
+ends with an unterminated rule or comment. If an active rule in `custom.conf`
+has the same type and literal target, `--add` reports that it is already present
+and succeeds without changing the file. Use `--edit` to change the existing
+reason or category.
 
 ### Protect data and choose broader exclusions
 
@@ -443,6 +446,24 @@ Report details include the source config file and line, matching rule and reason
 For discovery, the origin is indicated instead. Disk totals omit nested paths already
 covered by a parent; they remain approximate disk usage, not guaranteed backup savings
 (hard links, APFS clones and partial `du` totals can affect estimates).
+
+### Overlapping scheduled and manual runs
+
+Apply and `--uninstall` share a lock at
+`~/.config/tm_exclusions/mutation.lock` for the account running the command,
+regardless of the rules or report path. A second mutation run exits with status
+1 and a diagnostic on stderr (including with `--quiet`), before reading exclusion
+status or writing a report. Retry after the first run finishes. `--dry-run` and
+`--report-only` can still run concurrently. Give them a separate report path if
+you want to keep the mutation run's report.
+
+The lock is released on exit and on handled interrupts (INT, TERM, HUP). After
+a crash or SIGKILL, pause scheduled runs and hold off on manual runs during
+recovery. Read `mutation.lock/pid`, if present. Verify that the recorded process
+is no longer an active `tm-exclusions` run and that no `tm-exclusions` or `tmutil` process from
+the interrupted run is still running. Once confirmed, remove the `pid` file
+and then remove the empty `mutation.lock` directory with `rmdir`. Retry the
+command and resume the schedule.
 
 ### Report destination preference
 
