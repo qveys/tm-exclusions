@@ -28,6 +28,7 @@ new_home() {
     mkdir -p "$H/bin" "$H/.config/tm_exclusions" "$H/proj/node_modules" "$H/proj/__pycache__" \
         "$H/.npm/_npx" "$H/.cache/other"
     : > "$H/excluded"
+    : > "$H/unknown"
     : > "$H/tmutil.calls"
     cat > "$H/catalog.conf" <<CONF
 #@Node.js
@@ -41,6 +42,7 @@ CONF
 #!/bin/sh
 echo "\$*" >> "$H/tmutil.calls"
 if [ "\$1" = isexcluded ]; then
+    if grep -Fxq -- "\$2" "$H/unknown"; then exit 1; fi
     if grep -Fxq -- "\$2" "$H/excluded"; then printf '[Excluded] %s\n' "\$2"; else printf '[Included] %s\n' "\$2"; fi
 fi
 STUB
@@ -61,6 +63,30 @@ run_in_home() {
 # shellcheck disable=SC2329 # invoked through assert_true
 calls_lack() {
     ! grep -Fq -- "$1" "$H/tmutil.calls"
+}
+
+# shellcheck disable=SC2329 # invoked through assert_true
+calls_lack_line() {
+    ! grep -Fxq -- "$1" "$H/tmutil.calls"
+}
+
+# True when a "removeexclusion <argument>" line of file $1 gives, evaluated as
+# a shell would, exactly one argument equal to path $2 (a report line ends the
+# argument at " [" with its config location, the terminal line at the end).
+# shellcheck disable=SC2329 # invoked through assert_true
+removal_arg_is_safe() {
+    local line arg want="$2"
+    while IFS= read -r line; do
+        arg="${line#*removeexclusion }"
+        arg="${arg%% \[*}"
+        arg="${arg%)}"
+        # shellcheck disable=SC2086,SC2294 # the evaluation is the point
+        eval "set -- $arg" 2>/dev/null || continue
+        if [[ "$#" -eq 1 && "$1" == "$want" ]]; then return 0; fi
+    done <<EOF
+$(grep -F -- "removeexclusion " "$1")
+EOF
+    return 1
 }
 
 echo ""
@@ -159,6 +185,89 @@ assert_true "dry-run only reads statuses" calls_lack "exclusion"
 run_in_home RC --dry-run
 assert_file_contains "$H/report" "DISABLED pattern|node_modules" "the disabled rule is still listed"
 assert_file_lacks_regex "$H/report" "still excluded by an earlier run" "no leftover line when the match is included"
+
+echo ""
+echo "--- The removal command is shell-safe (spaces, metacharacters) ---"
+new_home quoting
+mkdir -p "$H/my project/node_modules" "$H/\$(echo DEMO)/node_modules" "$H/a b&c"
+# shellcheck disable=SC2016 # the literal $HOME is expanded by the CLI
+printf 'path|$HOME/a b&c|odd path cache\npattern|node_modules|Node.js dependencies\n' > "$H/catalog.conf"
+# shellcheck disable=SC2016 # the literal $HOME is expanded by the CLI
+printf 'disable|pattern:node_modules|keep\ndisable|path:$HOME/a b&c|keep\n' > "$H/.config/tm_exclusions/custom.conf"
+printf '%s\n' "$H/my project/node_modules" "$H/\$(echo DEMO)/node_modules" "$H/a b&c" > "$H/excluded"
+RC=0
+run_in_home RC --dry-run
+assert_eq 0 "$RC" "paths with spaces and metacharacters: exits 0"
+for quoted_path in "$H/my project/node_modules" "$H/\$(echo DEMO)/node_modules" "$H/a b&c"; do
+    assert_true "the report's removal argument is one safe argument: $quoted_path" \
+        removal_arg_is_safe "$H/report" "$quoted_path"
+    assert_true "the terminal's removal argument is one safe argument: $quoted_path" \
+        removal_arg_is_safe "$H/out" "$quoted_path"
+done
+
+echo ""
+echo "--- A failing traversal or an unreadable status is an error, results kept ---"
+new_home failfind
+mkdir -p "$H/other/node_modules"
+printf 'pattern|node_modules|Node.js dependencies\n' > "$H/catalog.conf"
+printf 'disable|pattern:node_modules|keep\n' > "$H/.config/tm_exclusions/custom.conf"
+printf '%s\n' "$H/proj/node_modules" > "$H/excluded"
+real_find="$(command -v find)"
+cat > "$H/bin/find" <<FIND
+#!/bin/sh
+"$real_find" "\$@"
+echo "find: '$H/locked': denied" >&2
+exit 1
+FIND
+chmod +x "$H/bin/find"
+RC=0
+run_in_home RC --dry-run
+assert_file_contains "$H/report" "ERROR Incomplete scan: $H (find: '$H/locked': denied)" \
+    "a failed walk is reported with its diagnostic"
+assert_file_lacks_regex "$H/report" "Errors: +0" "the error count is not zero"
+assert_file_contains "$H/report" "DISABLED $H/proj/node_modules (still excluded by an earlier run" \
+    "what the walk did list is still reported"
+rm -f "$H/bin/find"
+
+new_home unknownstatus
+mkdir -p "$H/other/node_modules"
+# shellcheck disable=SC2016 # the literal $HOME is expanded by the CLI
+printf 'pattern|node_modules|Node.js dependencies\npath|$HOME/.npm/_npx|npx package cache\n' > "$H/catalog.conf"
+# shellcheck disable=SC2016 # the literal $HOME is expanded by the CLI
+printf 'disable|pattern:node_modules|keep\ndisable|path:$HOME/.npm/_npx|keep\n' > "$H/.config/tm_exclusions/custom.conf"
+printf '%s\n' "$H/proj/node_modules" > "$H/excluded"
+printf '%s\n' "$H/other/node_modules" "$H/.npm/_npx" > "$H/unknown"
+RC=0
+run_in_home RC --dry-run
+assert_file_contains "$H/report" "ERROR Unable to determine Time Machine exclusion status: $H/other/node_modules" \
+    "a pattern match with an unknown status is an error"
+assert_file_contains "$H/report" "ERROR Unable to determine Time Machine exclusion status: $H/.npm/_npx" \
+    "a path with an unknown status is an error"
+assert_file_lacks_regex "$H/report" "Errors: +0" "the unknown statuses are counted"
+assert_file_contains "$H/report" "DISABLED $H/proj/node_modules (still excluded by an earlier run" \
+    "the readable match is still reported"
+
+echo ""
+echo "--- A tab in the path, and a match nested in an included match ---"
+new_home tabpath
+mkdir -p "$H/tab"$'\t'"name/node_modules"
+printf 'disable|pattern:node_modules|keep\n' > "$H/.config/tm_exclusions/custom.conf"
+printf '%s\n' "$H/tab"$'\t'"name/node_modules" > "$H/excluded"
+RC=0
+run_in_home RC --dry-run
+assert_file_contains "$H/report" "DISABLED $H/tab"$'\t'"name/node_modules (still excluded by an earlier run" \
+    "the full path with its tab is reported"
+assert_true "only the full path is queried, never its first tab field" calls_lack_line "isexcluded $H/tab"
+
+new_home nested
+mkdir -p "$H/proj/node_modules/inner/node_modules"
+printf 'disable|pattern:node_modules|keep\n' > "$H/.config/tm_exclusions/custom.conf"
+printf '%s\n' "$H/proj/node_modules/inner/node_modules" > "$H/excluded"
+RC=0
+run_in_home RC --dry-run
+assert_file_contains "$H/report" "DISABLED $H/proj/node_modules/inner/node_modules (still excluded by an earlier run" \
+    "an excluded match under an included match is found"
+assert_file_lacks_regex "$H/report" "DISABLED $H/proj/node_modules \(still" "the included parent is not reported"
 
 echo ""
 echo "--- Several spellings of one disabled target ---"

@@ -3246,6 +3246,16 @@ EOF
     RULE_CATEGORY=""
 }
 
+# Report one path a disabled rule left excluded: the report line and the
+# terminal line both end with the removal argument, shell-quoted (printf %q,
+# Bash 3.2) so the command can be pasted whatever the path holds.
+report_disabled_still_excluded() {
+    local quoted
+    quoted="$(printf '%q' "$1")"
+    add_report_line "DISABLED ${1} (${MSG_DISABLED_STILL_EXCLUDED} ${quoted})"
+    log_info "  ${MSG_DISABLED_STILL_EXCLUDED} ${quoted}"
+}
+
 # One report line per built-in rule a disable| entry removed, and one more for
 # each path such a rule used to manage that is still excluded: the exclusion is
 # left in place, so the report says why instead of leaving it unexplained.
@@ -3253,7 +3263,7 @@ EOF
 # the scan root, read-only, to find what its matches left excluded. A prune rule
 # never excluded anything, so it has nothing to list.
 report_disabled_rules() {
-    local id kind target category context path matches
+    local id kind target category context path matches status
     [[ -n "$CONF_DISABLED_RULES" ]] || return 0
     while IFS='|' read -r id kind target category context; do
         [[ -n "$id" ]] || continue
@@ -3268,8 +3278,10 @@ report_disabled_rules() {
         while IFS= read -r path; do
             [[ -n "$path" && -e "$path" ]] || continue
             if tm_is_excluded "$path"; then
-                add_report_line "DISABLED ${path} (${MSG_DISABLED_STILL_EXCLUDED})"
-                log_info "  ${MSG_DISABLED_STILL_EXCLUDED} ${path}"
+                report_disabled_still_excluded "$path"
+            else
+                status=$?
+                if [[ "$status" -ne 1 ]]; then record_error "$MSG_CHECK_FAILED $path"; fi
             fi
         done <<EOF
 ${matches}
@@ -3283,31 +3295,36 @@ EOF
 }
 
 # Read-only discovery for the disabled pattern rules: walk the scan root with
-# the scan's bounds (depth 6, prune zones, the pattern guards) and report each
-# match tmutil still lists as excluded. Nothing is added or removed. Needs
-# tmutil: without it no path is ever excluded.
+# the scan's bounds (depth 6, prune zones, newline and photo-library paths) and
+# report each match tmutil still lists as excluded. Nothing is added or removed.
+# Unlike the scan, a match is never a stopping point: nothing is excluded here,
+# so a match left included can still hold an excluded one (proj/node_modules
+# included, proj/node_modules/inner/node_modules excluded). Needs tmutil:
+# without it no path is ever excluded.
 report_disabled_pattern_exclusions() {
     local scan_root="${HOME}" id kind target category context
-    local uncond="" cond="" found matches paths candidate
+    local names="" found found_errors matches paths candidate line n status
+    local -a rule_category=() rule_context=()
     [[ "${HAS_TMUTIL}" -eq 1 ]] || return 0
+    n=0
     while IFS='|' read -r id kind target category context; do
         [[ -n "$id" && "$kind" = pattern ]] || continue
-        if pattern_is_guarded "$target"; then
-            cond="${cond}${target}"$'\n'
-        else
-            uncond="${uncond}${target}"$'\n'
-        fi
+        names="${names}${target}"$'\n'
+        rule_category[n]="$category"
+        rule_context[n]="$context"
+        n=$((n + 1))
     done <<EOF
 ${CONF_DISABLED_RULES}
 EOF
-    [[ -n "$uncond" || -n "$cond" ]] || return 0
+    [[ -n "$names" ]] || return 0
     make_tmp_file found disabled_found || return 0
+    make_tmp_file found_errors disabled_errors || return 0
     make_tmp_file matches disabled_matches || return 0
     make_tmp_file paths disabled_paths || return 0
 
     # Same shape as the scan: newline paths and photo libraries are pruned, so
-    # are the prune zones; an unguarded match is listed then not descended into.
-    local name root_glob
+    # are the prune zones. The pattern guards are applied to each match below.
+    local name root_glob first=1
     set -- "$scan_root" -maxdepth 6 -path "*"$'\n'"*" -prune -o -iname '*.photoslibrary' -prune -o
     if [[ -n "${CONF_PRUNES}" ]]; then
         while IFS= read -r root_glob; do
@@ -3319,37 +3336,26 @@ EOF
 ${CONF_PRUNES}
 EOF
     fi
-    local have_group=0 first
-    if [[ -n "$uncond" ]]; then
-        set -- "$@" '(' -type d '('
-        first=1
-        while IFS= read -r name; do
-            [[ -z "$name" ]] && continue
-            if [[ "$first" -eq 1 ]]; then first=0; else set -- "$@" -o; fi
-            set -- "$@" -name "$name"
-        done <<EOF
-${uncond}
+    set -- "$@" '(' -type d '('
+    while IFS= read -r name; do
+        [[ -z "$name" ]] && continue
+        if [[ "$first" -eq 1 ]]; then first=0; else set -- "$@" -o; fi
+        set -- "$@" -name "$name"
+    done <<EOF
+${names}
 EOF
-        set -- "$@" ')' -print -prune ')'
-        have_group=1
+    set -- "$@" ')' -print ')'
+    # A failed traversal is an error, but what it listed is still checked.
+    if ! find "$@" > "$found" 2>"$found_errors"; then
+        RULE_CONTEXT=""
+        RULE_CATEGORY=""
+        record_scan_failure "$scan_root" "$found_errors"
     fi
-    if [[ -n "$cond" ]]; then
-        [[ "$have_group" -eq 1 ]] && set -- "$@" -o
-        set -- "$@" '(' -type d '('
-        first=1
-        while IFS= read -r name; do
-            [[ -z "$name" ]] && continue
-            if [[ "$first" -eq 1 ]]; then first=0; else set -- "$@" -o; fi
-            set -- "$@" -name "$name"
-        done <<EOF
-${cond}
-EOF
-        set -- "$@" ')' -print ')'
-    fi
-    find "$@" > "$found" 2>/dev/null || true
 
     # Pair each directory with the first disabled rule whose glob matches its
-    # name and whose guard accepts it. `case` with extglob off, as the scan does.
+    # name and whose guard accepts it. `case` with extglob off, as the scan
+    # does. The matches file stores the rule number before the tab, so a tab in
+    # the path (the last field) cannot shift the other fields.
     local extglob_was_on=0 dir base rc
     if shopt -q extglob; then extglob_was_on=1; fi
     shopt -u extglob
@@ -3359,8 +3365,10 @@ EOF
             *) continue ;;
         esac
         base="${dir##*/}"
+        n=-1
         while IFS='|' read -r id kind target category context; do
             [[ -n "$id" && "$kind" = pattern ]] || continue
+            n=$((n + 1))
             # shellcheck disable=SC2254
             case "$base" in
                 $target)
@@ -3368,7 +3376,7 @@ EOF
                     pattern_match_allowed "$target" "$dir" || rc=$?
                     [[ "$rc" -eq 0 ]] || continue
                     is_pruned "$dir" && continue
-                    printf '%s\t%s\t%s\n' "$dir" "$category" "$context" >> "$matches"
+                    printf '%s\t%s\n' "$n" "$dir" >> "$matches"
                     printf '%s\n' "$dir" >> "$paths"
                     break
                     ;;
@@ -3379,15 +3387,20 @@ EOF
     done < "$found"
     if [[ "$extglob_was_on" -eq 1 ]]; then shopt -s extglob; fi
 
-    # One parallel read of every candidate, then a lookup per path.
+    # One parallel read of every candidate, then a lookup per path. A status
+    # tmutil cannot give (2) is reported, never read as "included".
     [[ -s "$paths" ]] || return 0
     status_prefetch_file "$paths"
-    while IFS=$'\t' read -r candidate category context; do
+    while IFS= read -r line; do
+        n="${line%%$'\t'*}"
+        candidate="${line#*$'\t'}"
+        RULE_CATEGORY="${rule_category[n]}"
+        RULE_CONTEXT="${rule_context[n]}"
         if tm_is_excluded "$candidate"; then
-            RULE_CATEGORY="$category"
-            RULE_CONTEXT="$context"
-            add_report_line "DISABLED ${candidate} (${MSG_DISABLED_STILL_EXCLUDED})"
-            log_info "  ${MSG_DISABLED_STILL_EXCLUDED} ${candidate}"
+            report_disabled_still_excluded "$candidate"
+        else
+            status=$?
+            if [[ "$status" -ne 1 ]]; then record_error "$MSG_CHECK_FAILED $candidate"; fi
         fi
     done < "$matches"
     status_prefetch_reset
