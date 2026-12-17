@@ -32,6 +32,8 @@ check_completion() {
 check_completion 'tm-exclusions --des' 'tm-exclusions --desktop-report '
 check_completion 'tm-exclusions --lang f' 'tm-exclusions --lang fr '
 check_completion 'tm-exclusions --lang=e' 'tm-exclusions --lang=en '
+check_completion 'tm-exclusions --export-brewfile tar' 'tm-exclusions --export-brewfile target\ with\ spaces '
+check_completion 'tm-exclusions --export-brewfile=tar' 'tm-exclusions --export-brewfile=target\ with\ spaces '
 check_completion 'tm-exclusions --add pru' 'tm-exclusions --add prune '
 check_completion 'tm-exclusions --add path tar' 'tm-exclusions --add path target\ with\ spaces '
 check_completion 'tm-exclusions --add keep tar' 'tm-exclusions --add keep target\ with\ spaces '

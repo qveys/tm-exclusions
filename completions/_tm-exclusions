@@ -13,6 +13,7 @@ _arguments -S \
   '--force[Also remove missing paths with --uninstall]' \
   '--desktop-report[Copy the report to the Desktop]' \
   '--inventory[Include the installed software inventory]' \
+  '--export-brewfile=[Export the Homebrew inventory to a Brewfile]:file:_files' \
   '--no-size[Skip disk size measurements]' \
   '(-v --verbose)'{-v,--verbose}'[Show every path]' \
   '--trace[Trace visited directories and actions]' \
