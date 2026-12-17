@@ -49,6 +49,7 @@ declare_i18n_en() {
     MSG_HELP_FORCE="  --force            With --uninstall, also remove matched paths that no longer exist"
     MSG_HELP_DESKTOP_REPORT="  --desktop-report   Write a report copy to ~/Desktop (default: off)"
     MSG_HELP_INVENTORY="  --inventory        Add the installed apps, Homebrew and PATH tools inventory to the report (default: off)"
+    MSG_HELP_NO_SIZE="  --no-size          Skip disk size measurements for exclusion paths"
     MSG_HELP_LANG="  --lang <en|fr>, --lang=<en|fr>  Set output language"
     MSG_HELP_TMUX="  --tmux             Run in a two-pane tmux interface (progress + log stream; requires tmux)"
     MSG_HELP_VERSION="  --version          Show version"
