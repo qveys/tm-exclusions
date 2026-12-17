@@ -183,6 +183,22 @@ assert_exit_code 1 "export rejects --report-only" \
 assert_exit_code 1 "export rejects --inventory" \
     bash "$TM_EXCLUSIONS" --inventory --export-brewfile "$TEST_DIR/work/x"
 
+export EDITOR="$TEST_DIR/bin/sudo"
+truncate_calls
+for config_option in --help --version --list --edit --init; do
+    run_cli 1 "$TEST_DIR/out-command-first" "$config_option" --export-brewfile "$TEST_DIR/work/x"
+    assert_file_contains "$TEST_DIR/out-command-first" "Cannot combine --export-brewfile" \
+        "$config_option followed by export reports a conflict"
+    run_cli 1 "$TEST_DIR/out-export-first" --export-brewfile "$TEST_DIR/work/x" "$config_option"
+    assert_file_contains "$TEST_DIR/out-export-first" "Cannot combine --export-brewfile" \
+        "export followed by $config_option reports a conflict"
+done
+assert_exit_code 1 "help rejects the equals form of export" \
+    bash "$TM_EXCLUSIONS" --help "--export-brewfile=$TEST_DIR/work/x"
+assert_true "conflicts create no user config" not test -e "$HOME/.config/tm_exclusions"
+assert_eq "" "$(cat "$SUDO_CALLS")" "conflicts never invoke the editor stub"
+assert_eq "" "$(cat "$BREW_CALLS")" "conflicts never invoke brew"
+
 echo ""
 echo "--- Standard modes and --inventory produce no Brewfile ---"
 truncate_calls

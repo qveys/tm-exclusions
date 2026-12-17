@@ -50,6 +50,7 @@ INVENTORY=0
 # --export-brewfile <file>: standalone `brew bundle dump` to an explicit path
 # (#220). Empty means no export; standard modes never write a Brewfile.
 EXPORT_BREWFILE=""
+EXPORT_CONFIG_CONFLICT=0
 EXPORT_BREWFILE_TMP=""
 
 # Counters for report
@@ -4447,6 +4448,7 @@ show_help() {
     echo "${MSG_HELP_DESKTOP_REPORT}"
     echo "${MSG_HELP_INVENTORY}"
     echo "${MSG_HELP_EXPORT_BREWFILE}"
+    echo "${MSG_HELP_NO_SIZE}"
     echo "${MSG_HELP_LANG}"
     echo "${MSG_HELP_TMUX}"
     echo "${MSG_HELP_VERSION}"
@@ -4530,8 +4532,10 @@ show_version() {
 # ---------------------------------------------------------------------------
 # Argument parsing
 # ---------------------------------------------------------------------------
-# Select the language before any diagnostic and skip --add's literal operands.
+# Select the language and detect export conflicts before terminal config
+# commands can stop parsing. Skip literal operands while scanning for options.
 prescan_args() {
+    local export_requested=0 config_requested=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --quiet|-q)
@@ -4545,17 +4549,30 @@ prescan_args() {
             --lang=*)
                 LANG_OVERRIDE="${1#*=}"
                 ;;
+            --help|-h|--version|--list|--edit|--init)
+                config_requested=1
+                ;;
             --add)
+                config_requested=1
                 [[ $# -ge 4 ]] || break
                 shift 3
                 ;;
             --export-brewfile)
+                export_requested=1
                 [[ $# -ge 2 ]] || break
-                shift
+                if [[ "$2" != --* ]]; then
+                    shift
+                fi
+                ;;
+            --export-brewfile=*)
+                export_requested=1
                 ;;
         esac
         shift
     done
+    if [[ "$export_requested" -eq 1 && "$config_requested" -eq 1 ]]; then
+        EXPORT_CONFIG_CONFLICT=1
+    fi
 }
 
 parse_args() {
@@ -4592,6 +4609,9 @@ parse_args() {
                 ;;
             --inventory)
                 INVENTORY=1
+                ;;
+            --no-size)
+                TM_EXCLUSIONS_SKIP_DU=1
                 ;;
             --export-brewfile)
                 if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
@@ -4694,6 +4714,11 @@ main() {
     detect_language
 
     init_ui
+
+    if [[ "$EXPORT_CONFIG_CONFLICT" -eq 1 ]]; then
+        log_error "${MSG_ERROR_EXPORT_CONFLICT}"
+        exit 1
+    fi
 
     # Parse arguments fully
     parse_args "$@"

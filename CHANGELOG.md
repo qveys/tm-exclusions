@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - **`--export-brewfile <file>` exports a restore manifest for Homebrew packages** ([#220](https://github.com/qveys/tm-exclusions/issues/220)): a standalone `brew bundle dump` of the installed formulae, casks and taps to an explicitly chosen path, for reinstalling with `brew bundle --file <file>` after a restore. It runs without scanning, modifying exclusions, sudo or a report, and no other mode writes a Brewfile; combining it with a run mode, config command, `--inventory` or `--tmux` exits 1. The dump goes to a temporary file beside the destination and replaces it only after success, so a failed refresh keeps the previous export. Missing Homebrew, a failed dump or an unwritable destination exits nonzero with a localized (en/fr) diagnostic. Covered by `tests/test_export_brewfile.sh` (stubbed `brew`, temporary HOME, destinations with spaces).
 
+### Changes
+
+- **Quick exclusion audits with `--no-size`** ([#223](https://github.com/qveys/tm-exclusions/issues/223)). The flag skips disk size measurements for exclusion paths, like `TM_EXCLUSIONS_SKIP_DU=1`.
+
 ## v1.4.2
 
 ### Documentation
