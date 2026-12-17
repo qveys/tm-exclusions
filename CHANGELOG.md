@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Changes
+
+- **Quick exclusion audits with `--no-size`** ([#223](https://github.com/qveys/tm-exclusions/issues/223)). The flag skips disk size measurements for exclusion paths, like `TM_EXCLUSIONS_SKIP_DU=1`.
 - Repeating `--add` for the same custom rule type and literal target succeeds without changing the existing rule.
 
 ## v1.4.2
