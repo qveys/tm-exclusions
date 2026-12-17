@@ -1,7 +1,8 @@
 # Housekeeper (qveys/my-housekeeper) : handlers activés pour ce dépôt.
 #
-# Désactivés exprès : `triage`, `stale` et `sync-labels` doublent déjà
-# .github/workflows/triage.yml et stale.yml (et il n'y a pas de .github/labels.yml) ;
+# Désactivés exprès : `triage`, `normalize-title` et `stale` doublent déjà
+# .github/workflows/triage.yml (qui contient aussi son propre job normalize-title,
+# aux règles différentes) et stale.yml ; `sync-labels` n'a pas de .github/labels.yml ;
 # `commit-message-check` refuserait les trailers Co-Authored-By de l'historique
 # (le hook .githooks/commit-msg couvre déjà le format) ; `dependency-scan` et
 # `logging-guard` exigent des scripts Swift absents d'un CLI Bash ;
@@ -22,6 +23,8 @@ handlers:
   secret-scan:
     enabled: true
     checkPolicy: gating
+    # Branche dont les push sont scannés (défaut : main). Un scan de push couvre tout l'historique.
+    baseBranch: master
   require-up-to-date:
     enabled: true
     checkPolicy: informational
@@ -34,7 +37,5 @@ handlers:
       - CODE_OF_CONDUCT.md
       - .github/CODEOWNERS
       - .github/PULL_REQUEST_TEMPLATE.md
-  normalize-title:
-    enabled: true
   conflict-resolve:
     enabled: true
