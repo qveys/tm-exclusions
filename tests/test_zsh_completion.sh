@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 # Extract option arms from parse_args, including aliases. Discard the wildcard
 # for --lang=* and normalize both forms to the same option name.
 sed -n '/^parse_args() {/,/^}/p' "$root/tm_exclusions.sh" |
-    sed -n 's/^ *\(-[a-z][^)]*\|--[a-z][^)]*\))$/\1/p' |
+    sed -n 's/^ *\(--*[a-z][^)]*\))$/\1/p' |
     tr '|' '\n' | sed 's/=\*$//' | LC_ALL=C sort -u > "$work/parser"
 grep -Eo -- '--[a-z][a-z-]*=?|-[a-z][,}]' "$completion" |
     sed 's/[=,}]$//' | LC_ALL=C sort -u > "$work/completion"

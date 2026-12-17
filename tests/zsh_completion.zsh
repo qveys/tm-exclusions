@@ -10,7 +10,7 @@ zpty -w editor "
   TMOUT=5
   fpath=(${(q)${1:h}} \"\${fpath[@]}\")
   autoload -Uz compinit
-  compinit -D || exit 1
+  compinit -D -u || exit 1
   bindkey -e
   show_buffer() { print -r -- :BUFFER:\$BUFFER:END:; }
   zle -N show_buffer
