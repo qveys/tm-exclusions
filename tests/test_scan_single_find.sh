@@ -298,30 +298,29 @@ assert_files_equal "$TEST_DIR/b_ref_dirs" "$TEST_DIR/b_raw_full_dirs" \
 # Scenario C — extglob-literal regression: (path, pattern) pairs themselves.
 # On Bash 3.2, `[[ $base == $pattern ]]` reads extended globs (+(…), @(…), …)
 # even with extglob off, diverging from `find -name`; `case` does not. A
-# literal directory named `+(cache)` must be tagged only with the pattern
-# `+(cache)`, and `cache` only with `cache`. Run in --uninstall mode (the
+# literal directory named `+(artifact)` must be tagged only with the pattern
+# `+(artifact)`, and `artifact` only with `artifact`. Run in --uninstall mode (the
 # kept-prefix prune is bypassed there) so every tagged pair is processed and
 # visible in the report as `REMOVE <path> [file:line | pattern|<pat> | …]`.
-# The CLI is run with /bin/bash (Bash 3.2.57 on macOS) when available, so the
-# pre-fix `[[ == ]]` tagging actually fails here.
+# Using the pinned test shell lets Bash 3.2 catch the mis-tagging that
+# the pre-fix `[[ == ]]` would cause.
 # ---------------------------------------------------------------------------
 echo ""
-echo "--- Extglob-literal tagging regression (+(cache) vs cache) ---"
+echo "--- Extglob-literal tagging regression (+(artifact) vs artifact) ---"
 
 C_HOME="$TEST_DIR/c"
 C_CONF="$TEST_DIR/c-default.conf"
 mkdir -p "$C_HOME/.config/tm_exclusions"
-mkdir -p "$C_HOME/p1/+(cache)" "$C_HOME/p2/cache" "$C_HOME/p3/cachecache"
+mkdir -p "$C_HOME/p1/+(artifact)" "$C_HOME/p2/artifact" "$C_HOME/p3/artifactartifact"
 cat > "$C_CONF" <<'CONF'
 # extglob-looking pattern must stay a literal glob for find -name
-pattern|+(cache)|extglob literal plus
-pattern|cache|plain cache
+pattern|+(artifact)|extglob literal plus
+pattern|artifact|plain artifact
 CONF
 
 C_PATTERNS="$(grep -hE '^pattern\|' "$C_CONF" | cut -d'|' -f2)"
 
-BASH32="/bin/bash"
-[[ -x "$BASH32" ]] || BASH32="bash"
+BASH32="$TEST_BASH"
 
 reset_find_logs
 assert_exit_code 0 \
