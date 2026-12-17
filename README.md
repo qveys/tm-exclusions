@@ -346,6 +346,7 @@ Other:
   --desktop-report Write a report copy to ~/Desktop (default: off; avoids clutter on cron/launchd runs)
   --inventory      Add the installed apps, Homebrew and PATH tools inventory to the report (default: off)
   --export-brewfile <file>  Dump installed Homebrew packages and taps to a Brewfile (standalone, default: off)
+  --export-fixed-paths <file>  Export fixed-path exclusions as commented config rules (standalone)
   --no-size        Skip disk size measurements for exclusion paths
   --lang <fr|en>, --lang=<fr|en>  Force language
   --tmux           Two-pane tmux interface (progress/status + debug log stream; requires tmux)
@@ -436,6 +437,33 @@ the reason) and failed entries; a refused or unverified removal exits non-zero.
 end of input, or no terminal removes nothing. Sticky exclusions and the
 filesystem are never touched, and `--audit` stays read-only. Run `--audit` first
 to see what exists.
+
+### Migrate fixed-path exclusions
+
+On the source Mac, save a template for an extra config file:
+
+```bash
+tm-exclusions --export-fixed-paths ~/Documents/time-machine-migration.conf
+```
+
+The command reads fixed-path exclusions from the Time Machine preferences
+using the same reader as `--audit`. It creates a private file (mode `0600`)
+and refuses an existing destination. It reports paths that no longer exist,
+cannot be verified, conflict with a `keep` rule, or cannot be represented in
+the config format. If the preferences are unreadable or malformed, the
+command exits with an error and creates no template.
+
+On the destination Mac, review the original absolute paths and edit them to
+match that Mac. Remove the leading `#` only from the `#path|…` rules you want
+to use. Then preview the selected rules:
+
+```bash
+TM_EXCLUSIONS_EXTRA_CONF=~/Documents/time-machine-migration.conf tm-exclusions --dry-run
+```
+
+To apply them after reviewing the preview, rerun with the same extra config file
+and omit `--dry-run`. The selected rules follow the destination Mac's normal
+`path` behavior and `keep` protections.
 
 ### Brewfile export
 

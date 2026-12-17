@@ -57,7 +57,7 @@ case "$key" in
     SkipPaths.*)
         n="${key#SkipPaths.}"
         value="$(sed -n "$((n + 1))p" "$PL_DATA")"
-        if [ "$4" = -n ]; then printf '%s' "$value"; else printf '%s\n' "$value"; fi
+        if [ "$6" = -n ]; then printf '%s' "$value"; else printf '%s\n' "$value"; fi
         ;;
 esac
 STUB

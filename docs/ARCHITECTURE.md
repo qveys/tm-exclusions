@@ -13,7 +13,7 @@ main()
   ├── parse_args() and validate mode and force combinations
   ├── cmd_export_brewfile()       ← standalone --export-brewfile (exits before config/scan; no tmutil, no sudo)
   ├── Handle config commands (--init, --add, --list, --edit, --help, --version)
-  ├── Handle standalone commands (--audit, --status, --clean-stale): own flow, exit before the scan
+  ├── Handle standalone commands (--audit, --status, --clean-stale, --export-fixed-paths): own flow, exit before the scan
   ├── tmux_launch()               ← optional --tmux (interactive TTY only; exits with the inner run's status)
   ├── acquire_mutation_lock()     ← apply and uninstall, except --dry-run
   ├── check_environment()
@@ -171,7 +171,7 @@ After either privileged route, the tool reads the status of the path passed to `
 
 After a successful `sudo tmutil removeexclusion -p`, `tm_verify_fixed_removal()` invokes `xattr` without an additional `sudo` to check for a sticky exclusion when both the item and its parent still report `Excluded`. If `xattr` cannot read the item (for example, `Permission denied` on a mode `000` item), `--uninstall` reports `ERROR` even though the removal command succeeded. The error repeats whenever a run again succeeds at the privileged removal and reaches this check while the item remains unreadable and the parent remains excluded; a run without usable sudo reports `BLOCKED` for the privileged step instead.
 
-### Inspection and cleanup commands (`--status`, `--audit`, `--clean-stale`)
+### Inspection, cleanup, and fixed-path migration
 
 `main()` dispatches these right after the config commands, before the tmux
 hand-off, the mutation lock, `load_config()` of the run, the scan and
@@ -209,8 +209,8 @@ and the preferences for fixed-path ones.
   before any list is printed; an unreadable fixed-path source is reported and
   marks the audit incomplete (never an empty list). It performs no mutation and no
   `sudo` call.
-- **`--clean-stale`** (`cmd_clean_stale`): the only command of the three that can
-  mutate. It resolves the root physically from the working directory. Candidates
+- **`--clean-stale`** (`cmd_clean_stale`): can remove fixed-path exclusions
+  after confirmation. It resolves the root physically from the working directory. Candidates
   are fixed-path entries with a missing target whose nearest existing ancestor
   places it inside that physical root and with no matching current rule. The
   preview is printed; `--dry-run` stops there. The prompt needs a foreground
@@ -219,6 +219,17 @@ and the preferences for fixed-path ones.
   list is re-read, the root's device and inode are re-checked, and the target's
   absence, volume and physical location are checked again. Afterwards the list is
   read to verify the removals. It never runs inside the apply or uninstall flows.
+- **`--export-fixed-paths`** (`cmd_export_fixed_paths`): reuses
+  `tm_read_fixed_paths`, which uses structured `plutil` reads for the
+  `SkipPaths` array and its string elements. The export loads the current
+  configuration for `keep_blocks` and checks each distinct path in byte order.
+  It reports missing or unverifiable paths and skips targets containing
+  config delimiters, control characters, the literal `$HOME` token or glob
+  metacharacters. After validation it creates the destination with noclobber
+  and sets mode `0600` before writing each eligible absolute path as a commented rule.
+  The command reads the source preferences and config as the current user.
+  The export is its only durable write. Uncommented rules use the normal loader
+  through `TM_EXCLUSIONS_EXTRA_CONF`.
 
 ### tmutil Wrappers
 
@@ -495,6 +506,7 @@ saved detail list with their rule context; default stdout only shows their count
 | `--desktop-report` | CLI flag: always enables the Desktop copy (no `--no-desktop-report`) |
 | `--inventory` / `setting\|inventory\|true` | Include the informational inventory in the report (off by default; the flag always enables it, `TM_EXCLUSIONS_SKIP_INVENTORY=1` still wins) |
 | `--export-brewfile <file>` | Standalone `brew bundle dump` to an explicit path (opt-in; nothing is written unless the flag is given) |
+| `--export-fixed-paths <file>` | Standalone export of commented path rules to a new private template |
 | `TM_EXCLUSIONS_REPORT_DESKTOP` | When **set**, overrides config: `1` enables the Desktop copy, any other value (including `0`) disables it |
 | `TM_EXCLUSIONS_DEBUG_FIFO` | If set to a path, append the same `log_info` lines to **FD 5**. For a **named FIFO**, the script opens **read+write** (`exec 5<>`) so `open` does not block waiting for another process; regular files use append-only open. |
 
@@ -554,7 +566,7 @@ analytics are disabled for the dump.
 
 ## Language Detection / Override
 
-1. Use the last language specified with `--lang <en|fr>` or `--lang=<en|fr>`. The pre-scan skips the three literal `--add` operands and the `--export-brewfile` path operand, and accepts a language flag after them.
+1. Use the last language specified with `--lang <en|fr>` or `--lang=<en|fr>`. The pre-scan skips the three literal `--add` operands and the path operand for standalone exports, and accepts a language flag after them.
 2. Otherwise, check locale env vars (`LC_ALL`, `LC_MESSAGES`, `LC_CTYPE`, then `LANG`).
 3. Default to English.
 

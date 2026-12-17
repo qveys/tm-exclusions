@@ -54,7 +54,8 @@ INVENTORY=0
 # --export-brewfile <file>: standalone `brew bundle dump` to an explicit path
 # (#220). Empty means no export; standard modes never write a Brewfile.
 EXPORT_BREWFILE=""
-EXPORT_CONFIG_CONFLICT=0
+EXPORT_FIXED_PATHS=""
+EXPORT_CONFIG_CONFLICT=""
 INSPECTION_CONFIG_CONFLICT=0
 EXPORT_BREWFILE_TMP=""
 
@@ -4915,7 +4916,7 @@ cmd_status() {
     return 0
 }
 
-# ---- readers shared by --audit and --clean-stale ---------------------------
+# ---- readers shared by --audit, --clean-stale and --export-fixed-paths -----
 
 # Paths carrying the sticky exclusion attribute, from the Spotlight metadata
 # index, NUL-delimited on stdout. Status: 0 = answered, 2 = no usable index
@@ -4963,7 +4964,7 @@ tm_read_fixed_paths() {
         FIXED_STATE=failed
         return 0
     fi
-    count="$(plutil -extract SkipPaths raw -o - "$plist" 2>&1)" || rc=$?
+    count="$(plutil -extract SkipPaths raw -expect array -o - "$plist" 2>&1)" || rc=$?
     if [[ "$rc" -ne 0 ]]; then
         case "$count" in
             *"Operation not permitted"*|*"Permission denied"*|*"not permitted"*) FIXED_STATE=denied ;;
@@ -4981,7 +4982,7 @@ tm_read_fixed_paths() {
         return 0
     fi
     while [[ "$i" -lt "$count" ]]; do
-        if ! plutil -extract "SkipPaths.${i}" raw -n -o - "$plist" > "$raw" 2>/dev/null; then
+        if ! plutil -extract "SkipPaths.${i}" raw -expect string -n -o - "$plist" > "$raw" 2>/dev/null; then
             FIXED_STATE=failed
             FIXED_PATHS=""
             return 0
@@ -5011,6 +5012,78 @@ audit_fixed_unavailable() {
         denied) log_error "$MSG_FIXED_DENIED"; log_error "$MSG_FIXED_HINT" ;;
         *) log_error "$MSG_FIXED_FAILED"; log_error "$MSG_FIXED_HINT" ;;
     esac
+}
+
+cmd_export_fixed_paths() {
+    local dest="$1" path paths template rule label shown
+    local home_token
+    home_token="\$HOME"
+
+    if [[ -e "$dest" || -L "$dest" ]]; then
+        log_error "$MSG_FIXED_EXPORT_EXISTS $dest"
+        return 1
+    fi
+
+    tm_read_fixed_paths
+    case "$FIXED_STATE" in
+        ok|absent) ;;
+        *) audit_fixed_unavailable; return 1 ;;
+    esac
+
+    load_config
+    [[ "$TOTAL_ERRORS" -eq 0 ]] || return 1
+    if ! paths="$(printf '%s' "$FIXED_PATHS" | LC_ALL=C sort -u)"; then
+        log_error "$MSG_FIXED_EXPORT_BUILD_FAILED"
+        return 1
+    fi
+
+    printf -v template '# %s\n# %s\n\n' "$MSG_FIXED_EXPORT_HEADER" "$MSG_FIXED_EXPORT_REVIEW"
+    if [[ "$FIXED_SKIPPED" -gt 0 ]]; then
+        log_error "$MSG_AUDIT_FIXED_SKIPPED $FIXED_SKIPPED"
+    fi
+    while IFS= read -r path; do
+        [[ -n "$path" ]] || continue
+        # Match the path loader's field delimiter, HOME substitution and glob
+        # syntax. Control characters also break downstream line/tab records.
+        case "$path" in
+            *'|'*|*"$home_token"*|*'*'*|*'?'*|*'['*|*[[:cntrl:]]*)
+                label="$MSG_FIXED_EXPORT_UNREPRESENTABLE"
+                ;;
+            *)
+                if keep_blocks "$path"; then
+                    label="$MSG_FIXED_EXPORT_PROTECTED"
+                elif [[ ! -e "$path" ]]; then
+                    path_state "$path"
+                    if [[ "$PATH_STATE" = missing || -L "$path" ]]; then
+                        label="$MSG_FIXED_EXPORT_STALE"
+                    else
+                        label="$MSG_FIXED_EXPORT_UNKNOWN"
+                    fi
+                else
+                    printf -v rule '#path|%s|%s\n' "$path" "$MSG_FIXED_EXPORT_REASON"
+                    template="$template$rule"
+                    continue
+                fi
+                ;;
+        esac
+        printf -v shown '%q' "$path"
+        log_error "$label $shown"
+    done <<< "$paths"
+
+    [[ "$TOTAL_ERRORS" -eq 0 ]] || return 1
+    # Open only after building the template. Noclobber protects a competing
+    # export, and chmod enforces 0600 even in a directory with a default ACL.
+    if ! (
+        umask 077
+        set -C
+        exec 3> "$dest" &&
+            chmod -- 600 "$dest" &&
+            printf '%s' "$template" >&3
+    ) 2>/dev/null; then
+        log_error "$MSG_FIXED_EXPORT_WRITE_FAILED $dest"
+        return 1
+    fi
+    log_info "$MSG_FIXED_EXPORTED $dest"
 }
 
 # Physical directory usable in the newline-delimited audit and cleanup lists.
@@ -5591,6 +5664,7 @@ show_help() {
     echo "${MSG_HELP_DESKTOP_REPORT}"
     echo "${MSG_HELP_INVENTORY}"
     echo "${MSG_HELP_EXPORT_BREWFILE}"
+    echo "${MSG_HELP_EXPORT_FIXED_PATHS}"
     echo "${MSG_HELP_NO_SIZE}"
     echo "${MSG_HELP_LANG}"
     echo "${MSG_HELP_TMUX}"
@@ -5678,7 +5752,7 @@ show_version() {
 # Select the language and detect standalone-command conflicts before terminal
 # config commands can stop parsing. Skip literal operands while scanning for options.
 prescan_args() {
-    local export_requested=0 config_requested=0 inspection_requested=0 info_requested=0
+    local export_requested="" config_requested=0 inspection_requested=0 info_requested=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --quiet|-q)
@@ -5711,22 +5785,22 @@ prescan_args() {
                 [[ $# -ge 2 ]] || break
                 shift
                 ;;
-            --export-brewfile)
-                export_requested=1
+            --export-brewfile|--export-fixed-paths)
+                export_requested="${1#--}"
                 [[ $# -ge 2 ]] || break
                 if [[ "$2" != --* ]]; then
                     shift
                 fi
                 ;;
             --export-brewfile=*)
-                export_requested=1
+                export_requested=export-brewfile
                 ;;
         esac
         shift
     done
-    if [[ "$export_requested" -eq 1 ]] &&
+    if [[ -n "$export_requested" ]] &&
         [[ "$config_requested" -eq 1 || "$inspection_requested" -eq 1 || "$info_requested" -eq 1 ]]; then
-        EXPORT_CONFIG_CONFLICT=1
+        EXPORT_CONFIG_CONFLICT="$export_requested"
     fi
     if [[ "$inspection_requested" -eq 1 && "$config_requested" -eq 1 ]]; then
         INSPECTION_CONFIG_CONFLICT=1
@@ -5812,6 +5886,18 @@ parse_args() {
                     log_error "${MSG_ERROR_MISSING_ARGS}"
                     exit 1
                 fi
+                ;;
+            --export-fixed-paths)
+                if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
+                    log_error "$MSG_ERROR_MISSING_ARGS"
+                    exit 1
+                fi
+                if [[ -n "$EXPORT_FIXED_PATHS" ]]; then
+                    log_error "$MSG_FIXED_EXPORT_CONFLICT"
+                    exit 1
+                fi
+                EXPORT_FIXED_PATHS="$2"
+                shift
                 ;;
             --verbose|-v)
                 VERBOSE=1
@@ -5900,10 +5986,10 @@ main() {
 
     init_ui
 
-    if [[ "$EXPORT_CONFIG_CONFLICT" -eq 1 ]]; then
-        log_error "${MSG_ERROR_EXPORT_CONFLICT}"
-        exit 1
-    fi
+    case "$EXPORT_CONFIG_CONFLICT" in
+        export-brewfile) log_error "$MSG_ERROR_EXPORT_CONFLICT"; exit 1 ;;
+        export-fixed-paths) log_error "$MSG_FIXED_EXPORT_CONFLICT"; exit 1 ;;
+    esac
 
     if [[ "$INSPECTION_CONFIG_CONFLICT" -eq 1 ]]; then
         log_error "$MSG_ERROR_CMD_CONFLICT"
@@ -5922,6 +6008,16 @@ main() {
     if [[ "$STATUS_CHILDREN" -eq 1 && "$CONFIG_CMD" != status && "$CONFIG_CMD" != help && "$CONFIG_CMD" != version ]]; then
         log_error "$MSG_STATUS_CHILDREN_REQUIRES_STATUS"
         exit 1
+    fi
+
+    if [[ -n "$EXPORT_FIXED_PATHS" ]]; then
+        if [[ "$MODE" != apply || "$DRY_RUN" -eq 1 || -n "$CONFIG_CMD" || -n "$EXPORT_BREWFILE" ||
+            "$DESKTOP_REPORT" -eq 1 || "$INVENTORY" -eq 1 || "$TMUX_MODE" -eq 1 ]]; then
+            log_error "$MSG_FIXED_EXPORT_CONFLICT"
+            exit 1
+        fi
+        cmd_export_fixed_paths "$EXPORT_FIXED_PATHS"
+        exit $?
     fi
 
     # Standalone Brewfile export (#220): no config, no scan, no tmutil call.

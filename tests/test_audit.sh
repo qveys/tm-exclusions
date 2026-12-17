@@ -82,13 +82,13 @@ else
     printf '/:\n\tIndexing enabled.\n'
 fi
 STUB
-# plutil: -extract <key> raw -o - <file>; SkipPaths is the lines of PL_DATA.
+# plutil returns typed values from the lines of PL_DATA.
 cat > "$A_BIN/plutil" <<'STUB'
 #!/bin/sh
 [ "$1" = -extract ] || exit 2
 key="$2"
 case "${PL_MODE:-ok}" in
-    deny) echo "$6: Operation not permitted" >&2; exit 1 ;;
+    deny) echo "Operation not permitted" >&2; exit 1 ;;
     absent) echo "No value at that key path or invalid key path: $key" >&2; exit 1 ;;
     garbage) echo "unexpected" >&2; exit 1 ;;
 esac
@@ -97,7 +97,7 @@ case "$key" in
     SkipPaths.*)
         n="${key#SkipPaths.}"
         value="$(sed -n "$((n + 1))p" "$PL_DATA")"
-        if [ "$4" = -n ]; then printf '%s' "$value"; else printf '%s\n' "$value"; fi
+        if [ "$6" = -n ]; then printf '%s' "$value"; else printf '%s\n' "$value"; fi
         if [ "${PL_MODE:-ok}" = trailing-newline ]; then printf '\n'; fi
         ;;
 esac
