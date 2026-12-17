@@ -336,7 +336,7 @@ Other:
   --quiet, -q      Quiet mode (no banner, no colors, no spinners)
   --verbose, -v    Show each path instead of grouped summaries
   --trace          Trace every visited directory and action (debug log / --tmux pane)
-  --verify-adds    Re-read the status after each new exclusion (apply only; one extra lookup per write)
+  --verify-adds    Apply only: re-read the live status after each new exclusion (one extra lookup per write)
   --desktop-report Write a report copy to ~/Desktop (default: off; avoids clutter on cron/launchd runs)
   --inventory      Add the installed apps, Homebrew and PATH tools inventory to the report (default: off)
   --export-brewfile <file>  Dump installed Homebrew packages and taps to a Brewfile (standalone, default: off)
@@ -357,7 +357,7 @@ An installed copy prints the plain version.
 `--uninstall`. Invalid combinations exit with status 1 before scanning.
 
 `--verify-adds` is opt-in and applies to a plain run only (it is rejected with
-`--dry-run`, `--report-only`, `--uninstall` and config commands). After each
+`--dry-run`, `--report-only`, `--uninstall`, `--export-brewfile` and config commands). After each
 successful `tmutil addexclusion` (plain, or the privileged fixed-path fallback)
 it reads the path's effective status again, bypassing the prefetch cache, before
 counting it as `ADD`. A path that still reads as included, or whose status cannot

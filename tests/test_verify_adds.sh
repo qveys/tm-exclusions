@@ -14,7 +14,8 @@
 #     second add, no removal
 #   - already excluded paths and failed adds cost no extra read
 #   - without the flag the query count is unchanged
-#   - the flag is rejected with --dry-run, --report-only, --uninstall, --force
+#   - the flag is rejected with --dry-run, --report-only, --uninstall,
+#     --export-brewfile (nothing written, no brew/tmutil call), --force
 # Every scenario uses a throwaway HOME and stub tmutil/sudo binaries.
 # Run: bash tests/test_verify_adds.sh   (Bash 3.2 and 5)
 set -euo pipefail
@@ -214,10 +215,34 @@ for mode_flag in --dry-run --report-only --uninstall; do
     assert_true "$mode_flag rejection prints a diagnostic and runs nothing" \
         not test -s "$VA_STATE/calls"
 done
+# --export-brewfile must not silently skip the verification: reject before any
+# write, leave a preexisting destination untouched and call neither brew nor tmutil.
+cat > "$VA_BIN/brew" <<'STUB'
+#!/bin/sh
+printf 'brew %s\n' "$*" >> "$VA_STATE/calls"
+for a in "$@"; do case "$a" in --file=*) printf 'dumped\n' > "${a#--file=}" ;; esac; done
+exit 0
+STUB
+chmod +x "$VA_BIN/brew"
+printf 'original\n' > "$H/Brewfile.keep"
+for order in "--verify-adds --export-brewfile $H/Brewfile.keep" "--export-brewfile $H/Brewfile.keep --verify-adds" \
+    "--verify-adds --export-brewfile=$H/Brewfile.keep"; do
+    # shellcheck disable=SC2086 # intentional word splitting of the flag list
+    va_run "" $order
+    assert_eq 1 "$VA_RC" "rejected: $order"
+    assert_eq "original" "$(cat "$H/Brewfile.keep")" "destination untouched: $order"
+    assert_true "no brew or tmutil call: $order" not test -s "$VA_STATE/calls"
+    assert_true "diagnostic names --export-brewfile: $order" grep -q -- '--export-brewfile' "$H/err"
+done
 va_run "" --verify-adds --list
 assert_eq 1 "$VA_RC" "--verify-adds is rejected with a config command"
 va_run "" --verify-adds --help
 assert_eq 0 "$VA_RC" "--help with --verify-adds still prints help"
 assert_true "--help lists --verify-adds" grep -q -- '--verify-adds' "$H/out"
+assert_true "--help states the apply-only live-status scope" \
+    grep -qF -- '--verify-adds      Apply only: re-read the live status after each new exclusion (one extra lookup per write)' "$H/out"
+va_run "" --lang fr --verify-adds --help
+assert_true "French --help states the apply-only scope" \
+    grep -qF -- 'Application seule : relire le statut effectif' "$H/out"
 
 test_summary

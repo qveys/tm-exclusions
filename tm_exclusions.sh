@@ -5119,7 +5119,7 @@ main() {
     fi
 
     if [[ "$VERIFY_ADDS" -eq 1 && "$CONFIG_CMD" != help && "$CONFIG_CMD" != version ]] &&
-        [[ "$MODE" != apply || "$DRY_RUN" -eq 1 || -n "$CONFIG_CMD" ]]; then
+        [[ "$MODE" != apply || "$DRY_RUN" -eq 1 || -n "$CONFIG_CMD" || -n "${EXPORT_BREWFILE}" ]]; then
         log_error "$MSG_ERROR_VERIFY_REQUIRES_APPLY"
         exit 1
     fi
