@@ -116,7 +116,7 @@ of its own figure and the sum of its disjoint descendant figures. The three disk
 - **New this run**: the paths this run newly excludes (the figure formerly labelled "Space excluded"). With `--dry-run` it reads "Space that would be excluded (simulated)", with `--report-only` "Space needing exclusion".
 - **Under blocked or failed rules (upper bound)**: the paths whose exclusion was blocked (privileges) or failed. They are **not** excluded, so they are kept apart from the total above. It is an upper bound: a blocked rule can cover children that are already excluded (for example `CoreSimulator`), whose size is then counted here too. The line only appears when such a path was met. A path whose Time Machine status could not be read is not measured.
 
-None of the three lines is shown by `--uninstall` or with `TM_EXCLUSIONS_SKIP_DU=1`. Interactive terminals only: `--quiet`, pipes and `NO_COLOR` runs print no banner (`--quiet` stdout keeps only the excluded-on-disk line — the new-this-run and blocked lines stay in the saved report — but it benefits from the size-formatting fix at unit boundaries, e.g. `1048575K` now prints `1.0G` instead of `1024.0M`;
+None of the three lines is shown by `--uninstall` or with either `--no-size` or `TM_EXCLUSIONS_SKIP_DU=1`. Interactive terminals only: `--quiet`, pipes and `NO_COLOR` runs print no banner (`--quiet` stdout keeps only the excluded-on-disk line — the new-this-run and blocked lines stay in the saved report — but it benefits from the size-formatting fix at unit boundaries, e.g. `1048575K` now prints `1.0G` instead of `1024.0M`;
 the figure is in the saved report and, for non-quiet plain runs, in the printed counters).
 
 Try `bash tm_exclusions.sh --dry-run --lang fr` in your terminal.
@@ -229,6 +229,7 @@ brew install --formula ./Formula/tm-exclusions.rb
 tm-exclusions --dry-run      # 👀 Preview (no changes)
 tm-exclusions                # 🛡️ Apply all exclusions
 tm-exclusions --report-only  # 📊 Generate report only
+tm-exclusions --report-only --no-size  # Quick audit without disk size measurements
 tm-exclusions --lang en      # 🇬🇧 Force English
 ```
 
@@ -295,6 +296,7 @@ Other:
   --trace          Trace every visited directory and action (debug log / --tmux pane)
   --desktop-report Write a report copy to ~/Desktop (default: off; avoids clutter on cron/launchd runs)
   --inventory      Add the installed apps, Homebrew and PATH tools inventory to the report (default: off)
+  --no-size        Skip disk size measurements for exclusion paths
   --lang <fr|en>, --lang=<fr|en>  Force language
   --tmux           Two-pane tmux interface (progress/status + debug log stream; requires tmux)
   --version        Show version
@@ -593,7 +595,7 @@ launchctl load ~/Library/LaunchAgents/com.tm-exclusions.weekly.plist
 | `TM_EXCLUSIONS_REPORT_DESKTOP=1` | Also write a report copy to `~/Desktop` (opt-in; equivalent to `--desktop-report`; overrides `setting\|desktop_report`) |
 | `TM_EXCLUSIONS_SKIP_INVENTORY=1` | Skip the inventory block (installed apps with sizes, Homebrew, PATH and its CLI tools survey) even when `--inventory` or `setting\|inventory\|true` asks for it. The inventory is off by default |
 | `TM_EXCLUSIONS_SYSTEM_PATHS` | Colon-separated PATH directories treated as system (count only) in the PATH tools survey; default `/bin:/sbin:/usr/bin:/usr/sbin` |
-| `TM_EXCLUSIONS_SKIP_DU=1` | Skip the per-path `du` size column and the disk-usage section in the report |
+| `TM_EXCLUSIONS_SKIP_DU=1` | Equivalent to `--no-size`: skip per-path `du` measurements, the size column, and aggregate disk usage for exclusion paths |
 | `TM_EXCLUSIONS_DEBUG_FIFO` | Mirror `log_info` output to FD 5 |
 | `TM_EXCLUSIONS_TMUX_BIN` | Use this exact `tmux` binary for `--tmux` (escape hatch for unusual installs and tests; a missing/non-executable path forces the fallback) |
 | `TM_EXCLUSIONS_TMUX_NO_HOLD=1` | Close the `--tmux` panes immediately at the end instead of waiting for a keypress |
