@@ -11,6 +11,7 @@ main()
   ├── Pre-scan args for --lang and --quiet
   ├── detect_language()
   ├── parse_args() and validate mode and force combinations
+  ├── cmd_export_brewfile()       ← standalone --export-brewfile (exits before config/scan; no tmutil, no sudo)
   ├── Handle config commands (--init, --add, --list, --edit, --help, --version)
   ├── tmux_launch()               ← optional --tmux (interactive TTY only; exits with the inner run's status)
   ├── acquire_mutation_lock()     ← apply and uninstall, except --dry-run
@@ -200,6 +201,17 @@ The tool traps `EXIT`, `INT` (SIGINT), `TERM` (SIGTERM), and `HUP` (SIGHUP) via 
 ### Note on Time Machine UI
 
 Some exclusions applied via `tmutil addexclusion` (user-level "sticky" exclusions) may not be visible in System Settings > Time Machine. This is expected macOS behavior. Use `tmutil isexcluded <path>` to verify exclusion status.
+
+### Exclusions, local snapshots and backup history
+
+An exclusion only changes what Time Machine includes in **future backups on the backup destination**, for both routes above (sticky attribute and fixed-path). The tool is not retroactive and does not manage Time Machine storage:
+
+- **Future backups on the backup destination:** an excluded path is left out of later backups there.
+- **Existing backup history:** copies already stored on the backup destination remain; Time Machine manages that history and its retention, and an exclusion does not purge it.
+- **Local APFS snapshots:** Apple's Time Machine guide states that excluded items still appear in local snapshots, so an exclusion does not keep a path out of snapshots taken later either. A snapshot already taken is not rewritten and can keep holding the blocks of files it captured until Time Machine deletes it (Apple says it does so as snapshots age or as space is needed).
+- **Files on disk:** the tool only calls `tmutil isexcluded`, `addexclusion` and `removeexclusion`. It deletes no file, snapshot or backup, and has no snapshot inspection or cleanup command (out of scope).
+
+Consequence for the size figures (see "End-of-run banner and size per status"): they sum `du -sk` of the tracked paths on the Mac. They are a display value, not a prediction of space recovered on the Mac or on the backup destination. Example: a `node_modules` reported as 8 GB under **New this run** is excluded; if the folder is later deleted while a local snapshot still holds some of its blocks, the storage figure macOS shows may not change as much as the report figure suggests, and how much stays allocated cannot be derived from the 8 GB. macOS counts the space used by local snapshots as available storage, so what it calls available can include space that snapshots still hold. The README states the same rules under "What an exclusion changes (and what it does not)". Sources: Apple Support [102154](https://support.apple.com/en-tm/102154) (local snapshots and available storage) and the [Mac User Guide](https://support.apple.com/en-euro/guide/mac-help/mh15622/mac) (excluded items in local snapshots).
 
 ## Terminal presentation
 
@@ -432,6 +444,7 @@ saved detail list with their rule context; default stdout only shows their count
 | `setting\|desktop_report\|true` | Persistent opt-in for the Desktop copy at `~/Desktop/tm-exclusions_last_report.txt` |
 | `--desktop-report` | CLI flag: always enables the Desktop copy (no `--no-desktop-report`) |
 | `--inventory` / `setting\|inventory\|true` | Include the informational inventory in the report (off by default; the flag always enables it, `TM_EXCLUSIONS_SKIP_INVENTORY=1` still wins) |
+| `--export-brewfile <file>` | Standalone `brew bundle dump` to an explicit path (opt-in; nothing is written unless the flag is given) |
 | `TM_EXCLUSIONS_REPORT_DESKTOP` | When **set**, overrides config: `1` enables the Desktop copy, any other value (including `0`) disables it |
 | `TM_EXCLUSIONS_DEBUG_FIFO` | If set to a path, append the same `log_info` lines to **FD 5**. For a **named FIFO**, the script opens **read+write** (`exec 5<>`) so `open` does not block waiting for another process; regular files use append-only open. |
 
@@ -467,9 +480,31 @@ Paths are **deduplicated** before `apply_extra_paths()` runs (after the pattern 
 
 Uninstall is idempotent: removing a non-excluded path is a no-op.
 
+## Brewfile export (`--export-brewfile <file>`, #220)
+
+A standalone `brew bundle dump` to an explicitly chosen path, for rebuilding
+the Homebrew install on a new Mac (formulae, casks and taps). It dispatches
+in `main()` before config commands, `tmux_launch()` /
+`check_environment()`: no config is created or loaded, no path is scanned,
+no `tmutil` call runs, no sudo is used, and no report is written. Combining it
+with a run mode, a config command, `--inventory` or `--tmux` exits 1
+(`MSG_ERROR_EXPORT_CONFLICT`). Standard modes and `--inventory` never write
+a Brewfile.
+
+`cmd_export_brewfile()` fails with a localized diagnostic (exit 1) when
+`brew` is missing, the dump fails, or the destination is unwritable. The dump
+goes to a `mktemp` file beside the destination
+(`<file>.tmp.XXXXXX`, tracked for cleanup on exit) and `mv -f`
+replaces the destination only after a successful dump, so a failed refresh
+keeps the previous export and no stray temp file remains. The manifest
+describes packages and taps only; Homebrew configuration and service data
+need their own backups, and the destination must be a path Time Machine
+includes for the manifest to survive a restore. Homebrew auto-updates and
+analytics are disabled for the dump.
+
 ## Language Detection / Override
 
-1. Use the last language specified with `--lang <en|fr>` or `--lang=<en|fr>`. The pre-scan skips the three literal `--add` operands and accepts a language flag after them.
+1. Use the last language specified with `--lang <en|fr>` or `--lang=<en|fr>`. The pre-scan skips the three literal `--add` operands and the `--export-brewfile` path operand, and accepts a language flag after them.
 2. Otherwise, check locale env vars (`LC_ALL`, `LC_MESSAGES`, `LC_CTYPE`, then `LANG`).
 3. Default to English.
 

@@ -47,6 +47,11 @@ DESKTOP_REPORT=0
 # --inventory: include the installed apps / Homebrew / PATH inventory in the
 # report (#152). Off by default: it is informational only and slow (du, brew).
 INVENTORY=0
+# --export-brewfile <file>: standalone `brew bundle dump` to an explicit path
+# (#220). Empty means no export; standard modes never write a Brewfile.
+EXPORT_BREWFILE=""
+EXPORT_CONFIG_CONFLICT=0
+EXPORT_BREWFILE_TMP=""
 
 # Counters for report
 TOTAL_CHECKED=0
@@ -1492,6 +1497,9 @@ make_tmp_file() {
 }
 
 cleanup_tmp_files() {
+    if [[ -n "${EXPORT_BREWFILE_TMP}" ]]; then
+        rm -f -- "${EXPORT_BREWFILE_TMP}" 2>/dev/null || true
+    fi
     if [[ -n "${TMP_FILES}" ]]; then
         local f
         while IFS= read -r f; do
@@ -2914,6 +2922,45 @@ cmd_config_edit() {
     local -a editor_cmd
     read -r -a editor_cmd <<< "${editor}"
     exec "${editor_cmd[@]}" "${CUSTOM_CONF}"
+}
+
+# Standalone Brewfile export (#220): `brew bundle dump` to an explicit path.
+# No scan, no tmutil call, no sudo. The dump goes to a temporary file beside
+# the destination and replaces it only after a successful generation, so a
+# failed refresh keeps the previous export and no stray file is left behind.
+cmd_export_brewfile() {
+    local dest="$1"
+    local dest_dir
+    [[ "$dest" != -* ]] || dest="./$dest"
+    if ! command -v brew >/dev/null 2>&1; then
+        log_error "${MSG_ERROR_NO_BREW}"
+        return 1
+    fi
+    dest_dir="$(dirname -- "$dest" 2>/dev/null)" || dest_dir=""
+    if [[ -z "$dest_dir" || ! -d "$dest_dir" || ! -w "$dest_dir" ]]; then
+        log_error "${MSG_ERROR_BREWFILE_WRITE} $dest"
+        return 1
+    fi
+    if [[ -d "$dest" || ( -e "$dest" && ( ! -f "$dest" || ! -w "$dest" ) ) ]]; then
+        log_error "${MSG_ERROR_BREWFILE_WRITE} $dest"
+        return 1
+    fi
+    if ! EXPORT_BREWFILE_TMP="$(mktemp "${dest}.tmp.XXXXXX" 2>/dev/null)"; then
+        log_error "${MSG_ERROR_BREWFILE_WRITE} $dest"
+        return 1
+    fi
+    if ! HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 \
+        brew bundle dump --file="$EXPORT_BREWFILE_TMP" --force >/dev/null 2>&1; then
+        log_error "${MSG_ERROR_BREW_DUMP_FAILED}"
+        return 1
+    fi
+    if [[ -d "$dest" ]] || ! mv -f -- "$EXPORT_BREWFILE_TMP" "$dest" 2>/dev/null; then
+        log_error "${MSG_ERROR_BREWFILE_WRITE} $dest"
+        return 1
+    fi
+    EXPORT_BREWFILE_TMP=""
+    log_info "${MSG_BREWFILE_EXPORTED} $dest"
+    return 0
 }
 
 # ---------------------------------------------------------------------------
@@ -4759,6 +4806,7 @@ show_help() {
     echo "${MSG_HELP_FORCE}"
     echo "${MSG_HELP_DESKTOP_REPORT}"
     echo "${MSG_HELP_INVENTORY}"
+    echo "${MSG_HELP_EXPORT_BREWFILE}"
     echo "${MSG_HELP_NO_SIZE}"
     echo "${MSG_HELP_LANG}"
     echo "${MSG_HELP_TMUX}"
@@ -4843,8 +4891,10 @@ show_version() {
 # ---------------------------------------------------------------------------
 # Argument parsing
 # ---------------------------------------------------------------------------
-# Select the language before any diagnostic and skip --add's literal operands.
+# Select the language and detect export conflicts before terminal config
+# commands can stop parsing. Skip literal operands while scanning for options.
 prescan_args() {
+    local export_requested=0 config_requested=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --quiet|-q)
@@ -4858,13 +4908,30 @@ prescan_args() {
             --lang=*)
                 LANG_OVERRIDE="${1#*=}"
                 ;;
+            --help|-h|--version|--list|--edit|--init)
+                config_requested=1
+                ;;
             --add)
+                config_requested=1
                 [[ $# -ge 4 ]] || break
                 shift 3
+                ;;
+            --export-brewfile)
+                export_requested=1
+                [[ $# -ge 2 ]] || break
+                if [[ "$2" != --* ]]; then
+                    shift
+                fi
+                ;;
+            --export-brewfile=*)
+                export_requested=1
                 ;;
         esac
         shift
     done
+    if [[ "$export_requested" -eq 1 && "$config_requested" -eq 1 ]]; then
+        EXPORT_CONFIG_CONFLICT=1
+    fi
 }
 
 parse_args() {
@@ -4904,6 +4971,21 @@ parse_args() {
                 ;;
             --no-size)
                 TM_EXCLUSIONS_SKIP_DU=1
+                ;;
+            --export-brewfile)
+                if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
+                    log_error "${MSG_ERROR_MISSING_ARGS}"
+                    exit 1
+                fi
+                EXPORT_BREWFILE="$2"
+                shift
+                ;;
+            --export-brewfile=*)
+                EXPORT_BREWFILE="${1#*=}"
+                if [[ -z "${EXPORT_BREWFILE}" ]]; then
+                    log_error "${MSG_ERROR_MISSING_ARGS}"
+                    exit 1
+                fi
                 ;;
             --verbose|-v)
                 VERBOSE=1
@@ -4992,6 +5074,11 @@ main() {
 
     init_ui
 
+    if [[ "$EXPORT_CONFIG_CONFLICT" -eq 1 ]]; then
+        log_error "${MSG_ERROR_EXPORT_CONFLICT}"
+        exit 1
+    fi
+
     # Parse arguments fully
     parse_args "$@"
 
@@ -4999,6 +5086,20 @@ main() {
         [[ "$MODE" != uninstall || -n "$CONFIG_CMD" ]]; then
         log_error "$MSG_ERROR_FORCE_REQUIRES_UNINSTALL"
         exit 1
+    fi
+
+    # Standalone Brewfile export (#220): no config, no scan, no tmutil call.
+    if [[ -n "${EXPORT_BREWFILE}" ]]; then
+        if [[ "${MODE}" != apply || "${DRY_RUN}" -eq 1 || -n "${CONFIG_CMD}" || \
+            "${INVENTORY}" -eq 1 || "${TMUX_MODE}" -eq 1 ]]; then
+            log_error "${MSG_ERROR_EXPORT_CONFLICT}"
+            exit 1
+        fi
+        if cmd_export_brewfile "${EXPORT_BREWFILE}"; then
+            exit 0
+        else
+            exit 1
+        fi
     fi
 
     case "${CONFIG_CMD}" in
