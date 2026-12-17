@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Changes
+
+- **Quick exclusion audits with `--no-size`** ([#223](https://github.com/qveys/tm-exclusions/issues/223)). The flag skips disk size measurements for exclusion paths, like `TM_EXCLUSIONS_SKIP_DU=1`.
+
 ### Fixes
 
 - **Full Disk Access denials are explained** ([#228](https://github.com/qveys/tm-exclusions/issues/228)): `tmutil` can reject an exclusion change because its caller lacks Full Disk Access. Removals discarded that diagnostic; both additions and removals now keep the raw error on each failed path in the report, and repeated denials print one localized hint per run pointing at System Settings > Privacy & Security > Full Disk Access (terminal app for interactive runs, scheduler for cron/launchd runs). Generic errors and missing sudo credentials keep their existing paths; dry runs and report-only runs still issue no mutation calls.
