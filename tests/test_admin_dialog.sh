@@ -234,18 +234,26 @@ else
 fi
 
 # Auto selection with a terminal (pty via script(1)) for a non-admin, non-sudoer.
-if command -v script >/dev/null 2>&1; then
+# script(1) syntax differs: BSD takes the command as arguments, util-linux needs -c.
+run_pty() {
+    if [[ "$(uname -s)" = Darwin ]]; then
+        script -q /dev/null "$@" </dev/null >/dev/null 2>&1
+    else
+        script -q -c "$(printf '%q ' "$@")" /dev/null </dev/null >/dev/null 2>&1
+    fi
+}
+if ! command -v script >/dev/null 2>&1; then
+    test_skip script "auto route on a terminal needs script(1)"
+elif ! run_pty true; then
+    test_skip script "auto route on a terminal: script(1) cannot create a pty here"
+else
     reset included
-    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok \
-        script -q /dev/null bash "$TM_EXCLUSIONS" --quiet </dev/null >/dev/null 2>&1 || true
+    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --quiet || true
     assert_eq 1 "$(osa_count)" "auto on a terminal, non-admin, GUI session: window used"
     reset included
     printf '#!/bin/sh\nexit 0\n' > "$BIN/dseditgroup"
-    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok \
-        script -q /dev/null bash "$TM_EXCLUSIONS" --quiet </dev/null >/dev/null 2>&1 || true
+    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --quiet || true
     assert_eq 0 "$(osa_count)" "auto on a terminal, admin-group member: sudo route kept"
-else
-    test_skip script "auto route on a terminal needs script(1)"
 fi
 
 test_summary
