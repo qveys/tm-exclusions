@@ -158,6 +158,13 @@ run_status --status "$TREE/emptydir" --children
 assert_eq 0 "$RC" "an empty directory exits 0"
 assert_true "an empty directory gives an explicit result" out_has "Empty directory: no entries to check."
 
+mkdir "$TREE/broken-empty"
+run_status --status "$TREE/broken-empty" --children
+assert_eq 1 "$RC" "an unreadable status fails even for an empty directory"
+assert_true "the empty directory's status is unknown" out_has "unknown  $TREE/broken-empty"
+assert_true "the empty listing is still explained" out_has "Empty directory: no entries to check."
+assert_true "the status failure is summarized" err_has "Time Machine status unknown"
+
 echo ""
 echo "--- Diagnostics and failures ---"
 run_status --status "$TREE/missing"
@@ -211,6 +218,20 @@ RC=0
 env HOME="$EMPTY_HOME" PATH="${TEST_SHIM_DIR}:$S_BIN:/usr/bin:/bin" \
     bash "$TM_EXCLUSIONS" --status "$TREE/file.txt" > "$OUT" 2> "$ERR" || RC=$?
 assert_true "no config directory is created" test ! -e "$EMPTY_HOME/.config"
+for first in status init; do
+    RC=0
+    if [[ "$first" = status ]]; then
+        set -- --status "$TREE/file.txt" --init
+    else
+        set -- --init --status "$TREE/file.txt"
+    fi
+    env HOME="$EMPTY_HOME" PATH="${TEST_SHIM_DIR}:$S_BIN:/usr/bin:/bin" \
+        bash "$TM_EXCLUSIONS" "$@" > "$OUT" 2> "$ERR" || RC=$?
+    assert_eq 1 "$RC" "--status and --init are incompatible ($first first)"
+    assert_true "the conflict is explained ($first first)" err_has "Cannot combine --audit"
+    assert_true "the conflict creates no config ($first first)" test ! -e "$EMPTY_HOME/.config"
+done
+
 
 echo ""
 echo "--- Help ---"

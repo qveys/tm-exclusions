@@ -40,6 +40,7 @@ mkdir -p "$C_HOME/.config/tm_exclusions" "$C_BIN"
 export TM_LOG="$WORK/tmutil.log"
 export SUDO_LOG="$WORK/sudo.log"
 export PL_DATA="$WORK/skippaths.data"
+export PL_VANISH="$WORK/vanish.flag"
 export TM_EXCLUSIONS_TM_PLIST="$WORK/prefs.plist"
 : > "$TM_EXCLUSIONS_TM_PLIST"
 printf 'path|~/keep-me|existing\n' > "$C_HOME/.config/tm_exclusions/custom.conf"
@@ -53,7 +54,11 @@ case "${PL_MODE:-ok}" in
 esac
 case "$key" in
     SkipPaths) wc -l < "$PL_DATA" | tr -d ' ' ;;
-    SkipPaths.*) n="${key#SkipPaths.}"; sed -n "$((n + 1))p" "$PL_DATA" ;;
+    SkipPaths.*)
+        n="${key#SkipPaths.}"
+        value="$(sed -n "$((n + 1))p" "$PL_DATA")"
+        if [ "$4" = -n ]; then printf '%s' "$value"; else printf '%s\n' "$value"; fi
+        ;;
 esac
 STUB
 # tmutil removes a fixed-path entry from the list unless the path is "refused"
@@ -68,6 +73,11 @@ if [ "$1" = removeexclusion ] && [ "$2" = -p ]; then
         */silent*) exit 0 ;;
     esac
     grep -vxF -- "$3" "$PL_DATA" > "$PL_DATA.new" || true
+    if [ -f "$PL_VANISH" ]; then
+        grep -vxFf "$PL_VANISH" "$PL_DATA.new" > "$PL_DATA.filtered" || true
+        mv "$PL_DATA.filtered" "$PL_DATA.new"
+        rm "$PL_VANISH"
+    fi
     mv "$PL_DATA.new" "$PL_DATA"
     exit 0
 fi
@@ -180,6 +190,27 @@ assert_true "dry-run never calls sudo" test ! -s "$SUDO_LOG"
 assert_true "dry-run leaves the list untouched" in_list "$GONE1"
 
 echo ""
+echo "--- Relative roots resolve from the working directory ---"
+PREV_DIR="$PWD"
+cd -- "$ROOT_DIR"
+run_plain bash "$TM_EXCLUSIONS" --clean-stale . --dry-run
+assert_eq 0 "$RC" "the current directory works as the root"
+assert_true "dot resolves to the current directory" out_has "Stale fixed-path exclusions under $ROOT_DIR"
+assert_true "dot includes its own candidate" out_has "  $GONE1"
+assert_true "dot omits an outside candidate" bash -c '! grep -Fq -- "$0" "$1"' "$OUTSIDE" "$OUT"
+mkdir "$OTHER/ws"
+cd -- "$WORK"
+run_plain env CDPATH="$OTHER" bash "$TM_EXCLUSIONS" --clean-stale ws --dry-run
+assert_eq 0 "$RC" "a relative subdirectory works as the root"
+assert_true "the subdirectory includes its own candidate" out_has "  $GONE1"
+assert_true "the subdirectory omits an outside candidate" bash -c '! grep -Fq -- "$0" "$1"' "$OUTSIDE" "$OUT"
+cd -- "$PREV_DIR"
+mkdir "$WORK/root-name"$'\n'
+ln -s "$WORK/root-name"$'\n' "$WORK/root-link"
+run_plain bash "$TM_EXCLUSIONS" --clean-stale "$WORK/root-link" --dry-run
+assert_eq 1 "$RC" "a root resolving to a path ending with a newline is refused"
+
+echo ""
 echo "--- No terminal: refused, nothing removed, no sudo ---"
 run_plain bash "$TM_EXCLUSIONS" --clean-stale "$ROOT_DIR"
 assert_true "no terminal exits non-zero" test "$RC" -ne 0
@@ -246,6 +277,8 @@ else
 " --clean-stale "$ROOT_DIR" --lang fr
     assert_eq 0 "$RC" "the French affirmative answer confirms"
     assert_true "the French output names the removed entries" out_has "Supprimées : 3"
+    assert_true "the whole French summary is translated" \
+        grep -Fxq 'Résultat : supprimées=3 ignorées=1 échecs=0' "$OUT"
 
     echo ""
     echo "--- A target that reappears after the preview is left alone ---"
@@ -257,8 +290,15 @@ else
 #!/bin/sh
 printf '%s\n' "$*" >> "$SUDO_LOG"
 [ "${SUDO_AVAILABLE:-1}" = 1 ] || exit 1
-if [ "$1" = -v ] && [ -f "$APPEAR_FLAG" ]; then
-    while IFS= read -r p; do mkdir -p "$p"; done < "$APPEAR_FLAG"
+if [ "$1" = -v ]; then
+    if [ -f "$APPEAR_FLAG" ]; then
+        while IFS= read -r p; do mkdir -p "$p"; done < "$APPEAR_FLAG"
+    fi
+    if [ -f "$SWAP_FLAG" ]; then
+        { IFS= read -r from; IFS= read -r to; } < "$SWAP_FLAG"
+        mv "$from" "$from.old"
+        ln -s "$to" "$from"
+    fi
 fi
 case "$1" in
     -n|-v) exit 0 ;;
@@ -267,7 +307,7 @@ esac
 exit 1
 STUB
     chmod +x "$C_BIN/sudo"
-    export APPEAR_FLAG="$WORK/appear.flag"
+    export APPEAR_FLAG="$WORK/appear.flag" SWAP_FLAG="$WORK/swap.flag"
     run_tty "y
 " --clean-stale "$ROOT_DIR"
     assert_true "the reappeared target keeps its exclusion" in_list "$GONE1"
@@ -275,7 +315,35 @@ STUB
     assert_true "the other entries are still removed" bash -c '! grep -Fxq -- "$0" "$1"' "$GONE2" "$PL_DATA"
     rm -rf "$GONE1"
     rm -f "$APPEAR_FLAG"
-    unset APPEAR_FLAG
+
+    echo ""
+    echo "--- A changed ancestor or cleanup root cannot redirect a removal ---"
+    mkdir "$ROOT_DIR/inside"
+    ESCAPED="$ROOT_DIR/inside/absent"
+    printf '%s\n' "$ESCAPED" > "$PL_DATA"
+    printf '%s\n' "$ROOT_DIR/inside" "$OTHER" > "$SWAP_FLAG"
+    run_tty $'y\n' --clean-stale "$ROOT_DIR"
+    assert_true "the escaped target was present in the preview" grep -Fxq "  $ESCAPED" "$OUT"
+    assert_true "the changed ancestor is explained" out_has "$ESCAPED  (target now resolves outside the cleanup root)"
+    assert_true "the escaped target keeps its exclusion" in_list "$ESCAPED"
+    assert_true "no tmutil mutation was attempted" test ! -s "$TM_LOG"
+
+    ln -s "$ROOT_DIR" "$WORK/root-alias"
+    printf '%s\n' "$GONE1" > "$PL_DATA"
+    printf '%s\n' "$WORK/root-alias" "$OTHER" > "$SWAP_FLAG"
+    run_tty $'y\n' --clean-stale "$WORK/root-alias"
+    assert_true "the changed root is explained" out_has "$GONE1  (cleanup root changed)"
+    assert_true "the changed root causes no tmutil mutation" test ! -s "$TM_LOG"
+    rm "$SWAP_FLAG"
+
+    echo ""
+    echo "--- An entry can vanish while an earlier removal runs ---"
+    printf '%s\n' "$GONE1" "$GONE2" > "$PL_DATA"
+    printf '%s\n' "$GONE2" > "$PL_VANISH"
+    run_tty $'y\n' --clean-stale "$ROOT_DIR"
+    assert_true "the second entry is skipped when it disappears" out_has "$GONE2  (no longer in the fixed-path list)"
+    assert_eq "removeexclusion -p $GONE1" "$(cat "$TM_LOG")" "only the first removal reaches tmutil"
+    unset APPEAR_FLAG SWAP_FLAG
     cat > "$C_BIN/sudo" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "$SUDO_LOG"
@@ -330,6 +398,30 @@ reset_list
 printf '%s\n' "$UNMOUNTED" > "$PL_DATA"
 run_plain bash "$TM_EXCLUSIONS" --clean-stale "/Volumes" --dry-run || true
 assert_true "an unmounted volume is never a candidate" bash -c '! grep -Fq "Stale entries" "$0"' "$OUT"
+
+echo ""
+echo "--- An existing mount directory must have a mounted filesystem ---"
+write_functions_file "$WORK/functions.sh"
+mkdir "$WORK/empty-mount"
+ln -s "$WORK/empty-mount" "$WORK/volume-alias"
+assert_true "an empty, unmounted directory and its alias fail the mount check" \
+    bash -c 'source "$1"; ! audit_volume_mounted "$2" && ! audit_volume_mounted "$3"' \
+    _ "$WORK/functions.sh" "$WORK/empty-mount" "$WORK/volume-alias"
+assert_true "a device boundary at the resolved mount point is accepted" \
+    bash -c '
+        source "$1"
+        mount="$2"
+        audit_stat() { if [[ "$2" = "$mount" ]]; then printf 42; else printf 7; fi; }
+        audit_volume_mounted "$3"
+    ' _ "$WORK/functions.sh" "$WORK/empty-mount" "$WORK/volume-alias"
+assert_true "a physical alias to an unmounted volume makes the target unknown" \
+    bash -c '
+        source "$1"
+        physical_line_dir() { printf /Volumes/Detached; }
+        audit_volume_mounted() { return 1; }
+        path_state "$2/missing"
+        [[ "$PATH_STATE" = unknown ]]
+    ' _ "$WORK/functions.sh" "$WORK/volume-alias"
 
 echo ""
 echo "--- Read-only elsewhere ---"

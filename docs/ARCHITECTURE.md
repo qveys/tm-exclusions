@@ -177,14 +177,15 @@ After a successful `sudo tmutil removeexclusion -p`, `tm_verify_fixed_removal()`
 hand-off, the mutation lock, `load_config()` of the run, the scan and
 `generate_report()`; so they accept any path, never write the saved report or the
 custom config (`ensure_custom_conf_exists` is skipped) and exit with their own
-status. They share the `tmutil` wrappers and the pure readers below, which tests
+status. The argument pre-scan rejects combinations with configuration subcommands
+in either order. They share the `tmutil` wrappers and the pure readers below, which tests
 stub the same way `tmutil` is stubbed:
 
 | Reader | Source | Test seam |
 | --- | --- | --- |
 | `tm_read_status` / `tm_is_excluded` (+ `status_prefetch_file`) | `tmutil isexcluded` | fake `tmutil` |
-| `tm_index_excluded_paths` | Spotlight index: `mdfind 'com_apple_backup_excludeItem = "com.apple.backupd"'` | `TM_EXCLUSIONS_MDFIND` (command name) |
-| `tm_read_fixed_paths` | `SkipPaths` in `/Library/Preferences/com.apple.TimeMachine.plist`, read element by element with `plutil -extract … raw` (no parsing of human-formatted output) | `TM_EXCLUSIONS_TM_PLIST` (file) and a fake `plutil` |
+| `tm_index_excluded_paths` | Spotlight index: `mdfind -0 'com_apple_backup_excludeItem = "com.apple.backupd"'` | `TM_EXCLUSIONS_MDFIND` (command name) |
+| `tm_read_fixed_paths` | `SkipPaths` in `/Library/Preferences/com.apple.TimeMachine.plist`, read element by element with `plutil -extract … raw -n` | `TM_EXCLUSIONS_TM_PLIST` (file) and a fake `plutil` |
 
 This is the dual `tmutil` strategy seen from the read side: `tmutil` can only
 *probe* a path, so listing exclusions needs the index for attribute exclusions
@@ -195,26 +196,29 @@ and the preferences for fixed-path ones.
   spaces, tabs and leading dots, `LC_ALL=C` order, regular names then dot names),
   prefetches the statuses in parallel and prints `<status>  <path>`. An unreadable or
   unrecognized answer is `unknown` and makes the exit status non-zero.
-- **`--audit`** (`cmd_audit`): index paths are confirmed with the status reader
-  (a stale entry is dropped and counted), fixed-path entries are added, then
+- **`--audit`** (`cmd_audit`): paths from both sources are validated as complete
+  records before building the line-based status lists. Index paths are confirmed
+  with the status reader (a stale entry is dropped and counted), then
   `audit_classify` decides the class with the same functions the run uses:
-  `keep_blocks` (conflict), the loaded `path` targets, and for `pattern` rules
-  `pattern_match_allowed` plus `is_pruned` within the scan depth below `$HOME`.
-  `path_state` supplies positive evidence for "stale": the nearest existing ancestor
-  must be a searchable, listable directory and the path must not sit on an
-  unmounted `/Volumes` entry. An index failure, or no index at all, exits non-zero
+  `keep_blocks` (conflict), the loaded `path` targets, and for attribute
+  exclusions, `pattern_match_allowed` plus `is_pruned` within the scan depth
+  below `$HOME`. `path_state` supplies positive evidence for "stale": the
+  nearest existing ancestor must be a searchable, listable directory. A
+  `/Volumes` path or alias also needs a device boundary at the physical mount
+  point. An index failure, or no index at all, exits non-zero
   before any list is printed; an unreadable fixed-path source is reported and
   marks the audit incomplete (never an empty list). It performs no mutation and no
   `sudo` call.
 - **`--clean-stale`** (`cmd_clean_stale`): the only command of the three that can
-  mutate. Candidates are fixed-path entries with a missing target inside the root
-  (judged by the physical location of the nearest existing ancestor, so a
-  symlinked component cannot lead out of the root) and no current rule. The
+  mutate. It resolves the root physically from the working directory. Candidates
+  are fixed-path entries with a missing target whose nearest existing ancestor
+  places it inside that physical root and with no matching current rule. The
   preview is printed; `--dry-run` stops there. The prompt needs a foreground
-  terminal; only an affirmative answer reaches `sudo_usable`/`sudo_refresh`, then the
-  mutation lock. Immediately before each `sudo tmutil removeexclusion -p` the
-  list is re-read and the target re-checked; afterwards the list is read again to
-  verify the removal. It never runs inside the apply or uninstall flows.
+  terminal. An affirmative answer acquires the mutation lock and reaches
+  `sudo_usable`/`sudo_refresh`. Before each `sudo tmutil removeexclusion -p` the
+  list is re-read, the root's device and inode are re-checked, and the target's
+  absence, volume and physical location are checked again. Afterwards the list is
+  read to verify the removals. It never runs inside the apply or uninstall flows.
 
 ### tmutil Wrappers
 

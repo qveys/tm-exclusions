@@ -55,6 +55,7 @@ INVENTORY=0
 # (#220). Empty means no export; standard modes never write a Brewfile.
 EXPORT_BREWFILE=""
 EXPORT_CONFIG_CONFLICT=0
+INSPECTION_CONFIG_CONFLICT=0
 EXPORT_BREWFILE_TMP=""
 
 # Counters for report
@@ -4404,7 +4405,7 @@ build_apps_inventory() {
 # One subshell per call.
 physical_dir() {
     local out
-    out="$(cd -P -- "$1" 2>/dev/null && pwd -P && printf x)" || return 1
+    out="$(CDPATH='' cd -P -- "$1" >/dev/null 2>&1 && pwd -P && printf x)" || return 1
     printf '%sx' "${out%$'\n'x}"
 }
 
@@ -4890,12 +4891,12 @@ cmd_status() {
         done < "$names"
         if [[ "$n" -eq 0 ]]; then
             printf '%s\n' "$MSG_STATUS_EMPTY_DIR"
-            return 0
+        else
+            status_prefetch_file "$list"
+            while IFS= read -r -d '' name; do
+                status_show_item "${dabs}${name}" "${ddisp}${name}"
+            done < "$names"
         fi
-        status_prefetch_file "$list"
-        while IFS= read -r -d '' name; do
-            status_show_item "${dabs}${name}" "${ddisp}${name}"
-        done < "$names"
     fi
     if [[ "$STATUS_UNKNOWN" -gt 0 ]]; then
         log_error "$MSG_STATUS_UNKNOWN_SUMMARY $STATUS_UNKNOWN"
@@ -4907,7 +4908,7 @@ cmd_status() {
 # ---- readers shared by --audit and --clean-stale ---------------------------
 
 # Paths carrying the sticky exclusion attribute, from the Spotlight metadata
-# index, one per line on stdout. Status: 0 = answered, 2 = no usable index
+# index, NUL-delimited on stdout. Status: 0 = answered, 2 = no usable index
 # (mdfind missing, indexing disabled), 1 = the query failed. This is the
 # wrapper tests stub (a fake `mdfind` first in PATH).
 # TM_EXCLUSIONS_MDFIND names another query command (tests).
@@ -4919,7 +4920,7 @@ tm_index_excluded_paths() {
             *[Dd]isabled*) return 2 ;;
         esac
     fi
-    "$finder" 'com_apple_backup_excludeItem = "com.apple.backupd"' 2>/dev/null || return 1
+    "$finder" -0 'com_apple_backup_excludeItem = "com.apple.backupd"' 2>/dev/null || return 1
 }
 
 # Fixed-path exclusions (`tmutil addexclusion -p`) live in the SkipPaths array
@@ -4936,7 +4937,7 @@ FIXED_SKIPPED=0       # entries that cannot be represented in that list
 # FIXED_SKIPPED; always returns 0. A denied or failed read is never an empty
 # list: the caller tells the states apart.
 tm_read_fixed_paths() {
-    local plist="$TM_PREFS_PLIST" count="" value="" rc=0 i=0
+    local plist="$TM_PREFS_PLIST" count="" raw="" value="" rc=0 i=0
     FIXED_STATE=""
     FIXED_PATHS=""
     FIXED_SKIPPED=0
@@ -4965,15 +4966,23 @@ tm_read_fixed_paths() {
     case "$count" in
         ''|*[!0-9]*) FIXED_STATE=failed; return 0 ;;
     esac
+    if [[ "$count" -gt 0 ]] && ! make_tmp_file raw audit.fixed.raw; then
+        FIXED_STATE=failed
+        return 0
+    fi
     while [[ "$i" -lt "$count" ]]; do
-        rc=0
-        value="$(plutil -extract "SkipPaths.${i}" raw -o - "$plist" 2>/dev/null)" || rc=$?
-        if [[ "$rc" -ne 0 || -z "$value" ]]; then
+        if ! plutil -extract "SkipPaths.${i}" raw -n -o - "$plist" > "$raw" 2>/dev/null; then
             FIXED_STATE=failed
             FIXED_PATHS=""
             return 0
         fi
         i=$((i + 1))
+        # -n suppresses plutil's terminator. Reading through EOF preserves tabs
+        # and trailing newlines; a NUL in the plist value is itself invalid.
+        if IFS= read -r -d '' value < "$raw"; then
+            FIXED_SKIPPED=$((FIXED_SKIPPED + 1))
+            continue
+        fi
         case "$value" in
             *$'\n'*) FIXED_SKIPPED=$((FIXED_SKIPPED + 1)); continue ;;
             /*) ;;
@@ -4994,16 +5003,59 @@ audit_fixed_unavailable() {
     esac
 }
 
-# Whether the target of $1 is still on disk, from positive evidence only.
-# Sets PATH_STATE: present | missing | unknown, and PATH_ANC (the deepest
-# existing ancestor). "missing" requires that the nearest existing ancestor is
-# a directory that can be searched and listed, and that the path is not on a
-# volume that is simply not mounted; a denied or unreadable ancestor, an
-# unmounted /Volumes entry and a non-absolute path stay "unknown".
+# Physical directory usable in the newline-delimited audit and cleanup lists.
+physical_line_dir() {
+    local dir="$1" phys
+    case "$dir" in
+        ''|*$'\n'*) return 1 ;;
+        -) dir=./- ;;
+    esac
+    phys="$(physical_dir "$dir")" || return 1
+    phys="${phys%x}"
+    case "$phys" in *$'\n'*) return 1 ;; esac
+    printf '%s' "$phys"
+}
+
+# stat follows aliases. Bash's OSTYPE distinguishes BSD and GNU stat syntax.
+audit_stat() {
+    case "$OSTYPE" in
+        darwin*) stat -L -f "$1" "$2" 2>/dev/null ;;
+        *) stat -L -c "$1" -- "$2" 2>/dev/null ;;
+    esac
+}
+
+# A leftover directory under /Volumes shares its parent's filesystem. Require
+# a device boundary at the physical mount point, including for symlink aliases.
+audit_volume_mounted() {
+    local volume dev parent_dev
+    volume="$(physical_line_dir "$1")" || return 1
+    dev="$(audit_stat '%d' "$volume")" || return 1
+    parent_dev="$(audit_stat '%d' "${volume%/}/..")" || return 1
+    [[ -n "$dev" && -n "$parent_dev" && "$dev" != "$parent_dev" ]]
+}
+
+audit_volume_available() {
+    local p="$1" rest name
+    while [[ "$p" = *//* ]]; do p="${p//\/\//\/}"; done
+    # macOS can also expose /Volumes via the APFS Data volume.
+    p="${p#/System/Volumes/Data}"
+    case "$p" in
+        /Volumes/*)
+            rest="${p#/Volumes/}"
+            name="${rest%%/*}"
+            [[ -n "$name" ]] && audit_volume_mounted "/Volumes/$name"
+            ;;
+        *) return 0 ;;
+    esac
+}
+
+# Sets PATH_STATE (present | missing | unknown) and PATH_MISSING_PHYS (the
+# projected physical target for a confirmed missing path). Unreadable
+# directories and unavailable volumes provide no evidence that a target is gone.
 path_state() {
-    local p="${1%/}" a rest name
+    local p="${1%/}" a phys
     PATH_STATE=unknown
-    PATH_ANC=""
+    PATH_MISSING_PHYS=""
     case "$1" in
         /*) ;;
         *) return 0 ;;
@@ -5012,24 +5064,18 @@ path_state() {
         PATH_STATE=present
         return 0
     fi
-    case "$p" in
-        /Volumes/*)
-            rest="${p#/Volumes/}"
-            name="${rest%%/*}"
-            [[ -d "/Volumes/${name}" ]] || return 0
-            ;;
-    esac
     a="${p%/*}"
     while [[ -n "$a" && ! -e "$a" && ! -L "$a" ]]; do a="${a%/*}"; done
     [[ -n "$a" ]] || a=/
-    PATH_ANC="$a"
-    if [[ ! -d "$a" ]]; then
-        # A regular file as ancestor: nothing can exist below it.
-        [[ -e "$a" ]] && PATH_STATE=missing
-        return 0
-    fi
-    [[ -r "$a" && -x "$a" ]] || return 0
+    [[ -d "$a" && -r "$a" && -x "$a" ]] || return 0
     ls -A -- "$a" >/dev/null 2>&1 || return 0
+    phys="$(physical_line_dir "$a")" || return 0
+    phys="${phys%/}${p#"${a%/}"}"
+    audit_volume_available "$p" || return 0
+    if [[ "$phys" != "$p" ]]; then
+        audit_volume_available "$phys" || return 0
+    fi
+    PATH_MISSING_PHYS="$phys"
     PATH_STATE=missing
     return 0
 }
@@ -5066,9 +5112,9 @@ EOF
 # Classify $1 against the loaded rules with the same logic the run uses: a keep
 # rule (keep_blocks), a path rule target, or a pattern rule (pattern_match_allowed
 # guards, prune zones and the scan depth below $HOME). Sets AUDIT_KEEP and
-# AUDIT_MANAGED.
+# AUDIT_MANAGED. For a fixed-only audit entry, only path rules count as managed.
 audit_classify() {
-    local p="$1" c base rel slashes pat
+    local p="$1" source="${2:-attribute}" c base rel slashes pat
     AUDIT_KEEP=0
     AUDIT_MANAGED=0
     if keep_blocks "$p"; then AUDIT_KEEP=1; fi
@@ -5079,7 +5125,7 @@ audit_classify() {
     case $'\n'"${AUDIT_PATHSET}" in
         *$'\n'"$c"$'\n'*) AUDIT_MANAGED=1; return 0 ;;
     esac
-    [[ -n "${CONF_PATTERNS}" ]] || return 0
+    [[ "$source" != fixed && -n "${CONF_PATTERNS}" ]] || return 0
     case "$c" in
         "${HOME%/}"/*) rel="${c#"${HOME%/}"/}" ;;
         *) return 0 ;;
@@ -5171,8 +5217,9 @@ EOF
 # the Spotlight index) and by fixed path (system preferences). Never adds or
 # removes an exclusion and never calls sudo.
 cmd_audit() {
-    local index_out="" idx_rc=0 line p st cand="" list="" fixed_listed=0
-    local frag=0 unconfirmed=0 unverified=0 fixed_only=""
+    local index_file="" idx_rc=0 line p st cand="" list="" fixed_listed=0
+    local source
+    local unrepresentable=0 unconfirmed=0 unverified=0 fixed_only=""
     local g_managed="" g_unmanaged="" g_conflict="" g_stale="" total
     check_environment
     if [[ "${HAS_TMUTIL}" -ne 1 ]]; then
@@ -5184,7 +5231,8 @@ cmd_audit() {
         return 1
     fi
 
-    index_out="$(tm_index_excluded_paths)" || idx_rc=$?
+    make_tmp_file index_file audit.index || return 1
+    tm_index_excluded_paths > "$index_file" || idx_rc=$?
     if [[ "$idx_rc" -ne 0 ]]; then
         if [[ "$idx_rc" -eq 2 ]]; then
             log_error "$MSG_AUDIT_INDEX_UNAVAILABLE"
@@ -5194,23 +5242,20 @@ cmd_audit() {
         return 1
     fi
 
-    # The index is line based: a line that is not an absolute path is the tail
-    # of a path containing a newline. Those are counted, never mis-split. A line
-    # that no longer exists is a stale index entry.
-    while IFS= read -r line; do
-        [[ -n "$line" ]] || continue
+    # Validate complete Spotlight records before building the line-based
+    # status list; a newline must never split a path into another candidate.
+    while IFS= read -r -d '' line; do
         case "$line" in
+            *$'\n'*) unrepresentable=$((unrepresentable + 1)); continue ;;
             /*) ;;
-            *) frag=$((frag + 1)); continue ;;
+            *) unrepresentable=$((unrepresentable + 1)); continue ;;
         esac
         if [[ ! -e "$line" && ! -L "$line" ]]; then
             unconfirmed=$((unconfirmed + 1))
             continue
         fi
         cand="${cand}${line}"$'\n'
-    done <<EOF
-${index_out}
-EOF
+    done < "$index_file"
 
     # Confirm every candidate with the status reader (parallel prefetch): an
     # index entry the status reader calls included is not an exclusion.
@@ -5253,7 +5298,9 @@ EOF
         [[ -n "$p" ]] || continue
         PATH_STATE=present
         if list_has "$AUDIT_FIXED" "$p"; then path_state "$p"; fi
-        audit_classify "$p"
+        source=attribute
+        if ! list_has "$AUDIT_ATTR" "$p"; then source=fixed; fi
+        audit_classify "$p" "$source"
         if [[ "$PATH_STATE" = unknown ]]; then AUDIT_UNKNOWN="${AUDIT_UNKNOWN}${p}"$'\n'; fi
         if [[ "$AUDIT_KEEP" -eq 1 ]]; then
             g_conflict="${g_conflict}${p}"$'\n'
@@ -5289,7 +5336,7 @@ EOF
     fi
     if [[ "$unconfirmed" -gt 0 ]]; then audit_say "${MSG_AUDIT_UNCONFIRMED} ${unconfirmed}"; fi
     if [[ "$unverified" -gt 0 ]]; then log_error "${MSG_AUDIT_UNVERIFIED} ${unverified}"; fi
-    if [[ "$frag" -gt 0 ]]; then log_error "${MSG_AUDIT_INDEX_NEWLINE} ${frag}"; fi
+    if [[ "$unrepresentable" -gt 0 ]]; then log_error "${MSG_AUDIT_INDEX_SKIPPED} ${unrepresentable}"; fi
     if [[ "$FIXED_SKIPPED" -gt 0 ]]; then log_error "${MSG_AUDIT_FIXED_SKIPPED} ${FIXED_SKIPPED}"; fi
     [[ "$TOTAL_ERRORS" -eq 0 ]]
 }
@@ -5328,23 +5375,19 @@ clean_stale_print() {
 }
 
 cmd_clean_stale() {
-    local root_in="$1" root root_c p e c phys reason="" answer=""
+    local root_in="$1" root root_c root_id current_root current_id p reason="" answer=""
     local cand="" skipped="" removed="" failed="" pending="" n
-    if [[ -z "$root_in" || ! -d "$root_in" ]]; then
-        log_error "$MSG_CLEAN_ROOT_INVALID $root_in"
-        return 1
-    fi
-    check_environment
-    if [[ "${HAS_TMUTIL}" -ne 1 ]]; then
-        log_error "$MSG_AUDIT_NO_TMUTIL"
-        return 1
-    fi
-    if ! root="$(normalize_path "$root_in")"; then
+    if ! root="$(physical_line_dir "$root_in")" || ! root_id="$(audit_stat '%d:%i' "$root")"; then
         log_error "$MSG_CLEAN_ROOT_INVALID $root_in"
         return 1
     fi
     audit_canon_set "$root"
     root_c="$AUDIT_C"
+    check_environment
+    if [[ "${HAS_TMUTIL}" -ne 1 ]]; then
+        log_error "$MSG_AUDIT_NO_TMUTIL"
+        return 1
+    fi
     load_config
     if [[ "$TOTAL_ERRORS" -gt 0 ]]; then
         return 1
@@ -5362,37 +5405,28 @@ cmd_clean_stale() {
 
     while IFS= read -r p; do
         [[ -n "$p" ]] || continue
+        audit_canon_set "${p%/}"
+        case "${p%/}" in
+            */./*|*/../*|*/.|*/..)
+                if path_under "$AUDIT_C" "$root_c"; then
+                    skipped="${skipped}${p}  (${MSG_CLEAN_REASON_UNNORMALIZED})"$'\n'
+                fi
+                continue
+                ;;
+        esac
         path_state "$p"
         case "$PATH_STATE" in
             present) continue ;;
             unknown)
-                audit_canon_set "${p%/}"
                 if path_under "$AUDIT_C" "$root_c"; then
                     skipped="${skipped}${p}  (${MSG_CLEAN_REASON_UNCLEAR})"$'\n'
                 fi
                 continue
                 ;;
         esac
-        # Missing: judge the location by its deepest existing ancestor, so a
-        # symlinked component cannot carry an entry out of the chosen root.
-        phys="$( cd -P -- "$PATH_ANC" 2>/dev/null && pwd )" || phys=""
-        if [[ -z "$phys" ]]; then
-            skipped="${skipped}${p}  (${MSG_CLEAN_REASON_UNCLEAR})"$'\n'
+        if [[ "$PATH_MISSING_PHYS" = "$root" ]] || ! path_under "$PATH_MISSING_PHYS" "$root"; then
             continue
         fi
-        e="${p%/}"
-        c="${phys%/}${e#"${PATH_ANC%/}"}"
-        audit_canon_set "$c"
-        c="$AUDIT_C"
-        if ! path_under "$c" "$root_c" || [[ "$c" = "${root_c%/}" ]]; then
-            continue
-        fi
-        case "$e" in
-            */./*|*/../*|*/.|*/..)
-                skipped="${skipped}${p}  (${MSG_CLEAN_REASON_UNNORMALIZED})"$'\n'
-                continue
-                ;;
-        esac
         audit_classify "$p"
         if [[ "$AUDIT_MANAGED" -eq 1 ]]; then
             skipped="${skipped}${p}  (${MSG_CLEAN_REASON_MANAGED})"$'\n'
@@ -5438,21 +5472,26 @@ EOF
         log_error "$MSG_CLEAN_NO_SUDO"
         return 1
     fi
-    # Recheck right before removing: the list may have changed while the
-    # prompt was open, and a target may have reappeared.
-    tm_read_fixed_paths
-    case "$FIXED_STATE" in
-        ok|absent) ;;
-        *)
-            audit_fixed_unavailable
-            log_error "$MSG_CLEAN_SOURCE_UNAVAILABLE"
-            return 1
-            ;;
-    esac
+    # Re-read the exact entry and recheck the filesystem for every removal,
+    # including changes made while another removal was running.
     while IFS= read -r p; do
         [[ -n "$p" ]] || continue
+        tm_read_fixed_paths
+        case "$FIXED_STATE" in
+            ok|absent) ;;
+            *)
+                audit_fixed_unavailable
+                failed="${failed}${p}  (${MSG_CLEAN_REASON_SOURCE_UNAVAILABLE})"$'\n'
+                continue
+                ;;
+        esac
         if ! list_has "$FIXED_PATHS" "$p"; then
             skipped="${skipped}${p}  (${MSG_CLEAN_REASON_NOT_LISTED})"$'\n'
+            continue
+        fi
+        if ! current_root="$(physical_line_dir "$root_in")" || [[ "$current_root" != "$root" ]] ||
+            ! current_id="$(audit_stat '%d:%i' "$current_root")" || [[ "$current_id" != "$root_id" ]]; then
+            skipped="${skipped}${p}  (${MSG_CLEAN_REASON_ROOT_CHANGED})"$'\n'
             continue
         fi
         path_state "$p"
@@ -5460,6 +5499,10 @@ EOF
             reason="$MSG_CLEAN_REASON_REAPPEARED"
             [[ "$PATH_STATE" = unknown ]] && reason="$MSG_CLEAN_REASON_UNCLEAR"
             skipped="${skipped}${p}  (${reason})"$'\n'
+            continue
+        fi
+        if [[ "$PATH_MISSING_PHYS" = "$root" ]] || ! path_under "$PATH_MISSING_PHYS" "$root"; then
+            skipped="${skipped}${p}  (${MSG_CLEAN_REASON_OUTSIDE})"$'\n'
             continue
         fi
         if tm_remove_fixed_entry "$p"; then
@@ -5488,7 +5531,8 @@ EOF
     clean_stale_print "$MSG_CLEAN_REMOVED" "$removed"
     clean_stale_print "$MSG_CLEAN_SKIPPED" "$skipped"
     clean_stale_print "$MSG_CLEAN_FAILED" "$failed"
-    printf '%s removed=%s skipped=%s failed=%s\n' "$MSG_CLEAN_SUMMARY" \
+    # shellcheck disable=SC2059 # localized format, supplied by the locale files
+    printf "$MSG_CLEAN_SUMMARY" \
         "$(list_count "$removed")" "$(list_count "$skipped")" "$(list_count "$failed")"
     [[ -z "$failed" ]]
 }
@@ -5599,10 +5643,10 @@ show_version() {
 # ---------------------------------------------------------------------------
 # Argument parsing
 # ---------------------------------------------------------------------------
-# Select the language and detect export conflicts before terminal config
-# commands can stop parsing. Skip literal operands while scanning for options.
+# Select the language and detect standalone-command conflicts before terminal
+# config commands can stop parsing. Skip literal operands while scanning for options.
 prescan_args() {
-    local export_requested=0 config_requested=0
+    local export_requested=0 config_requested=0 inspection_requested=0 info_requested=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --quiet|-q)
@@ -5616,7 +5660,10 @@ prescan_args() {
             --lang=*)
                 LANG_OVERRIDE="${1#*=}"
                 ;;
-            --help|-h|--version|--list|--edit|--init)
+            --help|-h|--version)
+                info_requested=1
+                ;;
+            --list|--edit|--init)
                 config_requested=1
                 ;;
             --add)
@@ -5625,10 +5672,10 @@ prescan_args() {
                 shift 3
                 ;;
             --audit)
-                config_requested=1
+                inspection_requested=1
                 ;;
             --status|--clean-stale)
-                config_requested=1
+                inspection_requested=1
                 [[ $# -ge 2 ]] || break
                 shift
                 ;;
@@ -5645,8 +5692,12 @@ prescan_args() {
         esac
         shift
     done
-    if [[ "$export_requested" -eq 1 && "$config_requested" -eq 1 ]]; then
+    if [[ "$export_requested" -eq 1 ]] &&
+        [[ "$config_requested" -eq 1 || "$inspection_requested" -eq 1 || "$info_requested" -eq 1 ]]; then
         EXPORT_CONFIG_CONFLICT=1
+    fi
+    if [[ "$inspection_requested" -eq 1 && "$config_requested" -eq 1 ]]; then
+        INSPECTION_CONFIG_CONFLICT=1
     fi
 }
 
@@ -5819,6 +5870,11 @@ main() {
 
     if [[ "$EXPORT_CONFIG_CONFLICT" -eq 1 ]]; then
         log_error "${MSG_ERROR_EXPORT_CONFLICT}"
+        exit 1
+    fi
+
+    if [[ "$INSPECTION_CONFIG_CONFLICT" -eq 1 ]]; then
+        log_error "$MSG_ERROR_CMD_CONFLICT"
         exit 1
     fi
 

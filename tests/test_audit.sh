@@ -70,6 +70,7 @@ STUB
 # mdfind: the index answer comes from MD_OUT; MD_RC makes it fail.
 cat > "$A_BIN/mdfind" <<'STUB'
 #!/bin/sh
+[ "$1" = -0 ] || exit 2
 cat "$MD_OUT" 2>/dev/null
 exit "${MD_RC:-0}"
 STUB
@@ -93,7 +94,12 @@ case "${PL_MODE:-ok}" in
 esac
 case "$key" in
     SkipPaths) wc -l < "$PL_DATA" | tr -d ' ' ;;
-    SkipPaths.*) n="${key#SkipPaths.}"; sed -n "$((n + 1))p" "$PL_DATA" ;;
+    SkipPaths.*)
+        n="${key#SkipPaths.}"
+        value="$(sed -n "$((n + 1))p" "$PL_DATA")"
+        if [ "$4" = -n ]; then printf '%s' "$value"; else printf '%s\n' "$value"; fi
+        if [ "${PL_MODE:-ok}" = trailing-newline ]; then printf '\n'; fi
+        ;;
 esac
 STUB
 cat > "$A_BIN/sudo" <<'STUB'
@@ -123,16 +129,16 @@ keep|$SYS/keepdir|protected system
 EOF
 
 # Index answer: attribute exclusions, one stale entry that the status reader
-# calls included, one vanished item, and the tail of a path with a newline.
+# calls included, one vanished item, and a complete path with a newline.
 {
-    printf '%s\n' "$A_HOME/managed_dir"
-    printf '%s\n' "$A_HOME/proj/node_modules"
-    printf '%s\n' "$STRAY"
-    printf '%s\n' "$A_HOME/keepme/inner"
-    printf '%s\n' "$A_HOME/pruned/node_modules"
-    printf '%s\n' "$A_HOME/ghost"
-    printf '%s\n' "$A_HOME/vanished"
-    printf '%s\n' "tail-of-a-path-with-a-newline"
+    printf '%s\0' "$A_HOME/managed_dir"
+    printf '%s\0' "$A_HOME/proj/node_modules"
+    printf '%s\0' "$STRAY"
+    printf '%s\0' "$A_HOME/keepme/inner"
+    printf '%s\0' "$A_HOME/pruned/node_modules"
+    printf '%s\0' "$A_HOME/ghost"
+    printf '%s\0' "$A_HOME/vanished"
+    printf '%s\0' "${A_HOME}/newline"$'\n'"tail"
 } > "$MD_OUT"
 {
     printf '%s\n' "$A_HOME/managed_dir"
@@ -194,8 +200,8 @@ assert_true "an index entry the status reader reports included is not listed" ou
 assert_true "a vanished index entry is not listed" out_lacks "$A_HOME/vanished"
 assert_true "unconfirmed index entries are counted" \
     out_has "Index entries not confirmed as excluded (stale index, not listed): 2"
-assert_true "the tail of a path with a newline is counted, not mis-split" \
-    err_has "Index lines skipped (path containing a newline cannot be listed): 1"
+assert_true "a whole path with a newline is counted and omitted" \
+    err_has "Index entries skipped (not a single-line absolute path): 1"
 
 echo ""
 echo "--- Removal commands ---"
@@ -278,7 +284,7 @@ echo ""
 echo "--- An unreadable status is not listed and is reported ---"
 broken="$A_HOME/broken_item"
 mkdir -p "$broken"
-printf '%s\n' "$broken" >> "$MD_OUT"
+printf '%s\0' "$broken" >> "$MD_OUT"
 run_audit --audit
 assert_eq 0 "$RC" "an unreadable status does not fail the audit"
 assert_true "the unreadable entry is not listed" out_lacks "$broken"
@@ -333,7 +339,43 @@ run_audit --report-only --audit
 assert_true "--report-only with --audit is a conflict" test "$RC" -ne 0
 run_audit --audit --force
 assert_true "--force without --uninstall is still refused" test "$RC" -ne 0
+run_audit --audit --add path "$SYS/new" "audit must not edit configuration"
+assert_eq 1 "$RC" "--add after --audit is refused"
+assert_true "the conflict is explicit" err_has "Cannot combine --audit"
+run_audit --add path "$SYS/new" "audit must not edit configuration" --audit
+assert_eq 1 "$RC" "--add before --audit is refused"
+assert_true "neither order creates a custom config" test ! -e "$A_HOME/.config/tm_exclusions/custom.conf"
 run_audit --help
 assert_true "--help documents --audit" out_has "--audit"
+
+echo ""
+echo "--- An unrepresentable result cannot turn into a different exclusion ---"
+PREFIX="$A_HOME/excluded-prefix"
+mkdir -p "$PREFIX" "$PREFIX"$'\n'"suffix"
+printf '%s\n' "$PREFIX" >> "$EXCLUDED_LIST"
+printf '%s\0' "$PREFIX"$'\n'"suffix" > "$MD_OUT"
+printf '%s\n' "$PREFIX" > "$PL_DATA"
+: > "$TM_LOG"
+env_run PL_MODE=trailing-newline
+assert_eq 0 "$RC" "unrepresentable paths are counted without failing the audit"
+assert_true "Spotlight reports one skipped record" err_has "Index entries skipped (not a single-line absolute path): 1"
+assert_true "plutil reports one skipped value" err_has "Fixed-path entries skipped (not a single-line absolute path): 1"
+assert_true "neither source creates a removal command for the prefix" out_lacks "$PREFIX"
+assert_true "the prefix is never sent to the status reader" test ! -s "$TM_LOG"
+
+echo ""
+echo "--- Fixed-only exclusions require a path rule to be managed ---"
+PATTERN_ONLY="$A_HOME/fixed-only/node_modules"
+GLOB_PATH="$SYS/versions/v1/generated"
+mkdir -p "$PATTERN_ONLY" "$GLOB_PATH"
+printf 'path|%s/versions/*/generated|globbed path rule\n' "$SYS" >> "$CONF"
+printf '%s\n' "$PATTERN_ONLY" "$GLOB_PATH" > "$PL_DATA"
+: > "$MD_OUT"
+run_audit --audit
+assert_eq 0 "$RC" "the fixed-only audit exits 0"
+assert_true "only the expanded path rule is managed" out_has "Managed (matched by a current rule): 1"
+assert_true "a fixed-only entry matching a pattern is unmanaged" \
+    out_has "    sudo tmutil removeexclusion -p '$PATTERN_ONLY'"
+assert_true "the expanded path rule has no removal command" out_lacks "removeexclusion -p '$GLOB_PATH'"
 
 test_summary

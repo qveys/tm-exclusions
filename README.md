@@ -361,8 +361,9 @@ An installed copy prints the plain version.
 
 `--report-only` and `--uninstall` are mutually exclusive. `--force` requires
 `--uninstall`. `--audit`, `--status` and `--clean-stale` are standalone commands:
-they cannot be combined with each other or with a run mode, and `--children`
-requires `--status`. Invalid combinations exit with status 1 before scanning.
+they must be used separately from each other, run modes and configuration
+subcommands. `--children` requires `--status`. Invalid combinations exit with
+status 1 before scanning or changing the configuration.
 
 ### Inspect what is excluded
 
@@ -391,8 +392,8 @@ and never calls `sudo`:
   `/Library/Preferences/com.apple.TimeMachine.plist`, without elevation.
 
 Each confirmed path is classified with the loaded rules: **managed** (a `path`
-rule target, or a `pattern` match outside `prune` zones), **unmanaged** (excluded,
-no current rule), **conflict** (excluded although a `keep` rule protects it) and
+rule target, including an expanded glob, or a sticky exclusion matching a
+`pattern` outside `prune` zones), **unmanaged** (excluded with no applicable rule), **conflict** (excluded although a `keep` rule protects it) and
 **stale** (a fixed-path entry whose target no longer exists). Every line carries
 its kind (`attribute`, `fixed-path`, or both). Unmanaged, conflict and stale
 entries come with the exact, shell-quoted command to remove them by hand
@@ -417,16 +418,19 @@ Limits, also printed in the output:
 `--quiet` keeps the entries that need attention and drops the title and notices.
 
 **`--clean-stale <root>`** is a separate, opt-in cleanup of **stale fixed-path
-exclusions** under an existing directory you choose. A fixed-path exclusion is
+exclusions** under an existing directory you choose. Relative roots, including
+`.`, resolve from the current directory and follow symbolic links to the
+physical directory. A fixed-path exclusion is
 bound to a path string, so it survives the deletion of its target and would
 silently exclude new content created there later. The command lists the exact
 candidates, then asks for an affirmative answer on a foreground terminal
 **before** it asks for `sudo`. Only entries whose target is confirmed missing
 (on an available volume, with a searchable ancestor), that lie inside `<root>`
-and that no current rule names are candidates. Just before removal it re-reads
-the fixed-path list and checks again that the entry is still there and the target
-still missing; each removal uses `sudo tmutil removeexclusion -p` and is
-verified against the fixed-path list. The summary lists removed, skipped (with
+and that no current rule names are candidates. Before each removal it checks
+that the exact entry is still listed, the root is the same directory, and the
+target is still missing on a mounted filesystem and resolves inside the root.
+Each removal uses `sudo tmutil removeexclusion -p` and is verified against the
+fixed-path list. The summary lists removed, skipped (with
 the reason) and failed entries; a refused or unverified removal exits non-zero.
 `--dry-run` previews without prompting and without `sudo`. A declined prompt,
 end of input, or no terminal removes nothing. Sticky exclusions and the
