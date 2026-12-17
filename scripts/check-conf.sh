@@ -109,9 +109,9 @@ check_line() {
   fi
 
   case "$type" in
-    path|pattern|prune|keep|setting) ;;
+    path|pattern|prune-pattern|prune|keep|setting) ;;
     *)
-      report "$file" "$num" "unknown type '${type}' (expected path, pattern, prune, keep or setting)"
+      report "$file" "$num" "unknown type '${type}' (expected path, pattern, prune-pattern, prune, keep or setting)"
       return 0
       ;;
   esac
@@ -140,14 +140,14 @@ check_line() {
         report "$file" "$num" "path traversal ('..') not allowed in target: ${target}"
       fi
       ;;
-    pattern)
+    pattern|prune-pattern)
       case "$target" in
         */*)
-          report "$file" "$num" "pattern must be a directory name without '/' (got: ${target})"
+          report "$file" "$num" "${type} must be a directory name without '/' (got: ${target})"
           ;;
       esac
       if has_traversal "$target"; then
-        report "$file" "$num" "path traversal ('..') not allowed in pattern: ${target}"
+        report "$file" "$num" "path traversal ('..') not allowed in ${type}: ${target}"
       fi
       ;;
     setting)

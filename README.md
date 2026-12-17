@@ -403,8 +403,11 @@ setting|desktop_report|true
 | `path` | 🎯 Static exclusion → `tmutil addexclusion` (targets may include `*` `?` `[` globs, expanded at load time) |
 | `pattern` | 🔍 Directory name matched by `find -name` during scan |
 | `prune` | ✂️ Directory ignored by the scan, with or without a trailing `/` (no TM exclusion applied) |
+| `prune-pattern` | ✂️ Scan-only prune by directory name: a single basename glob (no `/`, for example `ArchivedWork*`). Every matching directory below `$HOME` is skipped by the developer-pattern scan and by `--trace`, and never excluded; none ships by default |
 | `keep` | Protect a literal path and its descendants; blocks exclusions of ancestors too |
 | `setting` | ⚙️ Preference (`report_path`, `desktop_report`, `scan_images`, `inventory`); not a Time Machine rule |
+
+> An opt-in `prune` or `prune-pattern` hides what it covers from discovery in every mode, including `--uninstall`: a dynamic exclusion applied there earlier is not found for removal while the rule is configured. Remove the rule before uninstalling to retire those exclusions.
 
 ### Category sections
 
@@ -544,8 +547,8 @@ The `inventory` setting has its own order (highest first): `TM_EXCLUSIONS_SKIP_I
 
 The report lists installed apps, `PATH` directories and project paths, so the saved file and the Desktop copy are readable by their owner only (mode `0600`). An existing file you own is set to `0600` on the next write, even when it is read-only (`0444`).
 
-`--add` accepts `path`, `pattern`, `prune`, and `keep`. Add `setting` lines with `--edit` or by editing `custom.conf`.
-A target must be non-empty, and a `pattern` target must be a directory name glob without `/`.
+`--add` accepts `path`, `pattern`, `prune-pattern`, `prune`, and `keep`. Add `setting` lines with `--edit` or by editing `custom.conf`.
+A target must be non-empty, and a `pattern` or `prune-pattern` target must be a directory name glob without `/`.
 Pass `--lang fr` or `--lang=fr` before or after the three `--add` operands.
 
 ### Add custom exclusions
@@ -559,6 +562,9 @@ tm-exclusions --add pattern .angular "Angular CLI cache"
 
 # ✂️ Ignore a directory during scan
 tm-exclusions --add prune ~/VMs "Skip dynamic matches"
+
+# ✂️ Ignore every directory with this name during scan (never excluded)
+tm-exclusions --add prune-pattern 'ArchivedWork*' "Skip archived project trees"
 ```
 
 ### Power users: cloud-sync prune opt-in

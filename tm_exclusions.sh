@@ -69,6 +69,7 @@ TOTAL_NOT_FOUND=0
 CONF_PATHS=""
 CONF_PATTERNS=""
 CONF_PRUNES=""
+CONF_PRUNE_NAMES=""
 CONF_KEEPS=""
 CONF_RULES=""
 CONF_PRUNE_RULES=""
@@ -2641,6 +2642,19 @@ ${entry_target}"
 ${entry_target}"
                 fi
                 ;;
+            prune-pattern)
+                # Scan-only basename glob: one directory name, never a path.
+                if [[ -z "$entry_target" || "$entry_target" == */* || "$entry_target" == . || "$entry_target" == .. ]]; then
+                    record_error "$MSG_ERROR_PATTERN_SLASH ${file}:${line_num}"
+                    continue
+                fi
+                local prune_name_rule="prune-pattern|${entry_target}|${RULE_CATEGORY}|${RULE_CONTEXT}
+"
+                CONF_RULES="${CONF_RULES}${prune_name_rule}"
+                CONF_PRUNE_RULES="${CONF_PRUNE_RULES}${prune_name_rule}"
+                CONF_PRUNE_NAMES="${CONF_PRUNE_NAMES:+${CONF_PRUNE_NAMES}
+}${entry_target}"
+                ;;
             setting)
                 # Preferences (not Time Machine rules). Last occurrence wins.
                 # Keys live in the target field; values in the reason field.
@@ -2702,6 +2716,7 @@ load_config() {
     CONF_PATHS=""
     CONF_PATTERNS=""
     CONF_PRUNES=""
+    CONF_PRUNE_NAMES=""
     CONF_KEEPS=""
     CONF_RULES=""
     CONF_PRUNE_RULES=""
@@ -2779,6 +2794,7 @@ write_custom_config_if_absent() {
 # tm-exclusions custom configuration
 # Format: type|target|reason
 # Types: path (static path), pattern (directory name for scan), prune (skip during scan)
+#        prune-pattern (skip every directory with this name during scan)
 #        keep (protect a path and descendants from exclusion)
 #        setting (preferences: report_path, desktop_report, scan_images, inventory)
 #
@@ -2791,6 +2807,7 @@ write_custom_config_if_absent() {
 # path|~/MyLargeDataset|Large dataset not needed in backup
 # pattern|.myframework_cache|Framework cache directories
 # prune|~/Archive|Skip dynamic matches in archive directory
+# prune-pattern|ArchivedWork*|Skip archived project trees wherever they are
 # keep|~/VMs|Keep VM data in backups
 # setting|scan_images|false
 # setting|report_path|~/Documents/tm-exclusions-last.txt
@@ -2838,7 +2855,7 @@ cmd_config_add() {
     local entry_reason="$3"
 
     case "${entry_type}" in
-        path|pattern|prune|keep) ;;
+        path|pattern|prune-pattern|prune|keep) ;;
         *)
             log_error "${MSG_ERROR_INVALID_TYPE}"
             exit 1
@@ -2858,7 +2875,7 @@ cmd_config_add() {
         log_error "$MSG_ERROR_EMPTY_TARGET"
         exit 1
     fi
-    if [[ "$entry_type" = pattern && "$entry_path" == */* ]]; then
+    if [[ ( "$entry_type" = pattern || "$entry_type" = prune-pattern ) && "$entry_path" == */* ]]; then
         log_error "$MSG_ERROR_PATTERN_SLASH"
         exit 1
     fi
@@ -3398,8 +3415,42 @@ remove_exclusion() {
 # ---------------------------------------------------------------------------
 # Scanning
 # ---------------------------------------------------------------------------
+# Returns 0 when a directory name of $1 below $HOME matches a glob of the
+# newline list $2 (`prune-pattern` rules). The scan root itself never counts.
+# `case` with extglob off mirrors find -name, as in the scan's classifier.
+path_has_pruned_name() {
+    local rel="$1" glob name rc=1 extglob_was_on=0
+    case "$rel" in
+        "$HOME"/*) rel="${rel#"$HOME"/}" ;;
+        *) return 1 ;;
+    esac
+    if shopt -q extglob; then extglob_was_on=1; fi
+    shopt -u extglob
+    while [[ "$rc" -ne 0 ]]; do
+        name="${rel%%/*}"
+        if [[ -n "$name" ]]; then
+            while IFS= read -r glob; do
+                [[ -z "$glob" ]] && continue
+                # shellcheck disable=SC2254
+                case "$name" in
+                    $glob) rc=0; break ;;
+                esac
+            done <<EOF
+$2
+EOF
+        fi
+        [[ "$rel" == */* ]] || break
+        rel="${rel#*/}"
+    done
+    if [[ "$extglob_was_on" -eq 1 ]]; then shopt -s extglob; fi
+    return "$rc"
+}
+
 is_pruned() {
     local check_path="$1"
+    if [[ -n "${CONF_PRUNE_NAMES}" ]] && path_has_pruned_name "$check_path" "${CONF_PRUNE_NAMES}"; then
+        return 0
+    fi
     if [[ -z "${CONF_PRUNES}" ]]; then
         return 1
     fi
@@ -3425,10 +3476,13 @@ record_prune() {
     RULE_CONTEXT=""
     RULE_CATEGORY="$MSG_CATEGORY_PRUNE"
     while IFS='|' read -r type target category context; do
-        if path_under "$path" "$target"; then
-            RULE_CONTEXT="$context"
-            break
+        if [[ "$type" = prune-pattern ]]; then
+            path_has_pruned_name "$path" "$target" || continue
+        elif ! path_under "$path" "$target"; then
+            continue
         fi
+        RULE_CONTEXT="$context"
+        break
     done <<EOF
 ${CONF_PRUNE_RULES}
 EOF
@@ -3498,6 +3552,23 @@ pattern_is_guarded() {
     return 1
 }
 
+# Fill SCAN_NAME_GROUP with the find group of the `prune-pattern` layer: each
+# directory below root $1 whose name matches a glob of the newline list $2 is
+# printed, then pruned (the root itself is never one).
+scan_name_prune_group() {
+    local root_glob name first=1
+    root_glob="$(printf '%s' "$1" | sed 's/[][\*?]/\\&/g')"
+    SCAN_NAME_GROUP=('(' -type d '!' -path "$root_glob" '(')
+    while IFS= read -r name; do
+        [[ -z "$name" ]] && continue
+        if [[ "$first" -eq 1 ]]; then first=0; else SCAN_NAME_GROUP+=(-o); fi
+        SCAN_NAME_GROUP+=(-name "$name")
+    done <<EOF
+$2
+EOF
+    SCAN_NAME_GROUP+=(')' -print -prune ')')
+}
+
 # Count one failed traversal and include its first filesystem diagnostic.
 record_scan_failure() {
     local diagnostic=""
@@ -3514,7 +3585,7 @@ record_scan_failure() {
 # children. With TM_EXCLUSIONS_NO_SCAN_PRUNE=1 (or keep rules, or --uninstall)
 # the layers the work scan skips are empty here too.
 trace_scan_walk() {
-    local root="$1" prune_roots="$2" static_roots="$3" uncond_names="${4:-}"
+    local root="$1" prune_roots="$2" static_roots="$3" uncond_names="${4:-}" prune_names="${5:-}"
     local walk_errors walk_rc walk_path root_glob pattern_name
     local diagnostic=""
     make_tmp_file walk_errors walk_errors || return 0
@@ -3522,6 +3593,10 @@ trace_scan_walk() {
     # libraries are always pruned (the work scan does the same, whatever
     # TM_EXCLUSIONS_NO_SCAN_PRUNE says), so the walk never lists them either.
     set -- "$root" -maxdepth 6 -path "*"$'\n'"*" -prune -o -iname '*.photoslibrary' -prune -o
+    if [[ -n "$prune_names" ]]; then
+        scan_name_prune_group "$root" "$prune_names"
+        set -- "$@" "${SCAN_NAME_GROUP[@]}" -o
+    fi
     if [[ -n "$prune_roots" || -n "$static_roots" ]]; then
         set -- "$@" '('
         local first=1
@@ -3617,6 +3692,11 @@ ${CONF_PRUNES}
 EOF
     fi
 
+    # `prune-pattern` names stop the traversal like zones do (all modes); off
+    # with TM_EXCLUSIONS_NO_SCAN_PRUNE=1, when is_pruned() filters the matches.
+    local prune_names=""
+    if [[ "$prune_enabled" -eq 1 ]]; then prune_names="${CONF_PRUNE_NAMES}"; fi
+
     # Collect all dynamic matches up-front (across all patterns) so we can sort
     # them globally — lexical sort puts ancestors before descendants because an
     # ancestor path is a strict string prefix of any descendant.
@@ -3683,6 +3763,12 @@ EOF
             set -- "$@" ')' -print -prune ')'
             have_group=1
         fi
+        if [[ -n "$prune_names" ]]; then
+            [[ "$have_group" -eq 1 ]] && set -- "$@" -o
+            scan_name_prune_group "$scan_root" "$prune_names"
+            set -- "$@" "${SCAN_NAME_GROUP[@]}"
+            have_group=1
+        fi
         if [[ -n "$static_roots" ]]; then
             [[ "$have_group" -eq 1 ]] && set -- "$@" -o
             set -- "$@" '(' '('
@@ -3734,7 +3820,7 @@ EOF
         # --trace: the traversal trace runs first (same root, same path-based
         # prune layers), then the single work pass below produces the matches.
         if [[ "$TRACE" -eq 1 ]]; then
-            trace_scan_walk "$scan_root" "$prune_roots" "$static_roots" "$uncond_names"
+            trace_scan_walk "$scan_root" "$prune_roots" "$static_roots" "$uncond_names" "$prune_names"
         fi
         start_activity "$MSG_SCANNING" "$scan_root" "$tmp_scan"
         if ! find "$@" > "$tmp_scan" 2>"$scan_errors"; then
@@ -3781,6 +3867,11 @@ EOF
                     continue
                     ;;
             esac
+        fi
+        # A `prune-pattern` directory printed by the pruned traversal: same skip.
+        if [[ -n "$prune_names" ]] && path_has_pruned_name "$found_dir" "$prune_names"; then
+            printf '%s\t%s\n' "$prune_marker" "$found_dir" >> "$all_results"
+            continue
         fi
         base_name="${found_dir##*/}"
         local found_match=0
