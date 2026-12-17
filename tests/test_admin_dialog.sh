@@ -8,7 +8,8 @@
 #   d. Unchanged behaviour: the sudo route and non-interactive auto runs never
 #      call osascript; the dry-run shows (admin) and never opens the window.
 # Every scenario uses a throwaway HOME and stub osascript / dseditgroup /
-# launchctl / tmutil / sudo binaries. The real osascript is never run.
+# launchctl / tmutil / sudo binaries. The only real osascript run (macOS) has no
+# `administrator privileges` clause: no window, no privilege.
 set -euo pipefail
 
 # shellcheck source=tests/test_helpers.sh
@@ -69,7 +70,7 @@ exit 0
 STUB
 # osascript: records one line per invocation and each argument (NUL-safe enough
 # for these tests); answers like the window would. TEST_OSA_MODE: ok | fail |
-# cancel | refuse. `fail` answers rc 1 for every change.
+# cancel | refuse | inject. `fail` answers rc 1 for every change.
 cat > "$BIN/osascript" <<'STUB'
 #!/bin/bash
 printf 'call\n' >> "$TEST_STATE/osa_calls"
@@ -81,15 +82,20 @@ case "${TEST_OSA_MODE:-ok}" in
     refuse) echo "execution error: The administrator user name or password was incorrect. (-60007)" >&2; exit 1 ;;
 esac
 shift  # the prompt text
+# Like the real `do shell script`: CR separators, no final line break.
+idx=0; res=""; cr="$(printf '\r')"
 while [ $# -ge 2 ]; do
     if [ "${TEST_OSA_MODE:-ok}" = fail ]; then
-        echo "tmutil: boom"; echo "@@rc:1"
+        res="${res}tmutil: boom${cr}${cr}@@rc:$idx:1${cr}"
+    elif [ "${TEST_OSA_MODE:-ok}" = inject ]; then
+        res="${res}tmutil: noise @@rc:0:0${cr}@@rc:7:0${cr}${cr}@@rc:$idx:1${cr}"
     else
-        echo "@@rc:0"
+        res="${res}${cr}@@rc:$idx:0${cr}"
         [ "$1" = remove ] && printf '%s\n' included > "$TEST_STATE/status"
     fi
-    shift 2
+    idx=$((idx + 1)); shift 2
 done
+printf '%s' "${res%?}"
 exit 0
 STUB
 printf '#!/bin/sh\nexit 67\n' > "$BIN/dseditgroup"
@@ -131,6 +137,12 @@ assert_true "tmutil failure is an ERROR with its message" \
 assert_true "tmutil failure is not reported as blocked" \
     not grep -q '^BLOCKED' "$TM_EXCLUSIONS_REPORT"
 
+# b: an `@@rc:` look-alike inside tmutil output does not shift the statuses
+run_route admin-dialog inject 1 --quiet
+assert_eq 2 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "inject: both changes keep their own (failed) status"
+assert_true "inject: look-alike stays in the message" \
+    grep -q "tmutil: noise @@rc:0:0" "$TM_EXCLUSIONS_REPORT"
+
 # b: window cancelled (-128) and refused credentials
 for mode in cancel refuse; do
     run_route admin-dialog "$mode" 1 --quiet
@@ -161,6 +173,45 @@ run_route auto ok 1 --quiet
 assert_eq 0 "$(osa_count)" "auto route without a terminal: osascript never invoked"
 run_route none ok 1 --quiet
 assert_eq 0 "$(osa_count)" "none route: osascript never invoked"
+
+FUNCS="$WORK/functions.sh"
+write_functions_file "$FUNCS"
+
+# Duplicate (op, target) pairs are queued once.
+(
+    # shellcheck disable=SC1090
+    source "$FUNCS"
+    require_functions admin_queue_push
+    ADMIN_Q_COUNT=0
+    admin_queue_push add /x/a
+    admin_queue_push add /x/a
+    admin_queue_push remove /x/a
+    admin_queue_push add /x/b
+    echo "$ADMIN_Q_COUNT" > "$STATE/qcount"
+) 2>/dev/null || true
+assert_eq 3 "$(cat "$STATE/qcount" 2>/dev/null)" "duplicate (op, target) is queued once"
+
+# Real osascript, no dialog and no privilege: the AppleScript text itself.
+# tmutil is replaced by echo and the privilege clause is dropped.
+if [[ "$(uname -s)" = Darwin ]] && [[ -x /usr/bin/osascript ]]; then
+    REAL_OUT="$(
+        # shellcheck disable=SC1090
+        source "$FUNCS"
+        require_functions admin_dialog_script
+        QP="$SYS/it's; \"q\" x"
+        admin_dialog_script /bin/echo "" |
+            /usr/bin/osascript - "prompt" add "$QP" remove "$SYS/two words" 2>&1
+    )" || true
+    REAL_OUT="${REAL_OUT//$'\r'/$'\n'}"
+    assert_true "real osascript: path with ' ; \" arrives intact" \
+        grep -Fq "addexclusion -p $SYS/it's; \"q\" x" <<<"$REAL_OUT"
+    assert_true "real osascript: second path with spaces arrives intact" \
+        grep -Fq "removeexclusion -p $SYS/two words" <<<"$REAL_OUT"
+    assert_true "real osascript: status markers are indexed on their own line" \
+        grep -Fxq "@@rc:1:0" <<<"$REAL_OUT"
+else
+    test_skip osascript "real osascript test needs macOS"
+fi
 
 # Auto selection with a terminal (pty via script(1)) for a non-admin, non-sudoer.
 if command -v script >/dev/null 2>&1; then

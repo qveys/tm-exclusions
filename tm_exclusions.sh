@@ -1901,6 +1901,11 @@ priv_route() {
 # Queue one privileged change for the single authorization window (op: add or
 # remove). process_path completes the entry (display path, size, rule context).
 admin_queue_push() {
+    local i
+    # Same (op, target) already queued: counted once.
+    for ((i = 0; i < ADMIN_Q_COUNT; i++)); do
+        if [[ "${ADMIN_Q_OP[i]}" = "$1" && "${ADMIN_Q_TARGET[i]}" = "$2" ]]; then return 0; fi
+    done
     ADMIN_Q_OP[ADMIN_Q_COUNT]="$1"
     ADMIN_Q_TARGET[ADMIN_Q_COUNT]="$2"
     ADMIN_Q_COUNT=$((ADMIN_Q_COUNT + 1))
@@ -2940,12 +2945,37 @@ admin_queue_complete() {
     ADMIN_Q_CTX[i]="$RULE_CONTEXT"
 }
 
+# AppleScript run by admin_dialog_flush. $1 = tmutil path, $2 = privilege
+# clause; both exist so tests can run the real osascript with neither a dialog
+# nor a privilege. Each command ends with `@@rc:<index>:<status>` on its own line.
+admin_dialog_script() {
+    local tmutil="${1:-/usr/bin/tmutil}" priv="${2-with administrator privileges}"
+    cat <<APPLESCRIPT
+on run argv
+    set cmds to ""
+    set i to 2
+    set idx to 0
+    repeat while i < (count of argv)
+        if item i of argv is "add" then
+            set verb to "addexclusion"
+        else
+            set verb to "removeexclusion"
+        end if
+        set cmds to cmds & "$tmutil " & verb & " -p " & quoted form of (item (i + 1) of argv) & " 2>&1; rc=\$?; echo; echo @@rc:" & idx & ":\$rc; "
+        set idx to idx + 1
+        set i to i + 2
+    end repeat
+    return do shell script cmds without altering line endings with prompt (item 1 of argv) $priv
+end run
+APPLESCRIPT
+}
+
 # Run every queued privileged change in ONE macOS authorization window
 # (osascript + `do shell script ... with administrator privileges`; the user
 # types an administrator account there, so no sudoers entry or stored secret is
 # involved). Paths travel as osascript arguments and are quoted by AppleScript
 # (`quoted form of`), never interpolated into shell text by this script. The
-# commands run in order and print `@@rc:<status>` after each one; a cancelled
+# commands run in order and print `@@rc:<index>:<status>` after each one; a cancelled
 # or refused window blocks every queued change (counted as Blocked, not Error).
 admin_dialog_flush() {
     [[ "${ADMIN_Q_COUNT}" -gt 0 ]] || return 0
@@ -2956,34 +2986,21 @@ admin_dialog_flush() {
         args+=("${ADMIN_Q_OP[i]}" "${ADMIN_Q_TARGET[i]}")
     done
     trace_event TMUTIL "osascript admin dialog ($n change(s))"
-    out="$(osascript - "${args[@]}" 2>/dev/null <<'APPLESCRIPT'
-on run argv
-    set cmds to ""
-    set i to 2
-    repeat while i < (count of argv)
-        if item i of argv is "add" then
-            set verb to "addexclusion"
-        else
-            set verb to "removeexclusion"
-        end if
-        set cmds to cmds & "/usr/bin/tmutil " & verb & " -p " & quoted form of (item (i + 1) of argv) & " 2>&1; echo @@rc:$?; "
-        set i to i + 2
-    end repeat
-    return do shell script cmds with prompt (item 1 of argv) with administrator privileges
-end run
-APPLESCRIPT
-)" || rc=$?
+    out="$(admin_dialog_script | osascript - "${args[@]}" 2>/dev/null)" || rc=$?
+    # `do shell script` hands back CR instead of LF: normalize before reading.
+    out="${out//$'\r'/$'\n'}"
     if [[ "$rc" -eq 0 ]]; then
         while IFS= read -r line; do
-            case "$line" in
-                @@rc:*)
-                    rcs[k]="${line#@@rc:}"
-                    msgs[k]="$msg"
-                    msg=""
-                    k=$((k + 1))
-                    ;;
-                *) msg="${msg:+$msg }$line" ;;
-            esac
+            # Only `@@rc:<k>:<status>` with the expected index k is a status;
+            # anything else (even tmutil output containing @@rc:) is message text.
+            if [[ "$line" =~ ^@@rc:([0-9]+):([0-9]+)$ && "${BASH_REMATCH[1]}" = "$k" ]]; then
+                rcs[k]="${BASH_REMATCH[2]}"
+                msgs[k]="$msg"
+                msg=""
+                k=$((k + 1))
+            else
+                msg="${msg:+$msg }$line"
+            fi
         done <<RESULTS
 $out
 RESULTS
