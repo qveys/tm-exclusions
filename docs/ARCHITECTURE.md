@@ -190,6 +190,8 @@ A background **sudo credential refresh** loop may start when a privileged path (
 `tm_add_exclusion` captures stderr from both direct and sudo calls. On failure,
 `process_path` puts that text on one line in the report, stderr log and trace.
 
+**`--verify-adds` (opt-in, apply only).** A zero exit from `tmutil addexclusion` records the command result, not the resulting status. With the flag, `verify_added_exclusion()` reads the effective status again through `tm_read_status()` (always a live `tmutil isexcluded`, never `STATUS_CACHE`) after each successful write, on the plain route, the fixed-path `sudo tmutil addexclusion -p` fallback and the deferred admin-window flush, before the path is counted as `ADD`. `[Excluded]` keeps the normal accounting. `[Included]` (`MSG_VERIFY_STILL_INCLUDED`) or an unreadable or malformed status (`MSG_VERIFY_UNREADABLE`) is recorded as an `ERROR`, journaled as kind `B` (so it is absent from the newly excluded count and size) and the run exits nonzero after reporting the other paths. The check never retries the add, removes anything or prompts for privileges. Already excluded paths, blocked or failed writes and simulated runs (no `tmutil`) cost no extra read, and parsing rejects the flag with `--dry-run`, `--report-only`, `--uninstall` and config commands. It states the effective exclusion at the time of the read and costs one extra status lookup per successful write. Tests: `tests/test_verify_adds.sh`.
+
 ### Cleanup and Signal Traps
 
 The tool traps `EXIT`, `INT` (SIGINT), `TERM` (SIGTERM), and `HUP` (SIGHUP) via `cleanup()` and `on_signal()`:
