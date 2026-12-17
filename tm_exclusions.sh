@@ -37,6 +37,7 @@ VERBOSE=0
 BATCH_EVENTS=""
 FORCE=0
 VERIFY_ADDS=0         # --verify-adds: re-read the status after each successful add
+VERIFY_ADDS_SEEN=0    # --verify-adds present anywhere (set by prescan_args, even after --list/--edit/--init)
 LANG_OVERRIDE=""
 CURRENT_LANG="en"
 DRY_RUN=0
@@ -4953,6 +4954,9 @@ prescan_args() {
             --export-brewfile=*)
                 export_requested=1
                 ;;
+            --verify-adds)
+                VERIFY_ADDS_SEEN=1
+                ;;
         esac
         shift
     done
@@ -5118,7 +5122,9 @@ main() {
         exit 1
     fi
 
-    if [[ "$VERIFY_ADDS" -eq 1 && "$CONFIG_CMD" != help && "$CONFIG_CMD" != version ]] &&
+    # VERIFY_ADDS_SEEN, not VERIFY_ADDS: --list/--edit/--init stop parse_args,
+    # so a later --verify-adds must still be refused before any side effect.
+    if [[ "$VERIFY_ADDS_SEEN" -eq 1 && "$CONFIG_CMD" != help && "$CONFIG_CMD" != version ]] &&
         [[ "$MODE" != apply || "$DRY_RUN" -eq 1 || -n "$CONFIG_CMD" || -n "${EXPORT_BREWFILE}" ]]; then
         log_error "$MSG_ERROR_VERIFY_REQUIRES_APPLY"
         exit 1

@@ -234,8 +234,34 @@ for order in "--verify-adds --export-brewfile $H/Brewfile.keep" "--export-brewfi
     assert_true "no brew or tmutil call: $order" not test -s "$VA_STATE/calls"
     assert_true "diagnostic names --export-brewfile: $order" grep -q -- '--export-brewfile' "$H/err"
 done
+# Config commands stop argument parsing, so the flag must be refused in both
+# orders, before any config file is created or editor launched.
+ED_MARK="$WORK/editor-ran"
+cat > "$VA_BIN/fake-editor" <<EDSTUB
+#!/bin/bash
+: > "$ED_MARK"
+EDSTUB
+chmod +x "$VA_BIN/fake-editor"
+for cmd in --list --edit --init; do
+    for order in "--verify-adds $cmd" "$cmd --verify-adds"; do
+        FRESH_HOME="$WORK/fresh-home"
+        rm -rf "$FRESH_HOME" "$ED_MARK"
+        mkdir -p "$FRESH_HOME"
+        VA_RC=0
+        # shellcheck disable=SC2086 # intentional word splitting of the flag list
+        env HOME="$FRESH_HOME" PATH="$VA_BIN:$PATH" EDITOR="$VA_BIN/fake-editor" \
+            bash "$TM_EXCLUSIONS" --lang en $order < /dev/null \
+            > "$H/out" 2> "$H/err" || VA_RC=$?
+        assert_eq 1 "$VA_RC" "rejected: $order"
+        assert_true "no config created: $order" not test -e "$FRESH_HOME/.config"
+        assert_true "editor not launched: $order" not test -e "$ED_MARK"
+        assert_true "diagnostic names --verify-adds: $order" grep -q -- '--verify-adds' "$H/err"
+    done
+done
 va_run "" --verify-adds --list
 assert_eq 1 "$VA_RC" "--verify-adds is rejected with a config command"
+va_run "" --help --verify-adds
+assert_eq 0 "$VA_RC" "--help before --verify-adds still prints help"
 va_run "" --verify-adds --help
 assert_eq 0 "$VA_RC" "--help with --verify-adds still prints help"
 assert_true "--help lists --verify-adds" grep -q -- '--verify-adds' "$H/out"
