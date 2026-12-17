@@ -211,6 +211,32 @@ write_functions_file "$FUNCS"
 ) 2>/dev/null || true
 assert_eq 3 "$(cat "$STATE/qcount" 2>/dev/null)" "duplicate (op, target) is queued once"
 
+# The size journal gets each queued path's own size, not the last one measured.
+SA="$SYS/size a"; SB="$SYS/size b"
+mkdir -p "$SA" "$SB"
+(
+    # shellcheck disable=SC1090
+    source "$FUNCS"
+    require_functions admin_queue_push admin_queue_complete admin_dialog_flush excl_track_path
+    # shellcheck disable=SC1091
+    source "$ROOT/locales/en.sh"
+    declare_i18n_en
+    unset TM_EXCLUSIONS_SKIP_DU
+    # shellcheck disable=SC2034  # read by the sourced functions
+    SIZE_UNSAFE_NOW=0
+    ADMIN_Q_COUNT=0
+    # shellcheck disable=SC2034
+    for pair in "$SA:100" "$SB:900"; do
+        admin_queue_push add "${pair%:*}"
+        PATH_SIZE_NP="${pair%:*}"; PATH_SIZE_KB="${pair##*:}"
+        admin_queue_complete "${pair%:*}" ""
+    done
+    export TEST_OSA_MODE=cancel
+    admin_dialog_flush
+    cat "$BLKD_FILE" > "$STATE/blkd_journal"
+) >/dev/null 2>&1 || true
+assert_eq "100 900" "$(cut -f2 "$STATE/blkd_journal" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')" "queued paths keep their own sizes in the journal"
+
 # Real osascript, no dialog and no privilege: the AppleScript text itself.
 # tmutil is replaced by echo and the privilege clause is dropped.
 if [[ "$(uname -s)" = Darwin ]] && [[ -x /usr/bin/osascript ]]; then

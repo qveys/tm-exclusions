@@ -105,6 +105,7 @@ ADMIN_Q_TARGET=()
 ADMIN_Q_PATH=()
 ADMIN_Q_SIZE=()
 ADMIN_Q_NP=()
+ADMIN_Q_KB=()
 ADMIN_Q_UNSAFE=()
 ADMIN_Q_CAT=()
 ADMIN_Q_CTX=()
@@ -3014,6 +3015,7 @@ admin_queue_complete() {
     ADMIN_Q_PATH[i]="$1"
     ADMIN_Q_SIZE[i]="$2"
     ADMIN_Q_NP[i]="${PATH_SIZE_NP:-}"
+    ADMIN_Q_KB[i]="${PATH_SIZE_KB:-}"
     ADMIN_Q_UNSAFE[i]="$SIZE_UNSAFE_NOW"
     ADMIN_Q_CAT[i]="$RULE_CATEGORY"
     ADMIN_Q_CTX[i]="$RULE_CONTEXT"
@@ -3089,6 +3091,7 @@ RESULTS
         RULE_CATEGORY="${ADMIN_Q_CAT[i]}"
         RULE_CONTEXT="${ADMIN_Q_CTX[i]}"
         PATH_SIZE_NP="${ADMIN_Q_NP[i]}"
+        PATH_SIZE_KB="${ADMIN_Q_KB[i]}"
         SIZE_UNSAFE_NOW="${ADMIN_Q_UNSAFE[i]}"
         if [[ "$rc" -ne 0 ]]; then
             # Window cancelled or refused: nothing ran for this change.
@@ -3127,7 +3130,7 @@ RESULTS
     done
     ADMIN_Q_COUNT=0
     ADMIN_Q_OP=(); ADMIN_Q_TARGET=(); ADMIN_Q_PATH=(); ADMIN_Q_SIZE=()
-    ADMIN_Q_NP=(); ADMIN_Q_UNSAFE=(); ADMIN_Q_CAT=(); ADMIN_Q_CTX=()
+    ADMIN_Q_NP=(); ADMIN_Q_KB=(); ADMIN_Q_UNSAFE=(); ADMIN_Q_CAT=(); ADMIN_Q_CTX=()
     flush_path_results
 }
 
