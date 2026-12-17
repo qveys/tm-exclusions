@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Added
+
+- The default catalog covers NuGet global packages and generated project directories for Elixir, Haskell, Bower, CMake, Dart/Flutter, Zig, Elm, and Godot. Project markers qualify the guarded rules. Catalog tests protect every commented opt-in path and pattern. ([#186](https://github.com/qveys/tm-exclusions/issues/186), [#188](https://github.com/qveys/tm-exclusions/issues/188), [#214](https://github.com/qveys/tm-exclusions/issues/214), [#233](https://github.com/qveys/tm-exclusions/issues/233), [#238](https://github.com/qveys/tm-exclusions/issues/238), [#243](https://github.com/qveys/tm-exclusions/issues/243))
+
 ### Changes
 
 - **Quick exclusion audits with `--no-size`** ([#223](https://github.com/qveys/tm-exclusions/issues/223)). The flag skips disk size measurements for exclusion paths, like `TM_EXCLUSIONS_SKIP_DU=1`.
