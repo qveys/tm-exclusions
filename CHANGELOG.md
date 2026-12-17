@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Features
+
+- **Administrator authorization window for non-sudoers.** When the logged-in user cannot use sudo, the run is interactive and a graphical session exists, privileged Time Machine changes (for example `/private/var/folders`) are queued and applied in a single macOS authorization window where an administrator account is typed, instead of staying `Blocked (privileges)`. Sudoers and non-interactive runs are unchanged; cancelling the window blocks the queued changes. Dry-run marks them `(admin)`. Force a route with `TM_EXCLUSIONS_PRIV_ROUTE=auto|sudo|admin-dialog|none`.
+
 ## v1.4.2
 
 ### Documentation
