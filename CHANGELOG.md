@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Features
+
+- **Administrator authorization window for non-sudoers.** When the logged-in user cannot use sudo, the run is interactive and a graphical session exists, privileged Time Machine changes (for example `/private/var/folders`) are queued and applied in a single macOS authorization window where an administrator account is typed, instead of staying `Blocked (privileges)`. Sudoers and non-interactive runs are unchanged; cancelling the window blocks the queued changes. Dry-run marks them `(admin)`. Force a route with `TM_EXCLUSIONS_PRIV_ROUTE=auto|sudo|admin-dialog|none`.
+
 ### Added
 
 - The default catalog covers NuGet global packages and generated project directories for Elixir, Haskell, Bower, CMake, Dart/Flutter, Zig, Elm, and Godot. Project markers qualify the guarded rules. Catalog tests protect every commented opt-in path and pattern. ([#186](https://github.com/qveys/tm-exclusions/issues/186), [#188](https://github.com/qveys/tm-exclusions/issues/188), [#214](https://github.com/qveys/tm-exclusions/issues/214), [#233](https://github.com/qveys/tm-exclusions/issues/233), [#238](https://github.com/qveys/tm-exclusions/issues/238), [#243](https://github.com/qveys/tm-exclusions/issues/243))
