@@ -1,0 +1,44 @@
+# Housekeeper (qveys/my-housekeeper) : handlers activés pour ce dépôt.
+#
+# Désactivés exprès : `triage`, `normalize-title` et `stale` doublent déjà
+# .github/workflows/triage.yml (qui contient aussi son propre job normalize-title,
+# aux règles différentes) et stale.yml ; `sync-labels` n'a pas de .github/labels.yml ;
+# `commit-message-check` refuserait les trailers Co-Authored-By de l'historique
+# (le hook .githooks/commit-msg couvre déjà le format) ; `dependency-scan` et
+# `logging-guard` exigent des scripts Swift absents d'un CLI Bash ;
+# `pr-comments-resolver` pousse des commits sur les branches de PR.
+handlers:
+  pr-review:
+    enabled: true
+    checkPolicy: informational
+    # Moteur de crédits API Anthropic (temporaire, crédits expirant le 2026-12-23).
+    # N'active rien seul : le déploiement doit aussi lister ce dépôt dans
+    # ANTHROPIC_REVIEW_REPOS ; sinon la revue part sur le moteur par défaut.
+    # Retirer `engine` après le 2026-12-22.
+    engine: anthropic
+  findings-gate:
+    enabled: true
+  post-merge-findings:
+    enabled: true
+  secret-scan:
+    enabled: true
+    # `informational` au démarrage : `housekeeper` est un check requis et la config est
+    # lue sur master, donc une panne durable du scan rendrait rouge la PR qui la corrige.
+    # Passer à `gating` dans une PR suivante, après une dizaine de PR sans erreur du scan.
+    checkPolicy: informational
+    # Branche dont les push sont scannés (défaut : main). Un scan de push couvre tout l'historique.
+    baseBranch: master
+  require-up-to-date:
+    enabled: true
+    checkPolicy: informational
+  required-checks:
+    enabled: true
+    requiredFiles:
+      - LICENSE
+      - SECURITY.md
+      - CONTRIBUTING.md
+      - CODE_OF_CONDUCT.md
+      - .github/CODEOWNERS
+      - .github/PULL_REQUEST_TEMPLATE.md
+  conflict-resolve:
+    enabled: true
