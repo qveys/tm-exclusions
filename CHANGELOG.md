@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+### Features
+
+- **Inspect the effective configuration with `--list-effective`** ([#229](https://github.com/qveys/tm-exclusions/issues/229)). Shows loaded config files, resolved rules and their provenance, derived prunes, and the settings that win after environment overrides. The command exits before scanning or checking Time Machine.
+
 ### Changes
 
 - **Quick exclusion audits with `--no-size`** ([#223](https://github.com/qveys/tm-exclusions/issues/223)). The flag skips disk size measurements for exclusion paths, like `TM_EXCLUSIONS_SKIP_DU=1`.
