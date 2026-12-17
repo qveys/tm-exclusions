@@ -4400,6 +4400,7 @@ show_help() {
     echo "${MSG_HELP_FORCE}"
     echo "${MSG_HELP_DESKTOP_REPORT}"
     echo "${MSG_HELP_INVENTORY}"
+    echo "${MSG_HELP_NO_SIZE}"
     echo "${MSG_HELP_LANG}"
     echo "${MSG_HELP_TMUX}"
     echo "${MSG_HELP_VERSION}"
@@ -4541,6 +4542,9 @@ parse_args() {
                 ;;
             --inventory)
                 INVENTORY=1
+                ;;
+            --no-size)
+                TM_EXCLUSIONS_SKIP_DU=1
                 ;;
             --verbose|-v)
                 VERBOSE=1

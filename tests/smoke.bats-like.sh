@@ -1393,6 +1393,77 @@ assert_file_lacks_regex "${SZ_SD_OUT}" \
     'exclusion: +([0-9.]+[KMGT]?|-)  ' \
     "SKIP_DU=1 shows no size column (#45)"
 
+# Keep the audit fixture stable between runs by using only the two readable caches.
+cat > "${SZ_CONF}" << EOF
+path|${SZ_HOME}/caches/big|big cache
+path|${SZ_HOME}/caches/small|small cache
+EOF
+cat > "${SZ_BIN}/uname" <<'STUB'
+#!/bin/sh
+echo Darwin
+STUB
+cat > "${SZ_BIN}/tmutil" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/audit-tmutil"
+case "$1" in
+    isexcluded)
+        shift
+        for path do
+            case "$path" in
+                */small) printf '[Excluded] %s\n' "$path" ;;
+                *) printf '[Included] %s\n' "$path" ;;
+            esac
+        done
+        ;;
+    *) exit 1 ;;
+esac
+STUB
+chmod +x "${SZ_BIN}/uname" "${SZ_BIN}/tmutil"
+
+for audit_mode in --dry-run --report-only; do
+    for sizing in default env flag; do
+        audit_env=()
+        audit_args=()
+        case "$sizing" in
+            env) audit_env=(TM_EXCLUSIONS_SKIP_DU=1) ;;
+            flag) audit_args=(--no-size) ;;
+        esac
+        : > "${SZ_CALLS}"
+        : > "${SZ_HOME}/audit-tmutil"
+        assert_success_output "${SZ_HOME}/audit-${sizing}.stdout" "$audit_mode ($sizing) succeeds" \
+            "${SZ_ENV[@]}" ${audit_env[@]+"${audit_env[@]}"} TM_EXCLUSIONS_REPORT="${SZ_HOME}/audit-${sizing}.report" \
+            bash "$TM_EXCLUSIONS" --lang en --verbose "$audit_mode" ${audit_args[@]+"${audit_args[@]}"}
+        assert_file_contains "${SZ_HOME}/audit-tmutil" 'isexcluded ' "$audit_mode ($sizing) checks Time Machine status"
+        assert_file_lacks_regex "${SZ_HOME}/audit-tmutil" '^(add|remove)exclusion ' \
+            "$audit_mode ($sizing) issues no exclusion mutations"
+        case "$sizing" in
+            default)
+                assert_true "$audit_mode measures paths by default" test -s "${SZ_CALLS}"
+                assert_file_contains "${SZ_HOME}/audit-default.report" 'Excluded on disk (total): 42K' \
+                    "$audit_mode reports the measured excluded size by default"
+                ;;
+            *) assert_true "$audit_mode ($sizing) never calls du" test ! -s "${SZ_CALLS}" ;;
+        esac
+        grep -E '^(Paths checked:|Would exclude:|Paths not yet excluded|Already excluded:)' \
+            "${SZ_HOME}/audit-${sizing}.report" > "${SZ_HOME}/audit-${sizing}.decisions"
+    done
+    assert_true "$audit_mode --no-size preserves exclusion decisions" \
+        cmp -s "${SZ_HOME}/audit-default.decisions" "${SZ_HOME}/audit-flag.decisions"
+    for output in stdout report; do
+        # Report timestamps and output filenames can legitimately differ between runs.
+        for sizing in env flag; do
+            sed -e '/^Date: /d' -e '/Report saved to:/d' "${SZ_HOME}/audit-${sizing}.${output}" \
+                > "${SZ_HOME}/audit-${sizing}.normalized"
+        done
+        assert_true "$audit_mode --no-size matches the environment opt-out in $output" \
+            cmp -s "${SZ_HOME}/audit-env.normalized" "${SZ_HOME}/audit-flag.normalized"
+    done
+done
+for audit_lang in en fr; do
+    assert_output_contains '--no-size' "$audit_lang help lists --no-size" \
+        bash "$TM_EXCLUSIONS" --lang "$audit_lang" --help
+done
+
 # Unit check (#77 review): du_total_kb is the single source of the cumulative
 # total — a path deleted after its measurement must be skipped, exactly like
 # the report's per-path lines, so summary and report can never diverge.
