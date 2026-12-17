@@ -39,10 +39,14 @@ FORCE=0
 LANG_OVERRIDE=""
 CURRENT_LANG="en"
 DRY_RUN=0
-CONFIG_CMD=""         # add | list | edit | init
+CONFIG_CMD=""         # add | list | edit | init | audit | status | clean-stale
 CONFIG_ADD_TYPE=""
 CONFIG_ADD_PATH=""
 CONFIG_ADD_REASON=""
+# --status <path> [--children] (#224) and --clean-stale <root> (#232) operands.
+STATUS_PATH=""
+STATUS_CHILDREN=0
+CLEAN_ROOT=""
 DESKTOP_REPORT=0
 # --inventory: include the installed apps / Homebrew / PATH inventory in the
 # report (#152). Off by default: it is informational only and slow (du, brew).
@@ -4742,6 +4746,706 @@ ${MSG_REPORT_RULE_SUMMARY_EMPTY}"
 # ---------------------------------------------------------------------------
 # Help and version
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Read-only inspection and cleanup commands: --status (#224), --audit (#207,
+# #208) and --clean-stale (#232). None of them runs the scan, writes the saved
+# run report or touches the configuration; only --clean-stale can change
+# Time Machine state, and only after an interactive confirmation.
+# ---------------------------------------------------------------------------
+
+# Quote $1 for a POSIX shell: single quotes, each embedded ' written as '\''.
+# Tabs and any other byte stay literal inside the quotes, so the result can be
+# pasted into a terminal as is.
+sh_quote() {
+    local s="$1" q="'" bs=$'\\'
+    s="${s//$q/${q}${bs}${q}${q}}"
+    printf "'%s'" "$s"
+}
+
+# Write one result line on stdout unless --quiet.
+audit_say() {
+    [[ "${QUIET}" -eq 0 ]] || return 0
+    printf '%s\n' "$*"
+}
+
+# ---- status (#224) --------------------------------------------------------
+
+STATUS_UNKNOWN=0
+
+# Print "<status>  <display>" for the item at absolute path $1. The status comes
+# from the existing reader (cache first, then tmutil); an unreadable or
+# unrecognized answer is "unknown", never "included".
+status_show_item() {
+    local abs="$1" shown="$2" rc=0 label
+    tm_is_excluded "$abs" || rc=$?
+    case "$rc" in
+        0) label="$MSG_STATUS_EXCLUDED" ;;
+        1) label="$MSG_STATUS_INCLUDED" ;;
+        *) label="$MSG_STATUS_UNKNOWN"; STATUS_UNKNOWN=$((STATUS_UNKNOWN + 1)) ;;
+    esac
+    printf '%s  %s\n' "$label" "$shown"
+}
+
+# Write the entries of directory $1 (with a trailing slash), NUL-terminated and
+# in byte order: regular names first, then dot names. A glob sees every name
+# (spaces, tabs, newlines), hidden ones included, and never "." or "..".
+status_list_children() {
+    local dir="$1" f
+    (
+        LC_ALL=C
+        for f in "$dir"* "$dir".[!.]* "$dir"..?*; do
+            [[ -e "$f" || -L "$f" ]] || continue
+            printf '%s\0' "${f#"$dir"}"
+        done
+    )
+}
+
+cmd_status() {
+    local target="$1" children="$2" abs dabs ddisp names="" name n=0 list=""
+    STATUS_UNKNOWN=0
+    if [[ -z "$target" ]]; then
+        log_error "$MSG_STATUS_PATH_REQUIRED"
+        return 1
+    fi
+    check_environment
+    if [[ "${HAS_TMUTIL}" -ne 1 ]]; then
+        return 1
+    fi
+    if [[ ! -e "$target" && ! -L "$target" ]]; then
+        log_error "$MSG_STATUS_NOT_FOUND $target"
+        return 1
+    fi
+    # tmutil is given an absolute path; a trailing slash stays part of it.
+    case "$target" in
+        /*) abs="$target" ;;
+        *) abs="${PWD%/}/$target" ;;
+    esac
+    status_show_item "$abs" "$target"
+    if [[ "$children" -eq 1 ]]; then
+        if [[ ! -d "$target" ]]; then
+            log_error "$MSG_STATUS_CHILDREN_NOT_DIR $target"
+            return 1
+        fi
+        if [[ ! -r "$target" || ! -x "$target" ]]; then
+            log_error "$MSG_STATUS_LIST_FAILED $target"
+            return 1
+        fi
+        dabs="$abs"; ddisp="$target"
+        case "$dabs" in */) ;; *) dabs="${dabs}/" ;; esac
+        case "$ddisp" in */) ;; *) ddisp="${ddisp}/" ;; esac
+        make_tmp_file names status.names || return 1
+        status_list_children "$dabs" > "$names" || return 1
+        make_tmp_file list status.list || return 1
+        while IFS= read -r -d '' name; do
+            n=$((n + 1))
+            case "$name" in *$'\n'*) continue ;; esac
+            printf '%s\n' "${dabs}${name}" >> "$list"
+        done < "$names"
+        if [[ "$n" -eq 0 ]]; then
+            printf '%s\n' "$MSG_STATUS_EMPTY_DIR"
+            return 0
+        fi
+        status_prefetch_file "$list"
+        while IFS= read -r -d '' name; do
+            status_show_item "${dabs}${name}" "${ddisp}${name}"
+        done < "$names"
+    fi
+    if [[ "$STATUS_UNKNOWN" -gt 0 ]]; then
+        log_error "$MSG_STATUS_UNKNOWN_SUMMARY $STATUS_UNKNOWN"
+        return 1
+    fi
+    return 0
+}
+
+# ---- readers shared by --audit and --clean-stale ---------------------------
+
+# Paths carrying the sticky exclusion attribute, from the Spotlight metadata
+# index, one per line on stdout. Status: 0 = answered, 2 = no usable index
+# (mdfind missing, indexing disabled), 1 = the query failed. This is the
+# wrapper tests stub (a fake `mdfind` first in PATH).
+# TM_EXCLUSIONS_MDFIND names another query command (tests).
+tm_index_excluded_paths() {
+    local finder="${TM_EXCLUSIONS_MDFIND:-mdfind}"
+    command -v "$finder" >/dev/null 2>&1 || return 2
+    if command -v mdutil >/dev/null 2>&1; then
+        case "$(mdutil -s / 2>/dev/null)" in
+            *[Dd]isabled*) return 2 ;;
+        esac
+    fi
+    "$finder" 'com_apple_backup_excludeItem = "com.apple.backupd"' 2>/dev/null || return 1
+}
+
+# Fixed-path exclusions (`tmutil addexclusion -p`) live in the SkipPaths array
+# of the system Time Machine preferences. TM_EXCLUSIONS_TM_PLIST points the
+# reader at another file (tests); the structured read goes through plutil, one
+# array element at a time, so a path with spaces, quotes, commas or
+# parentheses is never split by this script.
+TM_PREFS_PLIST="${TM_EXCLUSIONS_TM_PLIST:-/Library/Preferences/com.apple.TimeMachine.plist}"
+FIXED_STATE=""        # ok | absent | missing | denied | failed
+FIXED_PATHS=""        # newline-terminated list, valid single-line absolute paths
+FIXED_SKIPPED=0       # entries that cannot be represented in that list
+
+# Read the fixed-path list without elevation. Sets FIXED_STATE, FIXED_PATHS and
+# FIXED_SKIPPED; always returns 0. A denied or failed read is never an empty
+# list: the caller tells the states apart.
+tm_read_fixed_paths() {
+    local plist="$TM_PREFS_PLIST" count="" value="" rc=0 i=0
+    FIXED_STATE=""
+    FIXED_PATHS=""
+    FIXED_SKIPPED=0
+    if [[ ! -e "$plist" ]]; then
+        FIXED_STATE=missing
+        return 0
+    fi
+    if [[ ! -r "$plist" ]]; then
+        FIXED_STATE=denied
+        return 0
+    fi
+    if ! command -v plutil >/dev/null 2>&1; then
+        FIXED_STATE=failed
+        return 0
+    fi
+    count="$(plutil -extract SkipPaths raw -o - "$plist" 2>&1)" || rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+        case "$count" in
+            *"Operation not permitted"*|*"Permission denied"*|*"not permitted"*) FIXED_STATE=denied ;;
+            *"No value at that key path"*|*"invalid key path"*) FIXED_STATE=absent ;;
+            *"No such file"*|*"does not exist"*) FIXED_STATE=missing ;;
+            *) FIXED_STATE=failed ;;
+        esac
+        return 0
+    fi
+    case "$count" in
+        ''|*[!0-9]*) FIXED_STATE=failed; return 0 ;;
+    esac
+    while [[ "$i" -lt "$count" ]]; do
+        rc=0
+        value="$(plutil -extract "SkipPaths.${i}" raw -o - "$plist" 2>/dev/null)" || rc=$?
+        if [[ "$rc" -ne 0 || -z "$value" ]]; then
+            FIXED_STATE=failed
+            FIXED_PATHS=""
+            return 0
+        fi
+        i=$((i + 1))
+        case "$value" in
+            *$'\n'*) FIXED_SKIPPED=$((FIXED_SKIPPED + 1)); continue ;;
+            /*) ;;
+            *) FIXED_SKIPPED=$((FIXED_SKIPPED + 1)); continue ;;
+        esac
+        FIXED_PATHS="${FIXED_PATHS}${value}"$'\n'
+    done
+    FIXED_STATE=ok
+    return 0
+}
+
+# Explain a fixed-path source that could not be read, on stderr.
+audit_fixed_unavailable() {
+    case "$FIXED_STATE" in
+        missing) log_error "$MSG_FIXED_MISSING" ;;
+        denied) log_error "$MSG_FIXED_DENIED"; log_error "$MSG_FIXED_HINT" ;;
+        *) log_error "$MSG_FIXED_FAILED"; log_error "$MSG_FIXED_HINT" ;;
+    esac
+}
+
+# Whether the target of $1 is still on disk, from positive evidence only.
+# Sets PATH_STATE: present | missing | unknown, and PATH_ANC (the deepest
+# existing ancestor). "missing" requires that the nearest existing ancestor is
+# a directory that can be searched and listed, and that the path is not on a
+# volume that is simply not mounted; a denied or unreadable ancestor, an
+# unmounted /Volumes entry and a non-absolute path stay "unknown".
+path_state() {
+    local p="${1%/}" a rest name
+    PATH_STATE=unknown
+    PATH_ANC=""
+    case "$1" in
+        /*) ;;
+        *) return 0 ;;
+    esac
+    if [[ -z "$p" || -e "$p" || -L "$p" ]]; then
+        PATH_STATE=present
+        return 0
+    fi
+    case "$p" in
+        /Volumes/*)
+            rest="${p#/Volumes/}"
+            name="${rest%%/*}"
+            [[ -d "/Volumes/${name}" ]] || return 0
+            ;;
+    esac
+    a="${p%/*}"
+    while [[ -n "$a" && ! -e "$a" && ! -L "$a" ]]; do a="${a%/*}"; done
+    [[ -n "$a" ]] || a=/
+    PATH_ANC="$a"
+    if [[ ! -d "$a" ]]; then
+        # A regular file as ancestor: nothing can exist below it.
+        [[ -e "$a" ]] && PATH_STATE=missing
+        return 0
+    fi
+    [[ -r "$a" && -x "$a" ]] || return 0
+    ls -A -- "$a" >/dev/null 2>&1 || return 0
+    PATH_STATE=missing
+    return 0
+}
+
+# Same spelling for a path and its /private alias (/var, /tmp, /etc on macOS).
+audit_canon_set() {
+    case "$1" in
+        /private/var|/private/var/*|/private/tmp|/private/tmp/*|/private/etc|/private/etc/*)
+            AUDIT_C="${1#/private}" ;;
+        *) AUDIT_C="$1" ;;
+    esac
+}
+
+AUDIT_C=""
+AUDIT_PATHSET=""
+AUDIT_KEEP=0
+AUDIT_MANAGED=0
+
+# Canonical copy of the configured path rules, one per line, built once.
+audit_prepare_rules() {
+    local p
+    AUDIT_PATHSET=""
+    while IFS= read -r p; do
+        [[ -n "$p" ]] || continue
+        p="${p%/}"
+        [[ -n "$p" ]] || p=/
+        audit_canon_set "$p"
+        AUDIT_PATHSET="${AUDIT_PATHSET}${AUDIT_C}"$'\n'
+    done <<EOF
+${CONF_PATHS}
+EOF
+}
+
+# Classify $1 against the loaded rules with the same logic the run uses: a keep
+# rule (keep_blocks), a path rule target, or a pattern rule (pattern_match_allowed
+# guards, prune zones and the scan depth below $HOME). Sets AUDIT_KEEP and
+# AUDIT_MANAGED.
+audit_classify() {
+    local p="$1" c base rel slashes pat
+    AUDIT_KEEP=0
+    AUDIT_MANAGED=0
+    if keep_blocks "$p"; then AUDIT_KEEP=1; fi
+    c="${p%/}"
+    [[ -n "$c" ]] || c=/
+    audit_canon_set "$c"
+    c="$AUDIT_C"
+    case $'\n'"${AUDIT_PATHSET}" in
+        *$'\n'"$c"$'\n'*) AUDIT_MANAGED=1; return 0 ;;
+    esac
+    [[ -n "${CONF_PATTERNS}" ]] || return 0
+    case "$c" in
+        "${HOME%/}"/*) rel="${c#"${HOME%/}"/}" ;;
+        *) return 0 ;;
+    esac
+    slashes="${rel//[^\/]/}"
+    [[ "${#slashes}" -le 5 ]] || return 0
+    base="${c##*/}"
+    while IFS= read -r pat; do
+        [[ -n "$pat" ]] || continue
+        # shellcheck disable=SC2254
+        case "$base" in $pat) ;; *) continue ;; esac
+        if pattern_match_allowed "$pat" "$p" && ! is_pruned "$p"; then
+            AUDIT_MANAGED=1
+            return 0
+        fi
+    done <<EOF
+${CONF_PATTERNS}
+EOF
+    return 0
+}
+
+# True when newline-terminated list $1 holds the exact line $2.
+list_has() {
+    case $'\n'"$1" in
+        *$'\n'"$2"$'\n'*) return 0 ;;
+    esac
+    return 1
+}
+
+# Number of lines in a newline-terminated list.
+list_count() {
+    [[ -n "$1" ]] || { printf '0'; return 0; }
+    printf '%s' "$1" | awk 'END { print NR }'
+}
+
+# ---- audit (#207, #208) ----------------------------------------------------
+
+AUDIT_ATTR=""
+AUDIT_FIXED=""
+AUDIT_UNKNOWN=""
+
+# Label of the kind(s) of exclusion on path $1.
+audit_kind_label() {
+    local a=0 f=0
+    if list_has "$AUDIT_ATTR" "$1"; then a=1; fi
+    if list_has "$AUDIT_FIXED" "$1"; then f=1; fi
+    if [[ "$a" -eq 1 && "$f" -eq 1 ]]; then
+        printf '%s' "$MSG_AUDIT_KIND_BOTH"
+    elif [[ "$f" -eq 1 ]]; then
+        printf '%s' "$MSG_AUDIT_KIND_FIXED"
+    else
+        printf '%s' "$MSG_AUDIT_KIND_ATTR"
+    fi
+}
+
+# Print one group: title and count, then the sorted entries. Arg 3 = 1 adds the
+# exact removal commands.
+audit_print_group() {
+    local title="$1" list="$2" cmds="$3" n p kb size sorted=""
+    n="$(list_count "$list")"
+    if [[ "${QUIET}" -eq 1 && "$n" -eq 0 ]]; then return 0; fi
+    audit_say ""
+    audit_say "${title}: ${n}"
+    [[ "$n" -gt 0 ]] || return 0
+    sorted="$(printf '%s' "$list" | LC_ALL=C sort)"
+    while IFS= read -r p; do
+        [[ -n "$p" ]] || continue
+        size=""
+        if [[ "$cmds" -eq 1 ]] && du_enabled && [[ -e "$p" ]]; then
+            kb="$(du_size_kb "$p")"
+            if [[ -n "$kb" ]]; then size="  ($(format_size_kb "${kb%!}"))"; fi
+        fi
+        printf '  %s  [%s]%s' "$p" "$(audit_kind_label "$p")" "$size"
+        if list_has "$AUDIT_UNKNOWN" "$p"; then printf '  (%s)' "$MSG_AUDIT_STATE_UNKNOWN"; fi
+        printf '\n'
+        [[ "$cmds" -eq 1 ]] || continue
+        if list_has "$AUDIT_ATTR" "$p"; then
+            printf '    tmutil removeexclusion %s\n' "$(sh_quote "$p")"
+        fi
+        if list_has "$AUDIT_FIXED" "$p"; then
+            printf '    sudo tmutil removeexclusion -p %s\n' "$(sh_quote "$p")"
+        fi
+    done <<EOF
+${sorted}
+EOF
+}
+
+# Read-only audit of the exclusions that exist on this Mac, by attribute (from
+# the Spotlight index) and by fixed path (system preferences). Never adds or
+# removes an exclusion and never calls sudo.
+cmd_audit() {
+    local index_out="" idx_rc=0 line p st cand="" list="" fixed_listed=0
+    local frag=0 unconfirmed=0 unverified=0 fixed_only=""
+    local g_managed="" g_unmanaged="" g_conflict="" g_stale="" total
+    check_environment
+    if [[ "${HAS_TMUTIL}" -ne 1 ]]; then
+        log_error "$MSG_AUDIT_NO_TMUTIL"
+        return 1
+    fi
+    load_config
+    if [[ "$TOTAL_ERRORS" -gt 0 ]]; then
+        return 1
+    fi
+
+    index_out="$(tm_index_excluded_paths)" || idx_rc=$?
+    if [[ "$idx_rc" -ne 0 ]]; then
+        if [[ "$idx_rc" -eq 2 ]]; then
+            log_error "$MSG_AUDIT_INDEX_UNAVAILABLE"
+        else
+            log_error "$MSG_AUDIT_INDEX_FAILED"
+        fi
+        return 1
+    fi
+
+    # The index is line based: a line that is not an absolute path is the tail
+    # of a path containing a newline. Those are counted, never mis-split. A line
+    # that no longer exists is a stale index entry.
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        case "$line" in
+            /*) ;;
+            *) frag=$((frag + 1)); continue ;;
+        esac
+        if [[ ! -e "$line" && ! -L "$line" ]]; then
+            unconfirmed=$((unconfirmed + 1))
+            continue
+        fi
+        cand="${cand}${line}"$'\n'
+    done <<EOF
+${index_out}
+EOF
+
+    # Confirm every candidate with the status reader (parallel prefetch): an
+    # index entry the status reader calls included is not an exclusion.
+    AUDIT_ATTR=""
+    if [[ -n "$cand" ]]; then
+        make_tmp_file list audit.list || return 1
+        status_prefetch_list "$list" "$cand" || true
+        status_prefetch_file "$list"
+        while IFS= read -r p; do
+            [[ -n "$p" ]] || continue
+            if tm_is_excluded "$p"; then st=0; else st=$?; fi
+            case "$st" in
+                0) AUDIT_ATTR="${AUDIT_ATTR}${p}"$'\n' ;;
+                1) unconfirmed=$((unconfirmed + 1)) ;;
+                *) unverified=$((unverified + 1)) ;;
+            esac
+        done <<EOF
+${cand}
+EOF
+    fi
+
+    tm_read_fixed_paths
+    AUDIT_FIXED=""
+    case "$FIXED_STATE" in
+        ok) AUDIT_FIXED="$FIXED_PATHS"; fixed_listed=1 ;;
+        absent) fixed_listed=1 ;;
+    esac
+
+    # Union of both sources, each path once, kinds kept in AUDIT_ATTR/AUDIT_FIXED.
+    fixed_only=""
+    while IFS= read -r p; do
+        [[ -n "$p" ]] || continue
+        list_has "$AUDIT_ATTR" "$p" || fixed_only="${fixed_only}${p}"$'\n'
+    done <<EOF
+${AUDIT_FIXED}
+EOF
+    audit_prepare_rules
+    AUDIT_UNKNOWN=""
+    while IFS= read -r p; do
+        [[ -n "$p" ]] || continue
+        PATH_STATE=present
+        if list_has "$AUDIT_FIXED" "$p"; then path_state "$p"; fi
+        audit_classify "$p"
+        if [[ "$PATH_STATE" = unknown ]]; then AUDIT_UNKNOWN="${AUDIT_UNKNOWN}${p}"$'\n'; fi
+        if [[ "$AUDIT_KEEP" -eq 1 ]]; then
+            g_conflict="${g_conflict}${p}"$'\n'
+        elif [[ "$AUDIT_MANAGED" -eq 1 ]]; then
+            g_managed="${g_managed}${p}"$'\n'
+        elif [[ "$PATH_STATE" = missing ]]; then
+            g_stale="${g_stale}${p}"$'\n'
+        else
+            g_unmanaged="${g_unmanaged}${p}"$'\n'
+        fi
+    done <<EOF
+${AUDIT_ATTR}${fixed_only}
+EOF
+
+    total=$(( $(list_count "$g_managed") + $(list_count "$g_unmanaged") + $(list_count "$g_conflict") + $(list_count "$g_stale") ))
+    audit_say "$MSG_AUDIT_TITLE"
+    audit_print_group "$MSG_AUDIT_GROUP_MANAGED" "$g_managed" 0
+    audit_print_group "$MSG_AUDIT_GROUP_UNMANAGED" "$g_unmanaged" 1
+    audit_print_group "$MSG_AUDIT_GROUP_CONFLICT" "$g_conflict" 1
+    audit_print_group "$MSG_AUDIT_GROUP_STALE" "$g_stale" 1
+    audit_say ""
+    audit_say "${MSG_AUDIT_TOTAL} ${total}"
+    audit_say "$MSG_AUDIT_LOWER_BOUND"
+    if [[ "$fixed_listed" -eq 1 ]]; then
+        if [[ -n "$AUDIT_FIXED" ]]; then
+            audit_say "${MSG_AUDIT_FIXED_LISTED} $(list_count "$AUDIT_FIXED")"
+        else
+            audit_say "$MSG_AUDIT_FIXED_ZERO"
+        fi
+    else
+        audit_fixed_unavailable
+        log_error "$MSG_AUDIT_INCOMPLETE"
+    fi
+    if [[ "$unconfirmed" -gt 0 ]]; then audit_say "${MSG_AUDIT_UNCONFIRMED} ${unconfirmed}"; fi
+    if [[ "$unverified" -gt 0 ]]; then log_error "${MSG_AUDIT_UNVERIFIED} ${unverified}"; fi
+    if [[ "$frag" -gt 0 ]]; then log_error "${MSG_AUDIT_INDEX_NEWLINE} ${frag}"; fi
+    if [[ "$FIXED_SKIPPED" -gt 0 ]]; then log_error "${MSG_AUDIT_FIXED_SKIPPED} ${FIXED_SKIPPED}"; fi
+    [[ "$TOTAL_ERRORS" -eq 0 ]]
+}
+
+# ---- clean-stale (#232) ------------------------------------------------------
+
+# True on a foreground terminal: stdin and stdout are terminals and this
+# process group owns it. ps may be unable to tell; the terminal tests then
+# decide (a background read stops on SIGTTIN instead of answering).
+clean_stale_terminal_ok() {
+    [[ "${INTERACTIVE_TTY}" -eq 1 && -t 1 ]] || return 1
+    local fg pgid tpgid
+    fg="$(ps -o pgid= -o tpgid= -p "$$" 2>/dev/null)" || return 0
+    # shellcheck disable=SC2086
+    set -- $fg
+    pgid="${1:-}"; tpgid="${2:-}"
+    case "$pgid$tpgid" in ''|*[!0-9]*) return 0 ;; esac
+    [[ "$pgid" = "$tpgid" ]]
+}
+
+# Remove one fixed-path exclusion with sudo. Status: 0 = tmutil succeeded.
+tm_remove_fixed_entry() {
+    trace_event TMUTIL "sudo removeexclusion -p $1"
+    sudo tmutil removeexclusion -p "$1" >/dev/null 2>&1
+}
+
+# Print a titled, sorted list of paths with an optional reason column.
+clean_stale_print() {
+    local title="$1" list="$2" n p
+    n="$(list_count "$list")"
+    [[ "$n" -gt 0 ]] || return 0
+    printf '%s %s\n' "$title" "$n"
+    printf '%s' "$list" | LC_ALL=C sort | while IFS= read -r p; do
+        printf '  %s\n' "$p"
+    done
+}
+
+cmd_clean_stale() {
+    local root_in="$1" root root_c p e c phys reason="" answer=""
+    local cand="" skipped="" removed="" failed="" pending="" n
+    if [[ -z "$root_in" || ! -d "$root_in" ]]; then
+        log_error "$MSG_CLEAN_ROOT_INVALID $root_in"
+        return 1
+    fi
+    check_environment
+    if [[ "${HAS_TMUTIL}" -ne 1 ]]; then
+        log_error "$MSG_AUDIT_NO_TMUTIL"
+        return 1
+    fi
+    if ! root="$(normalize_path "$root_in")"; then
+        log_error "$MSG_CLEAN_ROOT_INVALID $root_in"
+        return 1
+    fi
+    audit_canon_set "$root"
+    root_c="$AUDIT_C"
+    load_config
+    if [[ "$TOTAL_ERRORS" -gt 0 ]]; then
+        return 1
+    fi
+    tm_read_fixed_paths
+    case "$FIXED_STATE" in
+        ok|absent) ;;
+        *)
+            audit_fixed_unavailable
+            log_error "$MSG_CLEAN_SOURCE_UNAVAILABLE"
+            return 1
+            ;;
+    esac
+    audit_prepare_rules
+
+    while IFS= read -r p; do
+        [[ -n "$p" ]] || continue
+        path_state "$p"
+        case "$PATH_STATE" in
+            present) continue ;;
+            unknown)
+                audit_canon_set "${p%/}"
+                if path_under "$AUDIT_C" "$root_c"; then
+                    skipped="${skipped}${p}  (${MSG_CLEAN_REASON_UNCLEAR})"$'\n'
+                fi
+                continue
+                ;;
+        esac
+        # Missing: judge the location by its deepest existing ancestor, so a
+        # symlinked component cannot carry an entry out of the chosen root.
+        phys="$( cd -P -- "$PATH_ANC" 2>/dev/null && pwd )" || phys=""
+        if [[ -z "$phys" ]]; then
+            skipped="${skipped}${p}  (${MSG_CLEAN_REASON_UNCLEAR})"$'\n'
+            continue
+        fi
+        e="${p%/}"
+        c="${phys%/}${e#"${PATH_ANC%/}"}"
+        audit_canon_set "$c"
+        c="$AUDIT_C"
+        if ! path_under "$c" "$root_c" || [[ "$c" = "${root_c%/}" ]]; then
+            continue
+        fi
+        case "$e" in
+            */./*|*/../*|*/.|*/..)
+                skipped="${skipped}${p}  (${MSG_CLEAN_REASON_UNNORMALIZED})"$'\n'
+                continue
+                ;;
+        esac
+        audit_classify "$p"
+        if [[ "$AUDIT_MANAGED" -eq 1 ]]; then
+            skipped="${skipped}${p}  (${MSG_CLEAN_REASON_MANAGED})"$'\n'
+            continue
+        fi
+        cand="${cand}${p}"$'\n'
+    done <<EOF
+${FIXED_PATHS}
+EOF
+
+    audit_say "${MSG_CLEAN_TITLE} ${root}"
+    n="$(list_count "$cand")"
+    if [[ "$n" -eq 0 ]]; then
+        printf '%s\n' "$MSG_CLEAN_NONE"
+        clean_stale_print "$MSG_CLEAN_SKIPPED" "$skipped"
+        return 0
+    fi
+    clean_stale_print "$MSG_CLEAN_CANDIDATES" "$cand"
+    clean_stale_print "$MSG_CLEAN_SKIPPED" "$skipped"
+
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        printf '%s\n' "$MSG_CLEAN_DRY_RUN_NOTE"
+        return 0
+    fi
+    if ! clean_stale_terminal_ok; then
+        log_error "$MSG_CLEAN_NEEDS_TERMINAL"
+        return 1
+    fi
+    printf '%s' "$MSG_CLEAN_PROMPT"
+    IFS= read -r answer || answer=""
+    case "$answer" in
+        y|Y|yes|Yes|YES|o|O|oui|Oui|OUI) ;;
+        *)
+            printf '\n%s\n' "$MSG_CLEAN_DECLINED"
+            return 1
+            ;;
+    esac
+
+    # Confirmed: only now ask for administrator rights.
+    mkdir -p "${CUSTOM_CONF_DIR}" 2>/dev/null || true
+    acquire_mutation_lock || return 1
+    if ! sudo_usable || ! sudo_refresh; then
+        log_error "$MSG_CLEAN_NO_SUDO"
+        return 1
+    fi
+    # Recheck right before removing: the list may have changed while the
+    # prompt was open, and a target may have reappeared.
+    tm_read_fixed_paths
+    case "$FIXED_STATE" in
+        ok|absent) ;;
+        *)
+            audit_fixed_unavailable
+            log_error "$MSG_CLEAN_SOURCE_UNAVAILABLE"
+            return 1
+            ;;
+    esac
+    while IFS= read -r p; do
+        [[ -n "$p" ]] || continue
+        if ! list_has "$FIXED_PATHS" "$p"; then
+            skipped="${skipped}${p}  (${MSG_CLEAN_REASON_NOT_LISTED})"$'\n'
+            continue
+        fi
+        path_state "$p"
+        if [[ "$PATH_STATE" != missing ]]; then
+            reason="$MSG_CLEAN_REASON_REAPPEARED"
+            [[ "$PATH_STATE" = unknown ]] && reason="$MSG_CLEAN_REASON_UNCLEAR"
+            skipped="${skipped}${p}  (${reason})"$'\n'
+            continue
+        fi
+        if tm_remove_fixed_entry "$p"; then
+            pending="${pending}${p}"$'\n'
+        else
+            failed="${failed}${p}  (${MSG_CLEAN_REASON_TMUTIL_FAILED})"$'\n'
+        fi
+    done <<EOF
+${cand}
+EOF
+
+    # Verify against the fixed-path list itself.
+    tm_read_fixed_paths
+    while IFS= read -r p; do
+        [[ -n "$p" ]] || continue
+        if [[ "$FIXED_STATE" != ok && "$FIXED_STATE" != absent ]] || list_has "$FIXED_PATHS" "$p"; then
+            failed="${failed}${p}  (${MSG_CLEAN_REASON_UNVERIFIED})"$'\n'
+        else
+            removed="${removed}${p}"$'\n'
+        fi
+    done <<EOF
+${pending}
+EOF
+
+    printf '\n'
+    clean_stale_print "$MSG_CLEAN_REMOVED" "$removed"
+    clean_stale_print "$MSG_CLEAN_SKIPPED" "$skipped"
+    clean_stale_print "$MSG_CLEAN_FAILED" "$failed"
+    printf '%s removed=%s skipped=%s failed=%s\n' "$MSG_CLEAN_SUMMARY" \
+        "$(list_count "$removed")" "$(list_count "$skipped")" "$(list_count "$failed")"
+    [[ -z "$failed" ]]
+}
+
 show_help() {
     echo "${MSG_HELP_USAGE}"
     echo "${MSG_HELP_DESC}"
@@ -4751,6 +5455,10 @@ show_help() {
     echo "${MSG_HELP_DRY_RUN}"
     echo "${MSG_HELP_REPORT}"
     echo "${MSG_HELP_UNINSTALL}"
+    echo "${MSG_HELP_AUDIT}"
+    echo "${MSG_HELP_STATUS}"
+    echo "${MSG_HELP_CHILDREN_NOTE}"
+    echo "${MSG_HELP_CLEAN_STALE}"
     echo ""
     echo "${MSG_HELP_OPTIONS}"
     echo "${MSG_HELP_QUIET}"
@@ -4862,6 +5570,10 @@ prescan_args() {
                 [[ $# -ge 4 ]] || break
                 shift 3
                 ;;
+            --status|--clean-stale)
+                [[ $# -ge 2 ]] || break
+                shift
+                ;;
         esac
         shift
     done
@@ -4891,7 +5603,34 @@ parse_args() {
                     log_error "$MSG_ERROR_MODE_CONFLICT"
                     exit 1
                 fi
+                case "$CONFIG_CMD" in
+                    audit|status|clean-stale)
+                        log_error "$MSG_ERROR_CMD_CONFLICT"
+                        exit 1
+                        ;;
+                esac
                 MODE="${1#--}"
+                ;;
+            --audit|--status|--clean-stale)
+                # Standalone commands: one at a time, never with a run mode.
+                if [[ "$MODE" != apply || ( -n "$CONFIG_CMD" && "$CONFIG_CMD" != "${1#--}" ) ]]; then
+                    log_error "$MSG_ERROR_CMD_CONFLICT"
+                    exit 1
+                fi
+                CONFIG_CMD="${1#--}"
+                case "$1" in
+                    --status|--clean-stale)
+                        if [[ $# -lt 2 ]]; then
+                            log_error "${MSG_ERROR_MISSING_ARGS}"
+                            exit 1
+                        fi
+                        shift
+                        if [[ "$CONFIG_CMD" = status ]]; then STATUS_PATH="$1"; else CLEAN_ROOT="$1"; fi
+                        ;;
+                esac
+                ;;
+            --children)
+                STATUS_CHILDREN=1
                 ;;
             --force)
                 FORCE=1
@@ -5001,6 +5740,11 @@ main() {
         exit 1
     fi
 
+    if [[ "$STATUS_CHILDREN" -eq 1 && "$CONFIG_CMD" != status && "$CONFIG_CMD" != help && "$CONFIG_CMD" != version ]]; then
+        log_error "$MSG_STATUS_CHILDREN_REQUIRES_STATUS"
+        exit 1
+    fi
+
     case "${CONFIG_CMD}" in
         add|list|edit|"")
             ensure_custom_conf_exists
@@ -5032,6 +5776,17 @@ main() {
         edit)
             cmd_config_edit
             exit 0
+            ;;
+        audit|status|clean-stale)
+            # Standalone read-only (or confirmed) commands: no scan, no saved
+            # report, no config file creation.
+            local cmd_rc=0
+            case "${CONFIG_CMD}" in
+                audit) cmd_audit || cmd_rc=$? ;;
+                status) cmd_status "${STATUS_PATH}" "${STATUS_CHILDREN}" || cmd_rc=$? ;;
+                *) cmd_clean_stale "${CLEAN_ROOT}" || cmd_rc=$? ;;
+            esac
+            exit "$cmd_rc"
             ;;
     esac
 
