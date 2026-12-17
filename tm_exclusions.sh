@@ -2000,24 +2000,32 @@ pattern_match_allowed() {
             return 1
             ;;
         _build)
+            # Uninstall can remove a previous exclusion after markers disappear.
+            [[ "${MODE}" = "uninstall" ]] && return 0
             [[ -f "${parent}/mix.exs" ]]
             ;;
         deps)
+            [[ "${MODE}" = "uninstall" ]] && return 0
             [[ -f "${parent}/mix.exs" && -f "${parent}/mix.lock" ]]
             ;;
         CMakeFiles)
+            [[ "${MODE}" = "uninstall" ]] && return 0
             [[ -f "${parent}/CMakeCache.txt" ]]
             ;;
         .dart_tool)
+            [[ "${MODE}" = "uninstall" ]] && return 0
             [[ -f "${parent}/pubspec.yaml" && -f "${dir}/package_config.json" ]]
             ;;
         .zig-cache|zig-out)
+            [[ "${MODE}" = "uninstall" ]] && return 0
             [[ -f "${parent}/build.zig" ]]
             ;;
         elm-stuff)
+            [[ "${MODE}" = "uninstall" ]] && return 0
             [[ -f "${parent}/elm.json" ]]
             ;;
         .godot)
+            [[ "${MODE}" = "uninstall" ]] && return 0
             [[ -f "${parent}/project.godot" ]]
             ;;
         *)
@@ -4422,6 +4430,7 @@ show_help() {
     echo "${MSG_HELP_FORCE}"
     echo "${MSG_HELP_DESKTOP_REPORT}"
     echo "${MSG_HELP_INVENTORY}"
+    echo "${MSG_HELP_NO_SIZE}"
     echo "${MSG_HELP_LANG}"
     echo "${MSG_HELP_TMUX}"
     echo "${MSG_HELP_VERSION}"
@@ -4563,6 +4572,9 @@ parse_args() {
                 ;;
             --inventory)
                 INVENTORY=1
+                ;;
+            --no-size)
+                TM_EXCLUSIONS_SKIP_DU=1
                 ;;
             --verbose|-v)
                 VERBOSE=1

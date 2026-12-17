@@ -499,6 +499,17 @@ for path in cmake/cmake-build-debug/CMakeFiles dart/.dart_tool; do
         "keep protects the eligible $path"
 done
 
+rm "$CATALOG_HOME/.config/tm_exclusions/custom.conf" \
+    "$CATALOG_HOME/mix/mix.exs" "$CATALOG_HOME/cmake/cmake-build-debug/CMakeCache.txt" \
+    "$CATALOG_HOME/dart/.dart_tool/package_config.json" "$CATALOG_HOME/zig/build.zig" \
+    "$CATALOG_HOME/elm/elm.json" "$CATALOG_HOME/godot/project.godot"
+TEST_STUB_EXCLUDED=1 run_scan "$CATALOG_HOME" "$CATALOG_CONF" catalog_uninstall "$BASH32" 0 --uninstall
+for path in mix/_build mix/deps cmake/cmake-build-debug/CMakeFiles dart/.dart_tool \
+    zig/.zig-cache zig/zig-out elm/elm-stuff godot/.godot; do
+    assert_true "uninstall removes the exclusion on $path after its marker disappears" \
+        grep -Fxq "removeexclusion $CATALOG_HOME/$path" "$TEST_DIR/calls.catalog_uninstall"
+done
+
 # ---------------------------------------------------------------------------
 # Guard list drift: pattern_is_guarded must name every pattern that
 # pattern_match_allowed can reject.
