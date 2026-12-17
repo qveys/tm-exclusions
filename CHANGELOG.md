@@ -4,9 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
-### Documentation
+### Added
 
-- **Exclusions, local snapshots and backup history** ([#239](https://github.com/qveys/tm-exclusions/issues/239)): the README and `docs/ARCHITECTURE.md` now state that an exclusion only affects future backups, that existing backup history and existing local APFS snapshots are left to Time Machine and macOS, and why the disk-size figures cannot predict space recovered on the Mac or on the backup destination, with a short example. Documentation only.
+- The default catalog covers NuGet global packages and generated project directories for Elixir, Haskell, Bower, CMake, Dart/Flutter, Zig, Elm, and Godot. Project markers qualify the guarded rules. Catalog tests protect every commented opt-in path and pattern. ([#186](https://github.com/qveys/tm-exclusions/issues/186), [#188](https://github.com/qveys/tm-exclusions/issues/188), [#214](https://github.com/qveys/tm-exclusions/issues/214), [#233](https://github.com/qveys/tm-exclusions/issues/233), [#238](https://github.com/qveys/tm-exclusions/issues/238), [#243](https://github.com/qveys/tm-exclusions/issues/243))
 
 ### Changes
 
@@ -15,6 +15,10 @@ All notable changes to this project will be documented in this file.
 - Apply and uninstall share a per-user mutation lock. Overlapping mutation runs
   exit before checking Time Machine status or writing a report. Dry runs and
   report-only runs can proceed independently. ([#218](https://github.com/qveys/tm-exclusions/issues/218))
+
+### Documentation
+
+- **Exclusions, local snapshots and backup history** ([#239](https://github.com/qveys/tm-exclusions/issues/239)): the README and `docs/ARCHITECTURE.md` now state that an exclusion only affects future backups, that existing backup history and existing local APFS snapshots are left to Time Machine and macOS, and why the disk-size figures cannot predict space recovered on the Mac or on the backup destination, with a short example. Documentation only.
 
 ## v1.4.2
 
