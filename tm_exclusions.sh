@@ -1999,6 +1999,27 @@ pattern_match_allowed() {
             fi
             return 1
             ;;
+        _build)
+            [[ -f "${parent}/mix.exs" ]]
+            ;;
+        deps)
+            [[ -f "${parent}/mix.exs" && -f "${parent}/mix.lock" ]]
+            ;;
+        CMakeFiles)
+            [[ -f "${parent}/CMakeCache.txt" ]]
+            ;;
+        .dart_tool)
+            [[ -f "${parent}/pubspec.yaml" && -f "${dir}/package_config.json" ]]
+            ;;
+        .zig-cache|zig-out)
+            [[ -f "${parent}/build.zig" ]]
+            ;;
+        elm-stuff)
+            [[ -f "${parent}/elm.json" ]]
+            ;;
+        .godot)
+            [[ -f "${parent}/project.godot" ]]
+            ;;
         *)
             return 0
             ;;
@@ -3088,6 +3109,7 @@ scan_root_reachable() {
 pattern_is_guarded() {
     case "$1" in
         target|worktrees|site-packages|.gradle|venv|virtualenv|Pods|.output) return 0 ;;
+        _build|deps|CMakeFiles|.dart_tool|.zig-cache|zig-out|elm-stuff|.godot) return 0 ;;
     esac
     return 1
 }
