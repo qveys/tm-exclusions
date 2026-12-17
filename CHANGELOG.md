@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
+- **`--export-brewfile <file>` exports a restore manifest for Homebrew packages** ([#220](https://github.com/qveys/tm-exclusions/issues/220)): a standalone `brew bundle dump` of the installed formulae, casks and taps to an explicitly chosen path, for reinstalling with `brew bundle --file <file>` after a restore. It runs without scanning, modifying exclusions, sudo or a report, and no other mode writes a Brewfile; combining it with a run mode, config command, `--inventory` or `--tmux` exits 1. The dump goes to a temporary file beside the destination and replaces it only after success, so a failed refresh keeps the previous export. Missing Homebrew, a failed dump or an unwritable destination exits nonzero with a localized (en/fr) diagnostic. Covered by `tests/test_export_brewfile.sh` (stubbed `brew`, temporary HOME, destinations with spaces).
 - **Administrator authorization window for non-sudoers.** When the logged-in user cannot use sudo, the run is interactive and a graphical session exists, privileged Time Machine changes (for example `/private/var/folders`) are queued and applied in a single macOS authorization window where an administrator account is typed, instead of staying `Blocked (privileges)`. Sudoers and non-interactive runs are unchanged; cancelling the window blocks the queued changes. Dry-run marks them `(admin)`. Force a route with `TM_EXCLUSIONS_PRIV_ROUTE=auto|sudo|admin-dialog|none`.
 
 ### Added
