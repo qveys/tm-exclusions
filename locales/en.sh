@@ -217,4 +217,5 @@ declare_i18n_en() {
     MSG_CLEAN_PROMPT="Remove these fixed-path exclusions? [y/N] "
     MSG_CLEAN_DECLINED="Not confirmed: nothing was removed."
     MSG_CLEAN_NO_SUDO="Nothing was removed: administrator rights are unavailable."
+    MSG_CLEAN_ROUTE_UNSUPPORTED="Nothing was removed: removing a fixed-path exclusion needs sudo; TM_EXCLUSIONS_PRIV_ROUTE=admin-dialog cannot do it (use sudo, none or auto)."
 }

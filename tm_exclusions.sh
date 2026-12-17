@@ -2345,7 +2345,17 @@ tm_read_status() {
 tm_is_excluded() {
     local path="$1" cached=""
     if [[ -n "${STATUS_CACHE:-}" && -s "${STATUS_CACHE}" ]]; then
-        cached="$(awk -F '\t' -v p="$path" '$1 == p { print $2; exit }' "$STATUS_CACHE" 2>/dev/null)"
+        # The path travels through ENVIRON (`awk -v` would interpret escapes such
+        # as \141) and is compared byte for byte with everything before the
+        # final TAB + status: a name that itself holds a TAB cannot match its
+        # neighbour. LC_ALL=C keeps length/substr on bytes.
+        cached="$(TMX_CACHE_PATH="$path" LC_ALL=C awk '
+            BEGIN { p = ENVIRON["TMX_CACHE_PATH"] }
+            {
+                n = length($0)
+                if (n < 3 || substr($0, n - 1, 1) != "\t") next
+                if (substr($0, 1, n - 2) == p) { print substr($0, n); exit }
+            }' "$STATUS_CACHE" 2>/dev/null)"
         case "$cached" in
             0) return 0 ;;
             1) return 1 ;;
@@ -5359,6 +5369,11 @@ clean_stale_terminal_ok() {
 
 # Remove one fixed-path exclusion with sudo. Status: 0 = tmutil succeeded.
 tm_remove_fixed_entry() {
+    if [[ "${PRIV_ROUTE}" = none ]]; then
+        trace_event TMUTIL "sudo -n removeexclusion -p $1"
+        sudo -n tmutil removeexclusion -p "$1" >/dev/null 2>&1
+        return
+    fi
     trace_event TMUTIL "sudo removeexclusion -p $1"
     sudo tmutil removeexclusion -p "$1" >/dev/null 2>&1
 }
@@ -5451,6 +5466,17 @@ EOF
         printf '%s\n' "$MSG_CLEAN_DRY_RUN_NOTE"
         return 0
     fi
+    # Resolve the privilege route before asking anything. Removing a fixed-path
+    # entry only works through sudo: a forced admin-dialog cannot do it and is
+    # refused rather than silently replaced; `none` keeps `sudo -n` end to end.
+    case "${TM_EXCLUSIONS_PRIV_ROUTE:-auto}" in
+        admin-dialog)
+            log_error "$MSG_CLEAN_ROUTE_UNSUPPORTED"
+            return 1
+            ;;
+        none) PRIV_ROUTE=none ;;
+        *) PRIV_ROUTE=sudo ;;
+    esac
     if ! clean_stale_terminal_ok; then
         log_error "$MSG_CLEAN_NEEDS_TERMINAL"
         return 1
@@ -5468,7 +5494,13 @@ EOF
     # Confirmed: only now ask for administrator rights.
     mkdir -p "${CUSTOM_CONF_DIR}" 2>/dev/null || true
     acquire_mutation_lock || return 1
-    if ! sudo_usable || ! sudo_refresh; then
+    if [[ "${PRIV_ROUTE}" = none ]]; then
+        # Never prompts: only cached or passwordless sudo counts.
+        if ! sudo -n true 2>/dev/null; then
+            log_error "$MSG_CLEAN_NO_SUDO"
+            return 1
+        fi
+    elif ! sudo_usable || ! sudo_refresh; then
         log_error "$MSG_CLEAN_NO_SUDO"
         return 1
     fi

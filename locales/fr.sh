@@ -217,4 +217,5 @@ declare_i18n_fr() {
     MSG_CLEAN_PROMPT="Supprimer ces exclusions à chemin fixe ? [o/N] "
     MSG_CLEAN_DECLINED="Non confirmé : rien n’a été supprimé."
     MSG_CLEAN_NO_SUDO="Rien n’a été supprimé : les droits administrateur sont indisponibles."
+    MSG_CLEAN_ROUTE_UNSUPPORTED="Rien n’a été supprimé : retirer une exclusion à chemin fixe exige sudo ; TM_EXCLUSIONS_PRIV_ROUTE=admin-dialog ne le permet pas (utilisez sudo, none ou auto)."
 }

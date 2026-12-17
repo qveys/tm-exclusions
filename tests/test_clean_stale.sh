@@ -89,7 +89,14 @@ cat > "$C_BIN/sudo" <<'STUB'
 printf '%s\n' "$*" >> "$SUDO_LOG"
 [ "${SUDO_AVAILABLE:-1}" = 1 ] || exit 1
 case "$1" in
-    -n|-v) exit 0 ;;
+    -n)
+        # SUDO_NOPASS=0: no cached or passwordless credentials, `-n` refuses.
+        [ "${SUDO_NOPASS:-1}" = 1 ] || exit 1
+        shift
+        [ "$1" = true ] && exit 0
+        exec "$@"
+        ;;
+    -v) exit 0 ;;
     tmutil) shift; exec tmutil "$@" ;;
 esac
 exit 1
@@ -151,10 +158,10 @@ run_tty() {
     local inner="$WORK/inner.sh"
     {
         printf '#!/bin/sh\n'
-        printf 'HOME=%s PATH=%s TM_EXCLUSIONS_DEFAULT_CONF=%s PL_MODE=%s SUDO_AVAILABLE=%s \\\n' \
-            "'$C_HOME'" "'${TEST_SHIM_DIR}:$C_BIN:/usr/bin:/bin'" "'$CONF'" "'${PL_MODE:-ok}'" "'${SUDO_AVAILABLE:-1}'"
-        printf 'TM_EXCLUSIONS_TM_PLIST=%s PL_DATA=%s TM_LOG=%s SUDO_LOG=%s TM_EXCLUSIONS_PRIV_ROUTE=sudo \\\n' \
-            "'$TM_EXCLUSIONS_TM_PLIST'" "'$PL_DATA'" "'$TM_LOG'" "'$SUDO_LOG'"
+        printf 'HOME=%s PATH=%s TM_EXCLUSIONS_DEFAULT_CONF=%s PL_MODE=%s SUDO_AVAILABLE=%s SUDO_NOPASS=%s \\\n' \
+            "'$C_HOME'" "'${TEST_SHIM_DIR}:$C_BIN:/usr/bin:/bin'" "'$CONF'" "'${PL_MODE:-ok}'" "'${SUDO_AVAILABLE:-1}'" "'${SUDO_NOPASS:-1}'"
+        printf 'TM_EXCLUSIONS_TM_PLIST=%s PL_DATA=%s TM_LOG=%s SUDO_LOG=%s TM_EXCLUSIONS_PRIV_ROUTE=%s \\\n' \
+            "'$TM_EXCLUSIONS_TM_PLIST'" "'$PL_DATA'" "'$TM_LOG'" "'$SUDO_LOG'" "'${TEST_PRIV_ROUTE:-sudo}'"
         printf 'exec %s %s' "$TEST_BASH" "'$TM_EXCLUSIONS'"
         local a
         for a in "$@"; do printf " '%s'" "$a"; done
@@ -301,7 +308,14 @@ if [ "$1" = -v ]; then
     fi
 fi
 case "$1" in
-    -n|-v) exit 0 ;;
+    -n)
+        # SUDO_NOPASS=0: no cached or passwordless credentials, `-n` refuses.
+        [ "${SUDO_NOPASS:-1}" = 1 ] || exit 1
+        shift
+        [ "$1" = true ] && exit 0
+        exec "$@"
+        ;;
+    -v) exit 0 ;;
     tmutil) shift; exec tmutil "$@" ;;
 esac
 exit 1
@@ -349,7 +363,14 @@ STUB
 printf '%s\n' "$*" >> "$SUDO_LOG"
 [ "${SUDO_AVAILABLE:-1}" = 1 ] || exit 1
 case "$1" in
-    -n|-v) exit 0 ;;
+    -n)
+        # SUDO_NOPASS=0: no cached or passwordless credentials, `-n` refuses.
+        [ "${SUDO_NOPASS:-1}" = 1 ] || exit 1
+        shift
+        [ "$1" = true ] && exit 0
+        exec "$@"
+        ;;
+    -v) exit 0 ;;
     tmutil) shift; exec tmutil "$@" ;;
 esac
 exit 1
@@ -378,6 +399,35 @@ STUB
     assert_true "refused sudo exits non-zero" test "$RC" -ne 0
     assert_true "refused sudo is explained" out_has "administrator rights are unavailable"
     assert_true "refused sudo removes nothing" in_list "$GONE1"
+
+    echo ""
+    echo "--- TM_EXCLUSIONS_PRIV_ROUTE=none never prompts (sudo -n end to end) ---"
+    reset_list
+    SUDO_NOPASS=0 TEST_PRIV_ROUTE=none run_tty "y
+" --clean-stale "$ROOT_DIR"
+    assert_true "none without cached sudo exits non-zero" test "$RC" -ne 0
+    assert_true "none without cached sudo is explained" out_has "administrator rights are unavailable"
+    assert_true "none without cached sudo removes nothing" in_list "$GONE1"
+    assert_eq "-n true" "$(cat "$SUDO_LOG")" "none only probed sudo -n true (no -v, no prompt)"
+    reset_list
+    SUDO_NOPASS=1 TEST_PRIV_ROUTE=none run_tty "y
+" --clean-stale "$ROOT_DIR"
+    assert_eq 0 "$RC" "none with passwordless sudo removes"
+    assert_true "none with passwordless sudo removed the target" bash -c '! grep -Fxq -- "$0" "$1"' "$GONE1" "$PL_DATA"
+    assert_eq 0 "$(grep -Ec '^(-v|tmutil )' "$SUDO_LOG" || true)" "none never ran sudo -v or a non -n sudo tmutil"
+    assert_true "none ran every removal through sudo -n" \
+        test "$(grep -c '^-n tmutil removeexclusion -p ' "$SUDO_LOG")" -eq 3
+
+    echo ""
+    echo "--- A forced admin-dialog cannot remove a fixed path: refused, no sudo ---"
+    reset_list
+    TEST_PRIV_ROUTE=admin-dialog run_tty "y
+" --clean-stale "$ROOT_DIR"
+    assert_true "admin-dialog exits non-zero" test "$RC" -ne 0
+    assert_true "admin-dialog is explained" out_has "admin-dialog cannot do it"
+    assert_true "admin-dialog never asked for confirmation" bash -c '! grep -Fq "[y/N]" "$0"' "$OUT"
+    assert_true "admin-dialog never touched sudo" test ! -s "$SUDO_LOG"
+    assert_true "admin-dialog removes nothing" in_list "$GONE1"
 fi
 
 echo ""

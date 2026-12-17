@@ -134,4 +134,24 @@ assert_true "the failure is named in the report" grep -q 'broken' "$WORK/report-
 assert_eq 0 "$(grep -c 'WOULD ' "$WORK/report-broken.txt" || true)" \
     "an unreadable status never becomes 'would exclude'"
 
+echo ""
+echo "--- tm_is_excluded reads the cache byte for byte ---"
+write_functions_file "$WORK/functions.sh"
+CACHE_FILE="$WORK/cache.tsv"
+printf '/tmp/fooa\t1\n/tmp/foo\\141\t2\n/tmp/foo\t1\t2\n/tmp/foo\t2\n/tmp/bar\t0\n/tmp/baz\t1\t0\n' > "$CACHE_FILE"
+cache_rc() {
+    bash -c '
+        source "$1"
+        STATUS_CACHE="$2"
+        HAS_TMUTIL=0
+        tm_is_excluded "$3" && echo 0 || echo $?
+    ' _ "$WORK/functions.sh" "$CACHE_FILE" "$1"
+}
+assert_eq 2 "$(cache_rc '/tmp/foo\141')" "an awk escape in the name is not interpreted (unknown stays unknown)"
+assert_eq 2 "$(cache_rc '/tmp/foo')" "a neighbour name holding a TAB never answers for /tmp/foo"
+assert_eq 0 "$(cache_rc '/tmp/bar')" "a plain cached path still answers"
+assert_eq 0 "$(cache_rc '/tmp/baz	1')" "a name with an embedded TAB matches its own line (status = last field)"
+assert_eq 1 "$(cache_rc '/tmp/baz')" "its prefix alone is not a match (falls back: included)"
+assert_eq 1 "$(cache_rc '/tmp/other')" "an uncached path falls back (no tmutil: included)"
+
 test_summary
