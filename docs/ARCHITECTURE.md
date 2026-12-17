@@ -202,6 +202,17 @@ The tool traps `EXIT`, `INT` (SIGINT), `TERM` (SIGTERM), and `HUP` (SIGHUP) via 
 
 Some exclusions applied via `tmutil addexclusion` (user-level "sticky" exclusions) may not be visible in System Settings > Time Machine. This is expected macOS behavior. Use `tmutil isexcluded <path>` to verify exclusion status.
 
+### Exclusions, local snapshots and backup history
+
+An exclusion only changes what Time Machine includes in **future backups on the backup destination**, for both routes above (sticky attribute and fixed-path). The tool is not retroactive and does not manage Time Machine storage:
+
+- **Future backups on the backup destination:** an excluded path is left out of later backups there.
+- **Existing backup history:** copies already stored on the backup destination remain; Time Machine manages that history and its retention, and an exclusion does not purge it.
+- **Local APFS snapshots:** Apple's Time Machine guide states that excluded items still appear in local snapshots, so an exclusion does not keep a path out of snapshots taken later either. A snapshot already taken is not rewritten and can keep holding the blocks of files it captured until Time Machine deletes it (Apple says it does so as snapshots age or as space is needed).
+- **Files on disk:** the tool only calls `tmutil isexcluded`, `addexclusion` and `removeexclusion`. It deletes no file, snapshot or backup, and has no snapshot inspection or cleanup command (out of scope).
+
+Consequence for the size figures (see "End-of-run banner and size per status"): they sum `du -sk` of the tracked paths on the Mac. They are a display value, not a prediction of space recovered on the Mac or on the backup destination. Example: a `node_modules` reported as 8 GB under **New this run** is excluded; if the folder is later deleted while a local snapshot still holds some of its blocks, the storage figure macOS shows may not change as much as the report figure suggests, and how much stays allocated cannot be derived from the 8 GB. macOS counts the space used by local snapshots as available storage, so what it calls available can include space that snapshots still hold. The README states the same rules under "What an exclusion changes (and what it does not)". Sources: Apple Support [102154](https://support.apple.com/en-tm/102154) (local snapshots and available storage) and the [Mac User Guide](https://support.apple.com/en-euro/guide/mac-help/mh15622/mac) (excluded items in local snapshots).
+
 ## Terminal presentation
 
 `init_ui()` enables presentation only for a TTY stdout, a non-dumb `TERM`,
