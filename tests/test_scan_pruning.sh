@@ -37,7 +37,7 @@ cat > "$TEST_DIR/bin/tmutil" <<'STUB'
 #!/bin/sh
 printf '%s %s\n' "$1" "$2" >> "$TEST_CALLS"
 if [ "$1" = isexcluded ]; then
-    if [ "${TEST_STUB_EXCLUDED:-0}" = "1" ]; then
+    if [ "${TEST_STUB_EXCLUDED:-0}" = "1" ] && [ "$2" != "${TEST_STUB_INCLUDED_PATH:-}" ]; then
         printf '[Excluded] %s\n' "$2"
     else
         printf '[Included] %s\n' "$2"
@@ -509,6 +509,70 @@ for path in mix/_build mix/deps cmake/cmake-build-debug/CMakeFiles dart/.dart_to
     assert_true "uninstall removes the exclusion on $path after its marker disappears" \
         grep -Fxq "removeexclusion $CATALOG_HOME/$path" "$TEST_DIR/calls.catalog_uninstall"
 done
+
+# ---------------------------------------------------------------------------
+# Custom markers: verify traversal, mutations and original rule provenance.
+echo ""
+echo "--- Custom project markers ---"
+M_HOME="$TEST_DIR/marker-home"
+M_CONF="$M_HOME/.config/tm_exclusions/custom.conf"
+M_DEFAULT="$TEST_DIR/marker-default.conf"
+mkdir -p "${M_CONF%/*}" "$M_HOME/a [project]/out-1" "$M_HOME/b/out-2" \
+    "$M_HOME/c/out-0/sub/out-3" "$M_HOME/d/out-4" "$M_HOME/d/.meson.build" \
+    "$M_HOME/e/out-5" "$M_HOME/zone/out-6" "$M_HOME/kept/out-7" "$M_HOME/a [project]/target" \
+    "$M_HOME/plain"
+touch "$M_HOME/a [project]/.meson.build" "$M_HOME/b/.meson.debug" \
+    "$M_HOME/c/out-0/sub/.meson.build" "$M_HOME/zone/.meson.build" "$M_HOME/kept/.meson.build"
+ln -s "$M_HOME/b/.meson.debug" "$M_HOME/e/.meson.build"
+: > "$M_DEFAULT"
+cat > "$M_CONF" <<'CONF'
+#@Meson
+pattern|plain|Plain match
+pattern-if|.meson.*/out-[0-9]|Meson output
+pattern-if|.meson.*/targ?t|Still subject to the target guard
+prune|$HOME/zone|Pruned output
+CONF
+
+run_scan "$M_HOME" "$M_DEFAULT" marker_apply "$BASH32" 0
+printf 'addexclusion %s\n' "$M_HOME/a [project]/out-1" "$M_HOME/b/out-2" \
+    "$M_HOME/c/out-0/sub/out-3" "$M_HOME/kept/out-7" "$M_HOME/plain" > "$TEST_DIR/marker-expected"
+assert_files_equal "$TEST_DIR/marker-expected" "$TEST_DIR/calls.marker_apply" \
+    "only eligible candidates and the plain pattern are applied"
+assert_true "rejected custom candidate does not prune nested output" \
+    grep -Fxq "$M_HOME/c/out-0/sub/out-3" "$TEST_DIR/visited.marker_apply"
+assert_file_contains "$TEST_DIR/report.marker_apply" \
+    "$M_CONF:3 | pattern-if|.meson.*/out-[0-9] | Meson output" "report preserves custom marker rule provenance"
+
+printf '%s\n' "keep|\$HOME/kept/out-7|Protected output" >> "$M_CONF"
+run_scan "$M_HOME" "$M_DEFAULT" marker_keep "$BASH32" 0
+assert_file_lacks_regex "$TEST_DIR/calls.marker_keep" '/kept/out-7$' "keep blocks an eligible custom match"
+
+rm "$M_HOME/b/.meson.debug"
+TEST_STUB_EXCLUDED=1 TEST_STUB_INCLUDED_PATH="$M_HOME/kept/out-7" \
+    run_scan "$M_HOME" "$M_DEFAULT" marker_uninstall "$BASH32" 0 --uninstall
+printf 'removeexclusion %s\n' "$M_HOME/a [project]/out-1" \
+    "$M_HOME/c/out-0/sub/out-3" "$M_HOME/plain" > "$TEST_DIR/marker-expected"
+assert_files_equal "$TEST_DIR/marker-expected" "$TEST_DIR/calls.marker_uninstall" \
+    "uninstall requires a current custom marker and respects protections"
+
+assert_exit_code 0 "CLI accepts a pattern-if rule" env HOME="$M_HOME" \
+    "$BASH32" "$TM_EXCLUSIONS" --add pattern-if 'meson.build/meson-out-*' 'Meson CLI rule'
+assert_file_contains "$M_CONF" 'pattern-if|meson.build/meson-out-*|Meson CLI rule' \
+    "CLI writes both globs literally"
+for target in 'marker/sub/out' 'marker/' '/output' '../out' 'marker/..'; do
+    assert_exit_code 1 "CLI rejects a malformed pattern-if target: $target" env HOME="$M_HOME" \
+        "$BASH32" "$TM_EXCLUSIONS" --add pattern-if "$target" 'invalid target'
+done
+assert_exit_code 1 "CLI rejects an empty pattern-if reason" env HOME="$M_HOME" \
+    "$BASH32" "$TM_EXCLUSIONS" --add pattern-if 'meson.build/meson-out-*' ''
+
+printf '%s\n' 'pattern-if|../out-*|Invalid path' 'pattern-if|meson.build/out-*|' >> "$M_CONF"
+assert_exit_code 1 "config loader rejects malformed pattern-if rules" env HOME="$M_HOME" \
+    TM_EXCLUSIONS_DEFAULT_CONF="$M_DEFAULT" "$BASH32" "$TM_EXCLUSIONS" --dry-run
+assert_file_contains "$TM_EXCLUSIONS_REPORT" "provide a reason. $M_CONF:8" \
+    "config loader reports the invalid marker target at its line number"
+assert_file_contains "$TM_EXCLUSIONS_REPORT" "provide a reason. $M_CONF:9" \
+    "config loader also reports the missing reason"
 
 # ---------------------------------------------------------------------------
 # Guard list drift: pattern_is_guarded must name every pattern that

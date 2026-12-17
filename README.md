@@ -393,6 +393,7 @@ The script loads two config files in order:
 #@Section Name
 path|$HOME/.deno|Deno cache — reinstallable
 pattern|.gradle|Gradle project cache
+pattern-if|meson.build/meson-out-*|Local Meson build output
 prune|$HOME/VMs
 setting|report_path|~/Documents/tm-exclusions-last.txt
 setting|desktop_report|true
@@ -402,13 +403,14 @@ setting|desktop_report|true
 |---|---|
 | `path` | 🎯 Static exclusion → `tmutil addexclusion` (targets may include `*` `?` `[` globs, expanded at load time) |
 | `pattern` | 🔍 Directory name matched by `find -name` during scan |
+| `pattern-if` | Directory name matched during scan when its parent contains a matching regular file |
 | `prune` | ✂️ Directory ignored by the scan, with or without a trailing `/` (no TM exclusion applied) |
 | `keep` | Protect a literal path and its descendants; blocks exclusions of ancestors too |
 | `setting` | ⚙️ Preference (`report_path`, `desktop_report`, `scan_images`, `inventory`); not a Time Machine rule |
 
 ### Category sections
 
-A `#@<Category>` line starts a section: the `path`, `pattern` and `keep` rules that
+A `#@<Category>` line starts a section: the `path`, `pattern`, `pattern-if` and `keep` rules that
 follow belong to that category until the next marker. Console output and the report
 group their results by category. Rules placed before the first marker of a file (and
 a bare `#@`) use the default category (`Uncategorized` / `Sans catégorie`); each config
@@ -531,7 +533,7 @@ setting|report_path|~/Documents/tm-exclusions-last.txt
 setting|desktop_report|true
 ```
 
-`report_path` is a **file** path (`~/` and `$HOME` expand like other config targets). `desktop_report` and `inventory` accept `true`/`1`/`yes` or `false`/`0`/`no` (`setting|inventory|true` is the persistent form of `--inventory`; the inventory is off by default). Later config files override earlier `setting` lines (last wins); rule types (`path`/`pattern`/`prune`/`keep`) still append; `keep` always wins.
+`report_path` is a **file** path (`~/` and `$HOME` expand like other config targets). `desktop_report` and `inventory` accept `true`/`1`/`yes` or `false`/`0`/`no` (`setting|inventory|true` is the persistent form of `--inventory`; the inventory is off by default). Later config files override earlier `setting` lines (last wins); rule types (`path`/`pattern`/`pattern-if`/`prune`/`keep`) still append; `keep` always wins.
 
 **Precedence** (highest first):
 
@@ -544,7 +546,7 @@ The `inventory` setting has its own order (highest first): `TM_EXCLUSIONS_SKIP_I
 
 The report lists installed apps, `PATH` directories and project paths, so the saved file and the Desktop copy are readable by their owner only (mode `0600`). An existing file you own is set to `0600` on the next write, even when it is read-only (`0444`).
 
-`--add` accepts `path`, `pattern`, `prune`, and `keep`. Add `setting` lines with `--edit` or by editing `custom.conf`.
+`--add` accepts `path`, `pattern`, `pattern-if`, `prune`, and `keep`. Add `setting` lines with `--edit` or by editing `custom.conf`.
 A target must be non-empty, and a `pattern` target must be a directory name glob without `/`.
 Pass `--lang fr` or `--lang=fr` before or after the three `--add` operands.
 
@@ -557,9 +559,22 @@ tm-exclusions --add path ~/.deno "Deno cache — reinstallable"
 # 🔍 Add a pattern for dynamic scan
 tm-exclusions --add pattern .angular "Angular CLI cache"
 
+# Exclude Meson output beside a project marker
+tm-exclusions --add pattern-if 'meson.build/meson-out-*' "Local Meson build output"
+
 # ✂️ Ignore a directory during scan
 tm-exclusions --add prune ~/VMs "Skip dynamic matches"
 ```
+
+In `custom.conf`, add `pattern-if|marker-glob/directory-glob|reason`. The two
+globs match basenames and may use `*`, `?`, and bracket expressions. The marker
+must be a regular file next to the candidate directory. Directories and
+symbolic links do not qualify as markers. Quote the target when using
+`--add` to preserve the globs. `keep` and `prune` still apply.
+
+`--uninstall` requires the same marker for a `pattern-if` rule. If the marker has
+disappeared, remove the existing exclusion in Time Machine settings or run
+`tmutil removeexclusion "/absolute/path/to/output"` for that directory.
 
 ### Power users: cloud-sync prune opt-in
 
