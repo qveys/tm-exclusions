@@ -61,7 +61,7 @@ After all three config files are parsed, `derive_bak_old_prunes()` runs a one-ti
 
 Strings for **en** / **fr** live in `locales/{en,fr}.sh`; see **`docs/I18N.md`**.
 
-Later **rule** entries (`path` / `pattern` / `prune` / `keep`) are appended; there is no override or deduplication. **`setting`** lines are last-wins (a later file or later line replaces the earlier value for that key). Both files use the same `type|target|reason` format.
+Later **rule** entries (`path` / `pattern` / `pattern-if` / `prune` / `keep`) are appended; there is no override or deduplication. **`setting`** lines are last-wins (a later file or later line replaces the earlier value for that key). Both files use the same `type|target|reason` format.
 
 Targets may use leading `~` (expanded to `$HOME`) or the literal substring `$HOME` (expanded at parse time). For `setting|report_path|<file>`, those expansions apply to the **value** (third field). `path` targets may also contain glob metacharacters (`*`, `?`, `[`); they are expanded with `compgen -G` at load time. Unmatched globs are dropped so a literal `*` is never passed to `tmutil`. This is how versioned folders such as `$HOME/Library/Application Support/JetBrains/IntelliJIdea2026.3/plugins` are covered without listing every IDE release.
 
@@ -72,6 +72,7 @@ Targets may use leading `~` (expanded to `$HOME`) or the literal substring `$HOM
 | `path` | Static exclusion: apply `tmutil addexclusion` to the expanded path (optional glob expansion at load time) |
 | `pattern` | Dynamic scan: a single `find $HOME -maxdepth 6 -type d \( -name <p1> -o -name <p2> … \)` over all patterns, then exclude matches |
 | `prune` | Scan skip: paths under this prefix are ignored during dynamic pattern scanning (not excluded from backup) |
+| `pattern-if` | Conditional scan match using `marker-glob/directory-glob` |
 | `keep` | Protect a literal path and descendants across all modes; also block ancestor exclusions. Existing exclusions are reported, not automatically removed — except retired catalog exclusions (`migrate_retired_exclusions()`): the migration drops those before keeps are checked, so a `keep` below a retired path gets its parent exclusion removed, unless an active static `path` rule still asks for that path. |
 | `setting` | Preference, not a Time Machine rule. Keys: `report_path` (saved report **file** path) and boolean `desktop_report` / `scan_images` / `inventory` (`true`/`1`/`yes` or `false`/`0`/`no`). Unknown keys and invalid `desktop_report` / `inventory` values warn on stderr and are ignored. |
 
@@ -81,6 +82,12 @@ Dynamic scanning walks `$HOME` with a single `find` — `-maxdepth 6` keeps exec
 
 **Phase 1: Collect**  
 The single consolidated `find` locates every directory matching any configured pattern. Each discovered directory is tagged with every configured pattern whose glob matches its basename (the same `(dir, pattern)` pairs the per-pattern `find -name <pattern>` calls produced). Each temporary record starts with a numeric pattern ID or prune marker, followed by a tab and the complete path. Pattern IDs follow C lexical order.
+
+For `pattern-if`, only the directory glob goes into `find -name`. The rule is
+guarded, so it cannot prune traversal at a candidate. The classifier checks
+for a matching regular sibling file before emitting a record in any mode,
+including uninstall. Processing then applies the existing guards for the
+candidate basename and uses the full `pattern-if` rule for report provenance.
 
 **Phase 2: Sort and process**  
 The aggregated results are sorted lexically (`LC_ALL=C sort`) by the complete path after the first tab, then numerically by pattern ID for matches on the same path. This preserves embedded tabs and guarantees parents precede their children because an ancestor path is a strict string prefix of any descendant. Each candidate is then processed in order:
@@ -430,7 +437,7 @@ After processing all paths, a human-readable report is saved; stdout receives a 
 - **Inventory** (opt-in, #152: `--inventory` or `setting|inventory|true`; without it nothing is collected and the report has a one-line notice under the same heading): `/Applications` item count, installed `.app` bundles of `/Applications` and `~/Applications` (up to two levels deep, symbolic links followed, bundles not descended into; NUL-separated) with their `du -sh -H` size from one grouped `du` pass (`list_app_bundles()`, `build_apps_inventory()`; none found → localized notice), installed Homebrew casks and CLI formulae **listed by name** in blocks wrapped to the terminal width (report standard 80 otherwise, no trailing commas) when `brew` exists — a friendly notice is shown when it does not — plus PATH directory stats and a **CLI tools survey** of the PATH directories (`list_path_dirs()`, `list_dir_executables()`, `build_path_tools_inventory()`): standard system directories (`TM_EXCLUSIONS_SYSTEM_PATHS`, default `/bin:/sbin:/usr/bin:/usr/sbin`) are summarised by binary count, every other directory lists its executable names in wrapped blocks; empty/relative/missing/duplicate entries are ignored and each directory is read in one shell-glob pass (symbolic-link tools counted). The survey is also skipped by `--quiet`. **`TM_EXCLUSIONS_SKIP_INVENTORY=1`** still skips the block even when it is requested (`brew list` and `du` over apps can be slow).
 - **Disk usage**: `du -sk` per path touched in the run (existing paths only), formatted for display, and an approximate total in KiB. Sizes are measured once per path while it is processed (`path_size_column()` → `DU_SIZES`) and looked up again here (`du_size_lookup()`), so the report does not re-walk trees; only an unrecorded path falls back to a fresh `du`. `du_track_path()` removes nested entries when a parent is present, regardless of insertion order. Hard links and APFS clones can still affect estimates. `du_size_kb()` captures `du` independently of any pipeline so a non-zero exit from unreadable children (e.g. `/private/var/folders`) cannot trip `set -euo pipefail`. The counters block carries the per-status sizes described under "End-of-run banner and size per status" (#45); the KiB total above sums every listed path whatever its status.
 - Per-path detail lines with source file/line, rule target and reason (including expanded path globs), or discovery origin
-- A summary of configured `path` and `pattern` rules by match count, measured size, source and rule target. The report journal records processed paths and their cached KiB values. The summary sums those values per distinct matched path within each rule and sorts by known KiB, or by count when sizing is off. Partial totals are marked as lower bounds. The separate zero-match list covers missing paths, unmatched globs and rules with no processed match after scan filtering.
+- A summary of configured `path`, `pattern`, and `pattern-if` rules by match count, measured size, source and rule target. The report journal records processed paths and their cached KiB values. The summary sums those values per distinct matched path within each rule and sorts by known KiB, or by count when sizing is off. Partial totals are marked as lower bounds. The separate zero-match list covers missing paths, unmatched globs and rules with no processed match after scan filtering.
 - A comparison with the previous successful non-uninstall run for that report destination. The internal `.tm-exclusions-state` sidecar is a versioned TSV snapshot written with mode `0600` and replaced atomically after the text report is saved. It holds observed excluded paths, rule counts keyed by type and target, and the complete on-disk total when available. Dry-run and audit snapshots include only paths already excluded. Comparisons use the prior snapshot directly and omit unavailable size figures. The comparison is omitted when no valid prior snapshot exists.
 
 The report holds no `tmutil` listing: `tmutil` has no verb that lists exclusions (only `addexclusion`, `removeexclusion` and `isexcluded`), so the tool only ever calls those three. Missing configured paths are counted and retained in the
@@ -602,7 +609,7 @@ localized **Prune zones** category, independent of the source section or pattern
 
 ### Rule provenance and failures
 
-`CONF_RULES` preserves expanded path/prune targets or pattern/keep targets with config file,
+`CONF_RULES` preserves expanded path/prune targets or pattern/pattern-if/keep targets with config file,
 line, original rule and reason. `set_rule_context()` selects the first matching rule's
 provenance before processing. Identical duplicate rules therefore use the first source.
 The report adds this context to action lines; discovered paths use a discovery label.
