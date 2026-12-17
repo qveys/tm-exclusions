@@ -21,6 +21,10 @@ All notable changes to this project will be documented in this file.
   exit before checking Time Machine status or writing a report. Dry runs and
   report-only runs can proceed independently. ([#218](https://github.com/qveys/tm-exclusions/issues/218))
 
+### Fixes
+
+- Parallel test runs can replace the shared Bash shim link without interrupting Bash launches ([#264](https://github.com/qveys/tm-exclusions/issues/264)).
+
 ### Documentation
 
 - **Exclusions, local snapshots and backup history** ([#239](https://github.com/qveys/tm-exclusions/issues/239)): the README and `docs/ARCHITECTURE.md` now state that an exclusion only affects future backups, that existing backup history and existing local APFS snapshots are left to Time Machine and macOS, and why the disk-size figures cannot predict space recovered on the Mac or on the backup destination, with a short example. Documentation only.

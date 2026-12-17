@@ -537,6 +537,12 @@ Tests validate:
 
 Smoke and safety tests inject fake `tmutil`, `brew` and `sudo` commands and use temporary HOME directories. `tests/test_safety.sh` exercises keep conflicts, mutation/status/scan failures, image opt-in/capping, provenance and nested disk totals without modifying host exclusions.
 
+The Makefile and test helpers put a per-user `bash` shim first on `PATH`.
+`scripts/test-shim.sh` verifies that the shim directory belongs to the current
+user, has mode 700 and is a real directory. It stages a new `bash` symlink in a
+unique subdirectory and renames it over the shared link in one operation.
+Concurrent test runs can keep executing the old link until the replacement is visible.
+
 ## Future Work (v2)
 
 Possible follow-ups:

@@ -720,6 +720,9 @@ make version  # Print the current tm-exclusions version
 make install  # Homebrew bin if writable, else /usr/local (admin prompt if needed)
 ```
 
+Concurrent test runs can share the per-user `bash` shim. Its link is replaced
+atomically so tests can keep launching Bash during setup in another worktree.
+
 ### Pre-commit hook
 
 `make setup` points `core.hooksPath` at `.githooks/`, which activates [`.githooks/pre-commit`](.githooks/pre-commit). It only looks at the files **staged** for the commit (never the whole working tree) and stays fast:
