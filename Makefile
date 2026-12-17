@@ -149,6 +149,8 @@ test: ## Run all test suites
 	@$(TEST_BASH) tests/test_apps_inventory.sh
 	@echo "Running PATH tools inventory tests..."
 	@$(TEST_BASH) tests/test_path_inventory.sh
+	@echo "Running Brewfile export tests..."
+	@$(TEST_BASH) tests/test_export_brewfile.sh
 	@echo "Running pre-commit hook tests..."
 	@$(TEST_BASH) tests/test_pre_commit.sh
 	@echo "Running end-of-run banner tests..."
@@ -221,6 +223,7 @@ lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 	@shellcheck -x -s bash tests/test_summary.sh
 	@shellcheck -x -s bash tests/test_apps_inventory.sh
 	@shellcheck -x -s bash tests/test_path_inventory.sh
+	@shellcheck -x -s bash tests/test_export_brewfile.sh
 	@shellcheck -x -s bash scripts/test-summary.sh
 	@shellcheck -x -s bash .githooks/pre-commit
 	@shellcheck -x -s bash tests/test_pre_commit.sh
