@@ -2216,27 +2216,35 @@ tm_link_target() {
     printf '%s\n' "$target"
 }
 
-# Retain a printable one-line diagnostic for the path and report the privacy
-# hint once, independently of the per-path error counter.
-record_tm_mutation_error() {
-    local failure="$1" raw="$2" clean
+# Retain a printable per-path diagnostic and emit the privacy hint once per run.
+record_tm_mutation_failure() {
+    local rc="$1" path="$2" message="$3" raw="$4" clean fda=0 suffix
     clean="$(printf '%s' "$raw" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
     clean="${clean# }"
     clean="${clean% }"
-    cap_text "$clean" 200
-    failure="${failure}${CAP_TEXT:+ ($CAP_TEXT)}"
-    record_error "$failure"
-    trace_event ERROR "$failure"
-
-    [[ "$FDA_HINT_SHOWN" -eq 0 ]] || return 0
     case "$(printf '%s' "$clean" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
-        *"full disk access"*)
-            FDA_HINT_SHOWN=1
-            log_error "$MSG_FDA_HINT"
-            add_report_line "HINT  $MSG_FDA_HINT"
-            trace_event ERROR "$MSG_FDA_HINT"
-            ;;
+        *"full disk access"*) fda=1 ;;
     esac
+    cap_text "$clean" 200
+    suffix="${CAP_TEXT:+ ($CAP_TEXT)}"
+
+    if [[ "$rc" -eq 3 ]]; then
+        # A plain mutation can fail before the fixed-path fallback needs sudo.
+        [[ "$fda" -eq 1 ]] || suffix=""
+        record_blocked "$MSG_SKIP_PRIVILEGED $path$suffix"
+        trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)$suffix"
+    else
+        record_error "$message $path$suffix"
+        trace_event ERROR "$message $path$suffix"
+    fi
+
+    if [[ "$fda" -eq 1 && "$FDA_HINT_SHOWN" -eq 0 ]]; then
+        FDA_HINT_SHOWN=1
+        local RULE_CONTEXT="" RULE_CATEGORY=""
+        log_error "$MSG_FDA_HINT"
+        add_report_line "HINT  $MSG_FDA_HINT"
+        trace_event HINT "$MSG_FDA_HINT"
+    fi
 }
 
 # Returns 0 when the exclusion is added, 1 on failure, 3 when the addition
@@ -2947,12 +2955,8 @@ process_path() {
                 log_path_result remove "$path" "  $MSG_REMOVING $(path_suffix "$size_col" "$path")"
                 add_report_line "REMOVE $path"
                 trace_event REMOVE "$path"
-            elif [[ "$tm_rc" -eq 3 ]]; then
-                # A leftover fixed-path exclusion on a user-writable path.
-                record_blocked "$MSG_SKIP_PRIVILEGED $path"
-                trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
             else
-                record_tm_mutation_error "$MSG_REMOVE_FAILED $path" "$remove_stderr"
+                record_tm_mutation_failure "$tm_rc" "$path" "$MSG_REMOVE_FAILED" "$remove_stderr"
             fi
         fi
     elif [[ "$status" -eq 0 ]]; then
@@ -2988,15 +2992,9 @@ process_path() {
             log_path_result apply "$path" "  $MSG_APPLYING $(path_suffix "$size_col" "$path")"
             add_report_line "ADD   $path"
             trace_event ADD "$path"
-        elif [[ "$tm_rc" -eq 3 ]]; then
-            # The attribute could not be set on a user-writable path and the
-            # fixed-path fallback needs sudo.
-            excl_track_path "$path" B
-            record_blocked "$MSG_SKIP_PRIVILEGED $path"
-            trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
         else
             excl_track_path "$path" B
-            record_tm_mutation_error "$MSG_ADD_FAILED $path" "$add_stderr"
+            record_tm_mutation_failure "$tm_rc" "$path" "$MSG_ADD_FAILED" "$add_stderr"
         fi
     fi
 }

@@ -3225,7 +3225,12 @@ path|$FDA_SYS/denied-fixed|fda fixed-path denial
 CONF
 cat > "$FDA_HOME/bin/tmutil" <<'STUB'
 #!/bin/sh
-if [ "$1" = isexcluded ]; then printf '[%s] %s\n' "${FDA_STATE:-Included}" "$2"; exit 0; fi
+if [ "$1" = isexcluded ]; then
+    state="${FDA_STATE:-Included}"
+    if [ "$2" = "${FDA_INCLUDED_PARENT:-}" ]; then state=Included; fi
+    printf '[%s] %s\n' "$state" "$2"
+    exit 0
+fi
 printf '%s %s\n' "$1" "$2" >> "$FDA_CALLS"
 case "$1" in
     addexclusion|removeexclusion)
@@ -3320,6 +3325,32 @@ assert_eq 1 "$FDA_RC" "missing sudo credentials still exit nonzero"
 assert_file_contains "$FDA_HOME/b-report" "BLOCKED " "missing sudo credentials remain privilege-blocked"
 assert_file_lacks_regex "$FDA_HOME/b-report" 'Full Disk Access is required' \
     "missing sudo credentials show no fda hint"
+# A writable non-home path tries a plain mutation before the sudo fallback.
+mkdir "$FDA_SYS/denied1"
+printf 'path|%s|denied before sudo fallback\n' "$FDA_SYS/denied1" > "$FDA_HOME/fallback-rules"
+for fda_mode in apply uninstall; do
+    fda_args=()
+    fda_state=Included
+    if [[ "$fda_mode" == uninstall ]]; then
+        fda_args=(--uninstall)
+        fda_state=Excluded
+    fi
+    FDA_RC=0
+    fda_report="$FDA_HOME/fallback-$fda_mode-report"
+    env HOME="$FDA_HOME" PATH="$FDA_HOME/bin:$PATH" FDA_STATE="$fda_state" FDA_CALLS="$FDA_CALLS" \
+        FDA_INCLUDED_PARENT="$FDA_SYS" TM_EXCLUSIONS_DEFAULT_CONF="$FDA_HOME/fallback-rules" \
+        TM_EXCLUSIONS_REPORT="$fda_report" bash "$TM_EXCLUSIONS" ${fda_args[@]+"${fda_args[@]}"} \
+        > "$FDA_HOME/fallback-out" 2> "$FDA_HOME/fallback-err" || FDA_RC=$?
+    assert_eq 1 "$FDA_RC" "$fda_mode exits nonzero when the sudo fallback is blocked"
+    assert_file_contains "$fda_report" "BLOCKED Skipping (non-interactive / no sudo cache) for system path: $FDA_SYS/denied1 (tmutil: This operation requires Full Disk Access)" \
+        "$fda_mode preserves the original denial on the privilege-blocked path"
+    assert_eq 1 "$(grep -cF -- 'Full Disk Access is required' "$fda_report" || true)" \
+        "$fda_mode reports the privacy hint once despite unavailable sudo"
+    assert_file_lacks_regex "$fda_report" '^HINT .*\[' \
+        "$fda_mode leaves rule context off the run-level hint"
+    assert_eq 1 "$(awk -F '\t' '/denied before sudo fallback$/ && NF == 2 { print $1 }' "$fda_report")" \
+        "$fda_mode counts only the path event in the rule summary"
+done
 chmod u+w "$FDA_SYS/denied-fixed"
 
 # ---- Summary ----

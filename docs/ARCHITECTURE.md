@@ -160,8 +160,9 @@ A background **sudo credential refresh** loop may start when a privileged path (
 fixed-path). On failure, `process_path` puts that text on one line in the
 report, stderr log and trace. When either diagnostic explicitly names Full
 Disk Access, one localized hint (`MSG_FDA_HINT`) is logged and reported once
-per run, without touching the error and block counters; generic and
-sudo-credential failures keep their existing paths.
+per run, outside the rule summary. If sudo credentials are unavailable
+after an explicit denial from a plain mutation, the blocked path retains
+that diagnostic.
 
 ### Cleanup and Signal Traps
 
