@@ -31,6 +31,7 @@ readonly IMAGE_CAP_APPLY=50 IMAGE_CAP_UNINSTALL=200
 # ---------------------------------------------------------------------------
 # Global state
 # ---------------------------------------------------------------------------
+SCAN_DEPTH=6          # maximum directory depth relative to the pattern scan root
 MODE="apply"          # apply | dry-run | report-only | uninstall
 QUIET=0
 VERBOSE=0
@@ -3066,7 +3067,7 @@ is_covered_by_kept() {
 }
 
 # Returns 0 when $1 is an existing directory strictly under scan root $2 and
-# shallow enough (<= 6 levels, the scan's -maxdepth) to be reached by the
+# shallow enough (within SCAN_DEPTH levels) to be reached by the
 # scan's find; only those are worth a `-path` clause. Anything else simply
 # keeps being handled by the post-filters, so a miss here never changes results.
 scan_root_reachable() {
@@ -3078,7 +3079,7 @@ scan_root_reachable() {
     rel="${target#"$root"/}"
     [[ "$rel" != */./* && "$rel" != */../* && "$rel" != ./* && "$rel" != ../* ]] || return 1
     local slashes="${rel//[^\/]/}"
-    [[ "${#slashes}" -le 5 ]]
+    [[ "${#slashes}" -lt "$SCAN_DEPTH" ]]
 }
 
 # Patterns with their own guard in pattern_match_allowed(). A match of such a
@@ -3115,7 +3116,7 @@ trace_scan_walk() {
     # Same shape as the work expression: newline-containing paths and photo
     # libraries are always pruned (the work scan does the same, whatever
     # TM_EXCLUSIONS_NO_SCAN_PRUNE says), so the walk never lists them either.
-    set -- "$root" -maxdepth 6 -path "*"$'\n'"*" -prune -o -iname '*.photoslibrary' -prune -o
+    set -- "$root" -maxdepth "$SCAN_DEPTH" -path "*"$'\n'"*" -prune -o -iname '*.photoslibrary' -prune -o
     if [[ -n "$prune_roots" || -n "$static_roots" ]]; then
         set -- "$@" '('
         local first=1
@@ -3260,7 +3261,7 @@ EOF
     if [[ -n "$uncond_names" || -n "$cond_names" ]]; then
         # The classifier and sort use line records. Prune newline-containing
         # paths before find can emit any fragment as a separate record.
-        set -- "$scan_root" -maxdepth 6 -path "*"$'\n'"*" -prune -o -iname '*.photoslibrary' -prune -o
+        set -- "$scan_root" -maxdepth "$SCAN_DEPTH" -path "*"$'\n'"*" -prune -o -iname '*.photoslibrary' -prune -o
         local have_group=0 root_glob
         if [[ -n "$prune_roots" ]]; then
             # Zone roots are printed (one skip line each) then pruned.
@@ -4400,6 +4401,7 @@ show_help() {
     echo "${MSG_HELP_FORCE}"
     echo "${MSG_HELP_DESKTOP_REPORT}"
     echo "${MSG_HELP_INVENTORY}"
+    echo "${MSG_HELP_SCAN_DEPTH}"
     echo "${MSG_HELP_NO_SIZE}"
     echo "${MSG_HELP_LANG}"
     echo "${MSG_HELP_TMUX}"
@@ -4508,6 +4510,19 @@ prescan_args() {
     done
 }
 
+# Normalize leading zeroes before comparing so Bash never interprets octal.
+# Check the length first to avoid overflow on arbitrarily long arguments.
+parse_scan_depth() {
+    local depth="$1"
+    case "$depth" in
+        ''|*[!0123456789]*) return 1 ;;
+    esac
+    depth="${depth#"${depth%%[!0]*}"}"
+    depth="${depth:-0}"
+    [[ "${#depth}" -le 10 && "$depth" -le 2147483647 ]] || return 1
+    SCAN_DEPTH="$depth"
+}
+
 parse_args() {
     local lang
     while [[ $# -gt 0 ]]; do
@@ -4545,6 +4560,13 @@ parse_args() {
                 ;;
             --no-size)
                 TM_EXCLUSIONS_SKIP_DU=1
+                ;;
+            --scan-depth)
+                if ! parse_scan_depth "${2-}"; then
+                    log_error "$MSG_ERROR_INVALID_SCAN_DEPTH"
+                    exit 1
+                fi
+                shift
                 ;;
             --verbose|-v)
                 VERBOSE=1
