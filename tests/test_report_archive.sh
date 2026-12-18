@@ -115,15 +115,19 @@ assert_eq "0" "$archives" "no archive is created for a symbolic link"
 
 echo ""
 echo "--- Archive failure is counted in the saved report ---"
-mkdir -p "$TEST_DIR/rodir"
-printf 'RO DIR OLD\n' > "$TEST_DIR/rodir/mine.txt"
-chmod 555 "$TEST_DIR/rodir"
-TM_EXCLUSIONS_REPORT="$TEST_DIR/rodir/mine.txt" bash "$TM_EXCLUSIONS" --report-only > "$TEST_DIR/out-rodir" 2>&1 || true
-chmod 755 "$TEST_DIR/rodir"
-assert_output_contains "Could not archive the previous report" "archive failure is warned about" \
-    cat "$TEST_DIR/out-rodir"
-assert_true "saved report no longer holds the old content" not grep -q "RO DIR OLD" "$TEST_DIR/rodir/mine.txt"
-assert_true "saved report counts the archive error" grep -Eq '^Errors:[[:space:]]*[1-9]' "$TEST_DIR/rodir/mine.txt"
+if [[ "$(id -u)" -eq 0 ]]; then
+    test_skip root "a 0555 directory does not block renames for root"
+else
+    mkdir -p "$TEST_DIR/rodir"
+    printf 'RO DIR OLD\n' > "$TEST_DIR/rodir/mine.txt"
+    chmod 555 "$TEST_DIR/rodir"
+    TM_EXCLUSIONS_REPORT="$TEST_DIR/rodir/mine.txt" bash "$TM_EXCLUSIONS" --report-only > "$TEST_DIR/out-rodir" 2>&1 || true
+    chmod 755 "$TEST_DIR/rodir"
+    assert_output_contains "Could not archive the previous report" "archive failure is warned about" \
+        cat "$TEST_DIR/out-rodir"
+    assert_true "saved report no longer holds the old content" not grep -q "RO DIR OLD" "$TEST_DIR/rodir/mine.txt"
+    assert_true "saved report counts the archive error" grep -Eq '^Errors:[[:space:]]*[1-9]' "$TEST_DIR/rodir/mine.txt"
+fi
 
 echo ""
 echo "--- A failed write restores the previous report ---"
