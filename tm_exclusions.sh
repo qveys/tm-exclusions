@@ -47,6 +47,7 @@ DESKTOP_REPORT=0
 # --inventory: include the installed apps / Homebrew / PATH inventory in the
 # report (#152). Off by default: it is informational only and slow (du, brew).
 INVENTORY=0
+ONE_FILE_SYSTEM=0
 # --export-brewfile <file>: standalone `brew bundle dump` to an explicit path
 # (#220). Empty means no export; standard modes never write a Brewfile.
 EXPORT_BREWFILE=""
@@ -3539,6 +3540,15 @@ record_scan_failure() {
     record_error "$MSG_SCAN_FAILED $1${diagnostic:+ ($diagnostic)}"
 }
 
+# Both BSD and GNU find -xdev can still emit the mountpoint itself.
+scan_device() {
+    if [[ "$OSTYPE" = darwin* ]]; then
+        stat -f '%d' "$1"
+    else
+        stat -c '%d' "$1"
+    fi
+}
+
 # --trace: list every directory the scan visits, in real time, on the trace
 # sink. A separate pass over the same root keeps the single consolidated work
 # traversal (#50) untouched, and applies the same prune layers in the same
@@ -3549,13 +3559,16 @@ record_scan_failure() {
 # the layers the work scan skips are empty here too.
 trace_scan_walk() {
     local root="$1" prune_roots="$2" static_roots="$3" uncond_names="${4:-}"
-    local walk_errors walk_rc walk_path root_glob pattern_name
+    local root_device="$5"
+    local walk_errors walk_rc walk_path walk_device root_glob pattern_name
     local diagnostic=""
     make_tmp_file walk_errors walk_errors || return 0
     # Same shape as the work expression: newline-containing paths and photo
     # libraries are always pruned (the work scan does the same, whatever
     # TM_EXCLUSIONS_NO_SCAN_PRUNE says), so the walk never lists them either.
-    set -- "$root" -maxdepth 6 -path "*"$'\n'"*" -prune -o -iname '*.photoslibrary' -prune -o
+    set -- "$root" -maxdepth 6
+    [[ -n "$root_device" ]] && set -- "$@" -xdev
+    set -- "$@" -path "*"$'\n'"*" -prune -o -iname '*.photoslibrary' -prune -o
     if [[ -n "$prune_roots" || -n "$static_roots" ]]; then
         set -- "$@" '('
         local first=1
@@ -3589,6 +3602,13 @@ EOF
     # find status is traced instead of failing the run.
     walk_rc=0
     if ! find "$@" 2>"$walk_errors" | while IFS= read -r walk_path; do
+        if [[ -n "$root_device" ]]; then
+            if ! walk_device="$(scan_device "$walk_path" 2>&1)"; then
+                trace_event WALK "error ($walk_device)"
+                continue
+            fi
+            [[ "$walk_device" != "$root_device" ]] && continue
+        fi
         trace_event WALK "$walk_path"
     done; then
         walk_rc="${PIPESTATUS[0]}"
@@ -3608,7 +3628,19 @@ scan_dynamic_patterns() {
     fi
 
     # We scan from $HOME, respecting prune paths
-    local scan_root="${HOME}"
+    local scan_root="${HOME}" root_device=""
+    if [[ "$ONE_FILE_SYSTEM" -eq 1 ]]; then
+        local device_errors
+        make_tmp_file device_errors scan_device
+        if ! root_device="$(scan_device "$scan_root" 2>"$device_errors")"; then
+            RULE_CONTEXT=""
+            RULE_CATEGORY=""
+            record_scan_failure "$scan_root" "$device_errors"
+            rm -f "$device_errors"
+            return 0
+        fi
+        rm -f "$device_errors"
+    fi
 
     # Prefix-prune state: every path we decide to keep is appended here so that
     # subsequent candidates falling under it are skipped (issue #23).
@@ -3703,7 +3735,9 @@ EOF
     if [[ -n "$uncond_names" || -n "$cond_names" ]]; then
         # The classifier and sort use line records. Prune newline-containing
         # paths before find can emit any fragment as a separate record.
-        set -- "$scan_root" -maxdepth 6 -path "*"$'\n'"*" -prune -o -iname '*.photoslibrary' -prune -o
+        set -- "$scan_root" -maxdepth 6
+        [[ -n "$root_device" ]] && set -- "$@" -xdev
+        set -- "$@" -path "*"$'\n'"*" -prune -o -iname '*.photoslibrary' -prune -o
         local have_group=0 root_glob
         if [[ -n "$prune_roots" ]]; then
             # Zone roots are printed (one skip line each) then pruned.
@@ -3771,7 +3805,7 @@ EOF
         # --trace: the traversal trace runs first (same root, same path-based
         # prune layers), then the single work pass below produces the matches.
         if [[ "$TRACE" -eq 1 ]]; then
-            trace_scan_walk "$scan_root" "$prune_roots" "$static_roots" "$uncond_names"
+            trace_scan_walk "$scan_root" "$prune_roots" "$static_roots" "$uncond_names" "$root_device"
         fi
         start_activity "$MSG_SCANNING" "$scan_root" "$tmp_scan"
         if ! find "$@" > "$tmp_scan" 2>"$scan_errors"; then
@@ -3795,7 +3829,7 @@ EOF
     local extglob_was_on=0
     if shopt -q extglob; then extglob_was_on=1; fi
     shopt -u extglob
-    local found_dir base_name last_update=-1
+    local found_dir found_device base_name last_update=-1
     while IFS= read -r found_dir; do
         [[ -z "$found_dir" ]] && continue
         # find prints one path per line: a directory name holding a newline is
@@ -3805,6 +3839,15 @@ EOF
             "$scan_root"|"${scan_root%/}"/*) ;;
             *) continue ;;
         esac
+        if [[ -n "$root_device" ]]; then
+            if ! found_device="$(scan_device "$found_dir" 2>"$scan_errors")"; then
+                RULE_CONTEXT=""
+                RULE_CATEGORY=""
+                record_scan_failure "$found_dir" "$scan_errors"
+                continue
+            fi
+            [[ "$found_device" != "$root_device" ]] && continue
+        fi
         if [[ "$UI" -eq 1 && "$last_update" -ne "$SECONDS" ]]; then
             show_scan_path "$found_dir" "$MSG_UI_CLASSIFY "
             last_update=$SECONDS
@@ -4806,6 +4849,9 @@ ${space_label} ${SPACE_EXCL_DISP}"
     fi
     size_lines="${ondisk_line}${space_line}${blocked_line}"
 
+    local scan_scope="$MSG_REPORT_SCAN_SCOPE_ALL"
+    [[ "$ONE_FILE_SYSTEM" -eq 1 ]] && scan_scope="$MSG_REPORT_SCAN_SCOPE_ONE"
+
     # Archive the previous report before the new text is assembled, so an
     # archive failure counted by record_error shows in the saved report too.
     out_path="$(resolve_report_out_path)"
@@ -4823,6 +4869,7 @@ User: $(id -un 2>/dev/null || echo unknown)
 ${PROGRAM_NAME} $(display_version)
 Date: $(date '+%Y-%m-%d %H:%M:%S')
 Mode: ${MODE}${dry_run_note}
+${MSG_REPORT_SCAN_SCOPE} ${scan_scope}
 
 ${MSG_REPORT_CHECKED} ${TOTAL_CHECKED}
 ${excluded_label} ${TOTAL_EXCLUDED}
@@ -4947,6 +4994,7 @@ show_help() {
     echo "${MSG_HELP_QUIET}"
     echo "${MSG_HELP_VERBOSE}"
     echo "${MSG_HELP_TRACE}"
+    echo "${MSG_HELP_ONE_FILE_SYSTEM}"
     echo "${MSG_HELP_FORCE}"
     echo "${MSG_HELP_DESKTOP_REPORT}"
     echo "${MSG_HELP_INVENTORY}"
@@ -5136,6 +5184,9 @@ parse_args() {
                 ;;
             --trace)
                 TRACE=1
+                ;;
+            --one-file-system)
+                ONE_FILE_SYSTEM=1
                 ;;
             --quiet|-q)
                 QUIET=1

@@ -336,6 +336,7 @@ Other:
   --quiet, -q      Quiet mode (no banner, no colors, no spinners)
   --verbose, -v    Show each path instead of grouped summaries
   --trace          Trace every visited directory and action (debug log / --tmux pane)
+  --one-file-system  Keep pattern scans and their trace on the filesystem of HOME
   --desktop-report Write a report copy to ~/Desktop (default: off; avoids clutter on cron/launchd runs)
   --inventory      Add the installed apps, Homebrew and PATH tools inventory to the report (default: off)
   --export-brewfile <file>  Dump installed Homebrew packages and taps to a Brewfile (standalone, default: off)
@@ -354,6 +355,13 @@ An installed copy prints the plain version.
 
 `--report-only` and `--uninstall` are mutually exclusive. `--force` requires
 `--uninstall`. Invalid combinations exit with status 1 before scanning.
+
+Use `--one-file-system` to skip mounted directories on other filesystems during
+pattern discovery under `$HOME`, including mountpoints whose names match a
+pattern. It applies to exclusions, dry runs, reports, removals and the
+`--trace` walk. The saved report shows the selected scope. By default the scan
+can cross filesystem boundaries. Explicit `path` rules can still target other
+filesystems.
 
 ### Brewfile export
 
