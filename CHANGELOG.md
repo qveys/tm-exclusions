@@ -27,6 +27,7 @@ All notable changes to this project will be documented in this file.
 ### Fixes
 
 - Parallel test runs can replace the shared Bash shim link without interrupting Bash launches ([#264](https://github.com/qveys/tm-exclusions/issues/264)).
+- `scripts/test-shim.sh` can run again over an existing shim on macOS instead of failing with `mv: … are identical`, so `make test` and the suites that call it per run work again ([#274](https://github.com/qveys/tm-exclusions/issues/274)).
 
 ### Documentation
 
