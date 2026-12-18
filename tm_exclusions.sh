@@ -557,7 +557,7 @@ log_info() {
                 *"${MSG_DRY_RUN_PREFIX}"*) color="$UI_CYAN"; icon="🧪" ;;
                 *"${MSG_APPLYING}"*|*"${MSG_ALREADY}"*) color="$UI_GREEN"; icon="✓" ;;
                 *"${MSG_REMOVING}"*) color="$UI_CYAN"; icon="↩" ;;
-                *"${MSG_REPORT_SAVED}"*|*"${MSG_REPORT_DESKTOP_COPY}"*) color="$UI_CYAN"; icon="📄" ;;
+                *"${MSG_REPORT_SAVED}"*|*"${MSG_REPORT_DESKTOP_COPY}"*|*"${MSG_REPORT_ARCHIVED}"*) color="$UI_CYAN"; icon="📄" ;;
             esac
             printf '  %s%s %s%s\n\n' "$color" "$icon" "$*" "$UI_RESET"
             # The --tmux log pane mirrors the top pane's spacing and colours.
@@ -4263,6 +4263,78 @@ write_private_report() {
     printf '%s\n' "${content}" > "${dest}" 2>/dev/null
 }
 
+# Archive the previous report before a new one replaces it: an existing
+# regular file is renamed to report_YYYYMMDD.txt in the same directory, where
+# YYYYMMDD is the date the previous report was written (its mtime). When that
+# name is taken (several runs on one day), _2, _3, ... is appended so no
+# archive is overwritten. Nothing happens when the destination is absent or is
+# not a regular file (/dev/null, a FIFO) or is a symbolic link (the new report
+# is written through the link). The previous report is set to 0600 before the
+# rename so no world-readable copy is kept. Prints the archive path on success;
+# returns non-zero when the rename fails (the caller warns and still writes).
+archive_previous_report() {
+    local dest="$1" dir stamp archive tmp dest_base n=1
+    dest_base="$(printf '%s' "${1##*/}" | tr '[:upper:]' '[:lower:]')"
+    # A symbolic link is left alone: the new report is written through it, so
+    # renaming the link itself would leave the old report at its target.
+    [[ -f "${dest}" && ! -L "${dest}" ]] || return 0
+    dir="$(dirname "${dest}")"
+    # BSD stat (macOS) first, then GNU date -r FILE; GNU `stat -f` means
+    # something else, so only an 8-digit answer is trusted.
+    stamp="$(stat -f '%Sm' -t '%Y%m%d' "${dest}" 2>/dev/null)" || stamp=""
+    case "${stamp}" in
+        [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+        *) stamp="$(date -r "${dest}" '+%Y%m%d' 2>/dev/null)" || stamp=""
+           case "${stamp}" in
+               [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+               *) stamp="$(date '+%Y%m%d')" ;;
+           esac ;;
+    esac
+    # Owner-only before the rename (#149): an older 0644 report must not stay
+    # world-readable in an archive that is never pruned. chmod keeps the mtime.
+    chmod 600 "${dest}" 2>/dev/null || return 1
+    # Step 1: take the previous report out of the way under a private name.
+    # The rename is atomic, so of several runs aimed at the same report only
+    # one gets it; the others find it gone and have nothing to archive.
+    tmp="${dir}/.report_archiving.$$.${RANDOM}"
+    while [[ -e "${tmp}" || -L "${tmp}" ]]; do tmp="${tmp}x"; done
+    if ! mv -- "${dest}" "${tmp}" 2>/dev/null; then
+        [[ -e "${dest}" ]] || return 0
+        return 1
+    fi
+    # Step 2: claim a free archive name. `ln` never replaces an existing name
+    # (a regular file, or a dangling symbolic link that -e would miss), so
+    # concurrent runs in one directory cannot choose the same archive. A
+    # filesystem without hard links falls back to `mv -n` (no clobber).
+    while [[ "${n}" -le 1000 ]]; do
+        archive="${dir}/report_${stamp}.txt"
+        [[ "${n}" -eq 1 ]] || archive="${dir}/report_${stamp}_${n}.txt"
+        n=$((n + 1))
+        # The report's own name is free at this point (it was just renamed
+        # away) but is where the new report goes: never archive onto it.
+        # Compared case-insensitively: the default macOS volume folds case, so
+        # REPORT_20260102.TXT and report_20260102.txt are the same file.
+        if [[ "$(printf '%s' "${archive##*/}" | tr '[:upper:]' '[:lower:]')" = "${dest_base}" ]]; then continue; fi
+        if [[ -e "${archive}" || -L "${archive}" ]]; then continue; fi
+        if ln -- "${tmp}" "${archive}" 2>/dev/null; then
+            rm -f -- "${tmp}" 2>/dev/null || true
+            printf '%s' "${archive}"
+            return 0
+        fi
+        # The name was taken meanwhile: try the next one.
+        if [[ -e "${archive}" || -L "${archive}" ]]; then continue; fi
+        # No hard links here: rename without clobbering.
+        mv -n -- "${tmp}" "${archive}" 2>/dev/null || true
+        if [[ ! -e "${tmp}" ]]; then
+            printf '%s' "${archive}"
+            return 0
+        fi
+    done
+    # No archive name could be claimed: put the previous report back.
+    mv -n -- "${tmp}" "${dest}" 2>/dev/null || true
+    return 1
+}
+
 desktop_report_enabled() {
     # CLI flag always enables (there is no --no-desktop-report).
     if [[ "${DESKTOP_REPORT}" -eq 1 ]]; then
@@ -4624,7 +4696,7 @@ generate_report() {
     local report="" console_report=""
     local dry_run_note=""
     local excluded_label="${MSG_REPORT_EXCLUDED}"
-    local inv du_sec size_lines out_path path_total path_dirs p szk sh total_k desk_copy
+    local inv du_sec size_lines out_path archived_path path_total path_dirs p szk sh total_k desk_copy
     local space_label banner_path report_saved=0 space_line="" tip_path=""
     local ondisk_disp="" blocked_disp="" ondisk_kinds=AN ondisk_line="" blocked_line="" quiet_report=""
     local stdout_tty=0
@@ -4734,6 +4806,17 @@ ${space_label} ${SPACE_EXCL_DISP}"
     fi
     size_lines="${ondisk_line}${space_line}${blocked_line}"
 
+    # Archive the previous report before the new text is assembled, so an
+    # archive failure counted by record_error shows in the saved report too.
+    out_path="$(resolve_report_out_path)"
+    archived_path=""
+    if [[ -f "${out_path}" ]]; then
+        archived_path="$(archive_previous_report "${out_path}")" || {
+            archived_path=""
+            record_error "${MSG_ERROR_REPORT_ARCHIVE} ${out_path}"
+        }
+    fi
+
     report="${MSG_REPORT_TITLE}
 Host: $(hostname 2>/dev/null || echo unknown)
 User: $(id -un 2>/dev/null || echo unknown)
@@ -4792,9 +4875,21 @@ ${MSG_REPORT_RULE_SUMMARY_EMPTY}"
 
     # Write the report before the banner so the banner only advertises a file
     # that really exists (#44).
-    out_path="$(resolve_report_out_path)"
     if write_private_report "${out_path}" "$report"; then
         report_saved=1
+        if [[ -n "${archived_path}" ]]; then
+            log_info "${MSG_REPORT_ARCHIVED} ${archived_path}"
+        fi
+    elif [[ -n "${archived_path}" ]]; then
+        # The new report could not be written: put the previous one back so a
+        # failed run never leaves the destination empty. A destination that
+        # holds content now (published by a concurrent run) is left alone; the
+        # previous report then stays in its archive.
+        # When it is not put back (content there already, or the move fails),
+        # say where the previous report went instead of leaving it unannounced.
+        if [[ -s "${out_path}" ]] || ! mv -f -- "${archived_path}" "${out_path}" 2>/dev/null; then
+            log_info "${MSG_REPORT_ARCHIVED} ${archived_path}"
+        fi
     fi
 
     if [[ "${UI}" -eq 1 ]]; then
