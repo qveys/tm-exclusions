@@ -5,6 +5,7 @@
 #   b. Success -> excluded; tmutil rc != 0 -> error; window cancelled (-128) or
 #      refused -> Blocked (privileges), never an error.
 #   c. Uninstall removals go through the same single window.
+#   e. sudoers refusing tmutil: the account chosen by the user authorizes through su.
 #   d. Unchanged behaviour: the sudo route and non-interactive auto runs never
 #      call osascript; the dry-run shows (admin) and never opens the window.
 # Every scenario uses a throwaway HOME and stub osascript / dseditgroup /
@@ -288,6 +289,157 @@ else
     printf '#!/bin/sh\nexit 0\n' > "$BIN/dseditgroup"
     TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --quiet || true
     assert_eq 0 "$(osa_count)" "auto on a terminal, admin-group member: sudo route kept"
+
+    # An admin-group member whose sudoers policy refuses tmutil: `sudo -v`
+    # works, `sudo -n true` and `sudo tmutil …` do not.
+    cat > "$BIN/sudo" <<'STUB'
+#!/bin/sh
+case "$1" in
+    -v) exit 0 ;;
+    -n) exit 1 ;;
+esac
+printf '%s\n' "$*" >> "$TEST_STATE/sudo_calls"
+echo "Sorry, user tester is not allowed to execute '/usr/bin/tmutil $*' as root on host." >&2
+exit 1
+STUB
+    chmod +x "$BIN/sudo"
+
+    # su(1) stub (`su -l USER -c CMD`): records its arguments, prints a password
+    # prompt on stdout as the real one does, then RUNS the fixed command line in
+    # TEST_SU_SHELL (default /bin/sh; tcsh in its own scenario) with every
+    # `sudo tmutil` replaced by fake_tmutil, so nothing privileged executes.
+    cat > "$BIN/su" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$2" >> "$TEST_STATE/su_calls"
+printf '%s\n' "$1" >> "$TEST_STATE/su_flags"
+printf '%s\n' "$4" >> "$TEST_STATE/su_cmds"
+printf 'Password:'
+[ "${TEST_SU_MODE:-ok}" = deny ] && { echo "su: Sorry" >&2; exit 1; }
+cmd=$(printf '%s' "$4" | sed "s#/usr/bin/sudo /usr/bin/tmutil#$TEST_BIN/fake_tmutil#g")
+exec "${TEST_SU_SHELL:-/bin/sh}" -c "$cmd"
+STUB
+    cat > "$BIN/fake_tmutil" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$TEST_STATE/su_exec"
+[ "${TEST_FAKE_EXIT:-0}" != 0 ] && { echo "tmutil: failed on purpose" >&2; exit "$TEST_FAKE_EXIT"; }
+if [ "${TEST_FAKE_REFUSE:-0}" = 1 ]; then
+    [ "${TEST_FAKE_WARN:-0}" = 1 ] && printf 'warning: %0300d ' 0 >&2
+    echo "Sorry, user admin is not allowed to execute '/usr/bin/tmutil $*' as root on host." >&2
+    exit 1
+fi
+STUB
+    chmod +x "$BIN/su" "$BIN/fake_tmutil"
+    export TEST_BIN="$BIN"
+    ME="$(id -un)"
+    ADMIN="root"  # a valid account other than the one sudoers refuses
+
+    # Auto route: sudoers refuses, the account named by the user authorizes both
+    # changes in ONE su call; the window is never used and sudo is tried once.
+    reset included; : > "$STATE/sudo_calls"; : > "$STATE/su_calls"; : > "$STATE/su_cmds"; : > "$STATE/su_exec"; : > "$STATE/su_flags"
+    TM_EXCLUSIONS_ADMIN_USER="$ADMIN" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    assert_eq 1 "$(grep -c . "$STATE/sudo_calls")" "sudoers refusal: sudo tried once, not once per path"
+    assert_eq 0 "$(osa_count)" "sudoers refusal: no macOS window"
+    assert_eq 1 "$(grep -c . "$STATE/su_calls")" "sudoers refusal: one su call for every queued change"
+    assert_eq "$ADMIN" "$(head -n1 "$STATE/su_calls")" "sudoers refusal: su targets the chosen account"
+    assert_eq "-l" "$(head -n1 "$STATE/su_flags")" "sudoers refusal: su starts a clean login environment (-l)"
+    assert_true "sudoers refusal: the su command line carries no path" \
+        not grep -Fq "$SYS" "$STATE/su_cmds"
+    assert_eq 2 "$(wc -l < "$STATE/su_exec" | tr -d ' ')" "sudoers refusal: both changes ran in the account's shell"
+    assert_true "sudoers refusal: the account's shell receives the apostrophe path verbatim" \
+        grep -Fxq "addexclusion -p $P1" "$STATE/su_exec"
+    assert_true "sudoers refusal: the account's shell receives the quoted path verbatim" \
+        grep -Fxq "addexclusion -p $P2" "$STATE/su_exec"
+    assert_true "sudoers refusal: no error left in the report" not grep -q '^ERROR' "$TM_EXCLUSIONS_REPORT"
+    assert_true "sudoers refusal: report records the additions" grep -q "^ADD   $P1" "$TM_EXCLUSIONS_REPORT"
+
+    # su refused (wrong password): the queued changes are Blocked, not errors.
+    reset included; : > "$STATE/su_calls"; : > "$STATE/su_cmds"
+    TEST_SU_MODE=deny TM_EXCLUSIONS_ADMIN_USER="$ADMIN" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    assert_eq 2 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "su refused: both changes are Blocked"
+    assert_true "su refused: no ERROR line" not grep -q '^ERROR' "$TM_EXCLUSIONS_REPORT"
+
+    # The account's login shell is tcsh (closes descriptors above 2, reads `!`):
+    # the batch still runs and a path with `!` arrives intact.
+    if [[ -x /bin/tcsh ]]; then
+        P3="$SYS/bang! x"
+        mkdir -p "$P3"; chmod 555 "$P3"
+        cp "$TM_EXCLUSIONS_DEFAULT_CONF" "$WORK/default.conf.keep"
+        printf 'path|%s|bang path\n' "$P3" > "$TM_EXCLUSIONS_DEFAULT_CONF"
+        reset included; : > "$STATE/su_calls"; : > "$STATE/su_exec"
+        TEST_SU_SHELL=/bin/tcsh TM_EXCLUSIONS_ADMIN_USER="$ADMIN" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
+        assert_true "tcsh account: the batch runs and the path with ! arrives intact" \
+            grep -Fxq "addexclusion -p $P3" "$STATE/su_exec"
+        assert_true "tcsh account: no error in the report" not grep -q '^ERROR' "$TM_EXCLUSIONS_REPORT"
+        cp "$WORK/default.conf.keep" "$TM_EXCLUSIONS_DEFAULT_CONF"
+    else
+        test_skip tcsh "no /bin/tcsh on this system"
+    fi
+
+    # The chosen account is refused by sudoers too: the first change is tried,
+    # reports sudo's message, and the rest is not attempted (Blocked).
+    reset included; : > "$STATE/su_calls"; : > "$STATE/su_exec"
+    TEST_FAKE_REFUSE=1 TM_EXCLUSIONS_ADMIN_USER="$ADMIN" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    assert_eq 1 "$(wc -l < "$STATE/su_exec" | tr -d ' ')" "chosen account refused: tmutil attempted once"
+    assert_eq 1 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "chosen account refused: one error"
+    assert_true "chosen account refused: the error carries sudo's message" \
+        grep -q "^ERROR .*not allowed to execute" "$TM_EXCLUSIONS_REPORT"
+    assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "chosen account refused: the other change is Blocked"
+    assert_eq 0 "$(find /private/tmp /tmp -maxdepth 1 -name 'tm_exc_admin.*' 2>/dev/null | wc -l | tr -d ' ')" "no temporary batch file is left behind"
+
+    # A real exit status 126 from tmutil is an ERROR, not a skipped (Blocked) change.
+    reset included; : > "$STATE/su_exec"
+    TEST_FAKE_EXIT=126 TM_EXCLUSIONS_ADMIN_USER="$ADMIN" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    assert_eq 2 "$(wc -l < "$STATE/su_exec" | tr -d ' ')" "exit 126: both changes were attempted"
+    assert_eq 2 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "exit 126: both are errors"
+    assert_true "exit 126: nothing is reported Blocked" not grep -q '^BLOCKED' "$TM_EXCLUSIONS_REPORT"
+
+    # A refused removal keeps sudo's message even behind a long warning.
+    reset excluded; : > "$STATE/su_exec"
+    TEST_FAKE_REFUSE=1 TEST_FAKE_WARN=1 TM_EXCLUSIONS_ADMIN_USER="$ADMIN" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --uninstall --quiet || true
+    assert_eq 1 "$(wc -l < "$STATE/su_exec" | tr -d ' ')" "refused removal: tmutil attempted once"
+    assert_true "refused removal: sudo's message survives a long leading warning" \
+        grep -q "^ERROR .*not allowed to execute" "$TM_EXCLUSIONS_REPORT"
+    assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "refused removal: the other change is Blocked"
+
+    # The account sudoers just refused is not accepted again (no default either).
+    reset included; : > "$STATE/su_calls"; : > "$STATE/su_cmds"
+    TM_EXCLUSIONS_ADMIN_USER="$ME" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    assert_eq 0 "$(grep -c . "$STATE/su_calls")" "refused identity: su never invoked"
+    assert_eq 2 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "refused identity: both changes are Blocked"
+
+    # An invalid account name never reaches su.
+    reset included; : > "$STATE/su_calls"; : > "$STATE/su_cmds"
+    TM_EXCLUSIONS_ADMIN_USER='x; touch /tmp/pwned' TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    assert_eq 0 "$(grep -c . "$STATE/su_calls")" "invalid account name: su never invoked"
+    assert_eq 2 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "invalid account name: both changes are Blocked"
+
+    # sudo -n passes (cached or NOPASSWD for other commands) yet refuses tmutil,
+    # in a run without terminal: one error, the other path blocked, one sudo call.
+    cp "$BIN/sudo" "$WORK/sudo.refusing"
+    cat > "$BIN/sudo" <<'STUB'
+#!/bin/sh
+case "$1" in
+    -v) exit 0 ;;
+    -n) exit 0 ;;
+esac
+printf '%s\n' "$*" >> "$TEST_STATE/sudo_calls"
+echo "Sorry, user tester is not allowed to execute '/usr/bin/tmutil $*' as root on host." >&2
+exit 1
+STUB
+    chmod +x "$BIN/sudo"
+    reset included; : > "$STATE/sudo_calls"; : > "$STATE/su_calls"
+    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_cli 1 "$OUT" --quiet </dev/null
+    assert_eq 1 "$(grep -c . "$STATE/sudo_calls")" "refusal with a passing sudo -n: sudo tried once"
+    assert_eq 1 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "refusal with a passing sudo -n: one error"
+    assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "refusal with a passing sudo -n: the other path is blocked"
+    cp "$WORK/sudo.refusing" "$BIN/sudo"
+
+    # An explicit sudo route is never replaced: one error, the rest blocked.
+    reset included; : > "$STATE/sudo_calls"; : > "$STATE/su_calls"
+    TM_EXCLUSIONS_PRIV_ROUTE=sudo run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    assert_eq 0 "$(grep -c . "$STATE/su_calls")" "explicit sudo route: su never invoked"
+    assert_eq 1 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "explicit sudo route: one error with sudo's message"
+    assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "explicit sudo route: the other path is blocked"
 fi
 
 test_summary

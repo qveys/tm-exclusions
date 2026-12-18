@@ -96,6 +96,9 @@ SUDO_KEEPALIVE_PID=""
 INTERACTIVE_TTY=0
 # 1 after a sudo prompt failed: later paths are blocked without a new prompt.
 SUDO_PROMPT_FAILED=0
+# 1 once sudoers refused tmutil for this user: sudo is never retried (even when
+# `sudo -n true` still passes).
+SUDO_POLICY_DENIED=0
 # How privileged tmutil calls are authorized: sudo | admin-dialog | none.
 # Resolved once in main by priv_route.
 PRIV_ROUTE=sudo
@@ -103,6 +106,9 @@ PRIV_ROUTE=sudo
 # per change) and run in a single macOS authorization window by
 # admin_dialog_flush. ADMIN_Q_COUNT guards every expansion (Bash 3.2 + set -u).
 ADMIN_Q_COUNT=0
+# Administrator account chosen for the admin-user route (admin_user_resolve).
+ADMIN_USER=""
+ADMIN_USER_OUT=""
 # 1 when the last admin_queue_push found its (op, target) already queued.
 ADMIN_Q_DUP=0
 ADMIN_Q_OP=()
@@ -1938,7 +1944,8 @@ sudo_refresh() {
 # runs here, so dry-run can call it and never prompts.
 sudo_usable() {
     # The authorization window is the prompt: nothing to check before it opens.
-    [[ "${PRIV_ROUTE}" = admin-dialog ]] && return 0
+    priv_route_queued && return 0
+    [[ "${SUDO_POLICY_DENIED}" -eq 0 ]] || return 1
     if sudo -n true 2>/dev/null; then
         return 0
     fi
@@ -1961,6 +1968,10 @@ priv_route() {
     PRIV_ROUTE=sudo
     case "$want" in
         sudo|none) PRIV_ROUTE="$want"; return 0 ;;
+        admin-user)
+            if [[ -x /usr/bin/su ]]; then PRIV_ROUTE=admin-user; fi
+            return 0
+            ;;
         admin-dialog)
             if command -v osascript >/dev/null 2>&1; then PRIV_ROUTE=admin-dialog; fi
             return 0
@@ -1973,6 +1984,135 @@ priv_route() {
     if dseditgroup -o checkmember -m "$user" admin >/dev/null 2>&1; then return 0; fi
     [[ "$(launchctl managername 2>/dev/null)" = Aqua ]] || return 0
     PRIV_ROUTE=admin-dialog
+}
+
+# Message to show for a refused privileged removal: sudo's own refusal, taken
+# from the full text before it is cut (a leading warning must not hide it); empty
+# for any other failure. $1 = the sanitized, uncut diagnostic.
+policy_refusal_message() {
+    sudo_refused_by_policy "$1" || { CAP_TEXT=""; return 0; }
+    case "$1" in
+        *"Sorry, "*) cap_text "Sorry, ${1#*Sorry, }" 200 ;;
+        *) cap_text "$1" 200 ;;
+    esac
+}
+
+# True when sudo's own message says the sudoers policy refuses the command for
+# this user (not a sudoer, or a rule that does not cover tmutil), as opposed to
+# a tmutil failure. $1 = the captured stderr.
+sudo_refused_by_policy() {
+    case "$1" in
+        *"is not allowed to execute"*|*"may not run sudo"*|*"is not in the sudoers file"*) return 0 ;;
+    esac
+    return 1
+}
+
+# After sudoers refused a privileged tmutil call: later paths must not retry it
+# (SUDO_PROMPT_FAILED blocks them in sudo_usable). Returns 0 after switching to
+# the admin-user route (the run's user picks an administrator account, see
+# admin_user_resolve), which needs an auto route, a terminal and su(1); returns 1
+# otherwise (explicit sudo/none route included: the user's choice is kept).
+sudo_policy_fallback() {
+    SUDO_PROMPT_FAILED=1
+    SUDO_POLICY_DENIED=1
+    case "${TM_EXCLUSIONS_PRIV_ROUTE:-auto}" in auto) ;; *) return 1 ;; esac
+    [[ "${INTERACTIVE_TTY}" -eq 1 ]] || return 1
+    [[ -x /usr/bin/su ]] || return 1
+    PRIV_ROUTE=admin-user
+    return 0
+}
+
+# True when privileged changes are queued and run after the scan in one
+# authorization step (macOS window or chosen administrator account).
+priv_route_queued() {
+    [[ "${PRIV_ROUTE}" = admin-dialog || "${PRIV_ROUTE}" = admin-user ]]
+}
+
+# POSIX single-quote one string for a shell command line (any shell parses it).
+shell_quote() {
+    local s="$1" q="'"
+    printf "'%s'" "${s//$q/$q\\$q$q}"
+}
+
+# Administrator account for the admin-user route, chosen by whoever runs the
+# script: TM_EXCLUSIONS_ADMIN_USER, else asked on the terminal (no default: the
+# account sudoers just refused is not a useful one). Needs a terminal either way
+# (su and sudo read the passwords there). Sets ADMIN_USER; returns 1 when there
+# is no terminal, no valid account, or the account is the one sudoers refused.
+admin_user_resolve() {
+    local answer="${TM_EXCLUSIONS_ADMIN_USER:-}"
+    { : >/dev/tty; } 2>/dev/null || return 1
+    if [[ -z "$answer" ]]; then
+        printf '%s ' "$MSG_ADMIN_USER_PROMPT" >/dev/tty 2>/dev/null || return 1
+        IFS= read -r answer </dev/tty 2>/dev/null || return 1
+    fi
+    # A plain account name only: it is passed to su(1) as an argument.
+    [[ "$answer" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || return 1
+    local uid
+    uid="$(id -u "$answer" 2>/dev/null)" || return 1
+    # Sudoers already refused this identity: the same refusal would repeat.
+    if [[ "${SUDO_POLICY_DENIED}" -eq 1 && "$uid" = "$EUID" ]]; then return 1; fi
+    ADMIN_USER="$answer"
+}
+
+# The batch for the chosen administrator travels as DATA, never as code: two
+# lines per change (op, then target) in a file the account can read, while the
+# code it runs is the fixed program below. Only descriptors 0-2 survive the
+# account's login shell (tcsh closes the others), so the results come back in a
+# file the account can write, and `su`'s own output (the password prompt) stays
+# on the terminal. Writes one `add|remove` line and one target line per change.
+admin_user_batch() {
+    local i op
+    for ((i = 0; i < ADMIN_Q_COUNT; i++)); do
+        op="${ADMIN_Q_OP[i]}"
+        case "${ADMIN_Q_TARGET[i]}" in
+            *$'\n'*) printf '%s\n%s\n' skip - ;;  # one line per field: not representable
+            *) printf '%s\n%s\n' "$op" "${ADMIN_Q_TARGET[i]}" ;;
+        esac
+    done
+}
+
+# Fixed program run as `/bin/sh -c <program> sh <batch> <token>`. No newline,
+# quote or history character: the account's login shell parses it first. Its
+# results go to descriptor 2, a file the caller opened (the account never opens
+# a path of ours for writing). After sudoers refuses one change the rest are not
+# attempted: they get the status `S` (skipped), distinct from any exit code.
+# shellcheck disable=SC2016  # expands in the target shell, not here
+ADMIN_USER_PROGRAM='n=0; deny=0; while IFS= read -r op && IFS= read -r p; do if [ "$deny" = 1 ]; then echo; echo "@@rc:$2:$n:S"; else case "$op" in add) v=addexclusion;; remove) v=removeexclusion;; *) v=;; esac; if [ -n "$v" ]; then o=$(/usr/bin/sudo /usr/bin/tmutil "$v" -p "$p" 2>&1 </dev/null); rc=$?; else o="invalid path"; rc=1; fi; printf "%s\n" "$o"; echo; echo "@@rc:$2:$n:$rc"; case "$o" in *"is not allowed to execute"*|*"may not run sudo"*|*"is not in the sudoers file"*) deny=1;; esac; fi; n=$((n + 1)); done <"$1" >&2'
+
+# Run the queued changes as ADMIN_USER (`su -l`: a clean environment, nothing of
+# the caller's such as ZDOTDIR reaches the account's shell) and leave their
+# results in ADMIN_USER_OUT. The batch is a data file the account can read (ACL
+# for that account when the system has them, else world-readable: only paths);
+# the results file is private to the caller and reaches the program as
+# descriptor 2. Not for use in a command substitution: the files are registered
+# for cleanup in the main shell. Returns su's status.
+admin_user_run() {
+    local tok="$1" batchf="" resultf="" rc=0 base=/private/tmp
+    local saved_int saved_term saved_hup
+    ADMIN_USER_OUT=""
+    [[ -d "$base" ]] || base=/tmp
+    make_tmp_file resultf "admin-user-results" || return 1
+    # The batch lives outside the private work directory: the account must
+    # reach it. Creation and registration are one step for signals.
+    saved_int="$(trap -p INT)"
+    saved_term="$(trap -p TERM)"
+    saved_hup="$(trap -p HUP)"
+    defer_cleanup_signals
+    batchf="$(trap '' INT TERM HUP; exec mktemp "$base/tm_exc_admin.XXXXXXXX" 2>/dev/null)" || batchf=""
+    [[ -z "$batchf" ]] || register_tmp_file "$batchf"
+    restore_cleanup_signals "$saved_int" "$saved_term" "$saved_hup"
+    [[ -n "$batchf" ]] || return 1
+    # Only a plain path may reach the su command line.
+    [[ "$batchf" =~ ^[A-Za-z0-9._/]+$ ]] || return 1
+    admin_user_batch > "$batchf" || return 1
+    chmod 0600 "$batchf" || return 1
+    chmod +a "$ADMIN_USER allow read" "$batchf" 2>/dev/null || chmod 0644 "$batchf" || return 1
+    su -l "$ADMIN_USER" -c "/bin/sh -c '$ADMIN_USER_PROGRAM' sh $batchf $tok" \
+        </dev/tty >/dev/tty 2>"$resultf" || rc=$?
+    ADMIN_USER_OUT="$(head -c 1048576 "$resultf" 2>/dev/null)"
+    rm -f -- "$batchf" 2>/dev/null || true
+    return "$rc"
 }
 
 # Queue one privileged change for the single authorization window (op: add or
@@ -2397,7 +2537,7 @@ tm_add_exclusion() {
             path_under_home "$path" && return 1
             # Writable by `-w`, yet the attribute cannot be set (ACL, SIP, an
             # admin-group quirk): fall back to the fixed-path route.
-            if [[ "${PRIV_ROUTE}" = admin-dialog ]]; then
+            if priv_route_queued; then
                 admin_queue_push add "$path"
                 return 4
             fi
@@ -2407,14 +2547,26 @@ tm_add_exclusion() {
             if ! privileged_tmutil_ok "$path"; then
                 return 3
             fi
-            if [[ "${PRIV_ROUTE}" = admin-dialog ]]; then
+            if priv_route_queued; then
                 admin_queue_push add "$path"
                 return 4
             fi
             sudo_prepare_for_path "$path" || return 3
         fi
         trace_event TMUTIL "sudo addexclusion -p $path"
-        { add_stderr="$(sudo tmutil addexclusion -p "$path" 2>&1 >&3)"; } 3>&1
+        local add_rc=0
+        { add_stderr="$(sudo tmutil addexclusion -p "$path" 2>&1 >&3)"; } 3>&1 || add_rc=$?
+        if [[ "$add_rc" -ne 0 ]] && sudo_refused_by_policy "$add_stderr"; then
+            # sudoers refuses this command for this user: do not repeat it for
+            # every path. Use the authorization window when possible.
+            if sudo_policy_fallback; then
+                admin_queue_push add "$path"
+                return 4
+            fi
+            # No window: this path reports sudo's own message as an error, the
+            # following ones are blocked without another attempt.
+        fi
+        return "$add_rc"
     else
         trace_event TMUTIL "addexclusion $path (simulated)"
         return 0
@@ -2480,14 +2632,25 @@ tm_remove_exclusion() {
             0|2) return "$rc" ;;
         esac
     fi
-    if [[ "${PRIV_ROUTE}" = admin-dialog ]]; then
+    if priv_route_queued; then
         admin_queue_push remove "$path"
         return 4
     fi
     sudo_usable || return 3
     sudo_refresh || return 3
     trace_event TMUTIL "sudo removeexclusion -p $path"
-    sudo tmutil removeexclusion -p "$path" 2>/dev/null || return 1
+    local rm_err="" rm_rc=0
+    rm_err="$(sudo tmutil removeexclusion -p "$path" 2>&1 >/dev/null)" || rm_rc=$?
+    if [[ "$rm_rc" -ne 0 ]]; then
+        add_stderr="$rm_err"
+        if sudo_refused_by_policy "$rm_err"; then
+            if sudo_policy_fallback; then
+                admin_queue_push remove "$path"
+                return 4
+            fi
+        fi
+        return 1
+    fi
     tm_verify_fixed_removal "$path"
 }
 
@@ -3108,7 +3271,7 @@ cap_text() {
 # Dry-run marker for a privileged change: (admin) with the authorization
 # window, (sudo) otherwise.
 dry_run_priv_suffix() {
-    if [[ "${PRIV_ROUTE}" = admin-dialog ]]; then
+    if priv_route_queued; then
         printf '%s' "$MSG_DRY_RUN_ADMIN"
     else
         printf '%s' "$MSG_DRY_RUN_SUDO"
@@ -3172,13 +3335,25 @@ admin_dialog_flush() {
     for ((i = 0; i < n; i++)); do
         args+=("${ADMIN_Q_OP[i]}" "${ADMIN_Q_TARGET[i]}")
     done
-    trace_event TMUTIL "osascript admin dialog ($n change(s))"
     # stderr is kept (not discarded) to tell a cancelled or refused window from
     # a real osascript failure such as a script compile error.
     local errf="" osa_err="" osa_denied=1
     make_tmp_file errf "osascript-err" 2>/dev/null || errf=""
-    out="$(admin_dialog_script | osascript - "${args[@]}" 2>"${errf:-/dev/null}")" || rc=$?
-    if [[ "$rc" -ne 0 && -n "$errf" ]]; then
+    if [[ "${PRIV_ROUTE}" = admin-user ]]; then
+        # su(1) and sudo read the passwords on the terminal. A failed su, a
+        # wrong password or no valid account blocks every queued change.
+        if admin_user_resolve; then
+            trace_event TMUTIL "su $ADMIN_USER admin ($n change(s))"
+            admin_user_run "$tok" || rc=$?
+            out="$ADMIN_USER_OUT"
+        else
+            rc=1
+        fi
+    else
+        trace_event TMUTIL "osascript admin dialog ($n change(s))"
+        out="$(admin_dialog_script | osascript - "${args[@]}" 2>"${errf:-/dev/null}")" || rc=$?
+    fi
+    if [[ "$rc" -ne 0 && -n "$errf" && "${PRIV_ROUTE}" != admin-user ]]; then
         osa_err="$(LC_ALL=C tr '\000-\037\177' ' ' < "$errf" 2>/dev/null | LC_ALL=C tr -s ' ')"
         osa_err="${osa_err# }"
         osa_err="${osa_err% }"
@@ -3201,7 +3376,7 @@ admin_dialog_flush() {
             # Only `@@rc:<token>:<k>:<status>` with this run's token and the
             # expected index k is a status; anything else (even tmutil output
             # containing @@rc:) is message text.
-            if [[ "$line" =~ ^@@rc:([0-9]+):([0-9]+):([0-9]+)$ && "${BASH_REMATCH[1]}" = "$tok" && "${BASH_REMATCH[2]}" = "$k" ]]; then
+            if [[ "$line" =~ ^@@rc:([0-9]+):([0-9]+):([0-9]+|S)$ && "${BASH_REMATCH[1]}" = "$tok" && "${BASH_REMATCH[2]}" = "$k" ]]; then
                 rcs[k]="${BASH_REMATCH[3]}"
                 msgs[k]="$msg"
                 msg=""
@@ -3213,7 +3388,7 @@ admin_dialog_flush() {
 $out
 RESULTS
     fi
-    local path size_col status add_stderr
+    local path size_col status add_stderr full_stderr
     for ((i = 0; i < n; i++)); do
         path="${ADMIN_Q_PATH[i]}"
         size_col="${ADMIN_Q_SIZE[i]}"
@@ -3235,6 +3410,19 @@ RESULTS
             continue
         fi
         status="${rcs[i]:-1}"
+        if [[ "$status" = S ]]; then
+            # Not attempted: sudoers refused the chosen account on an earlier
+            # change of this batch (one error with sudo's message, the rest blocked).
+            if [[ "${ADMIN_Q_OP[i]}" = add ]]; then excl_track_path "$path" B; fi
+            record_blocked "$MSG_ADMIN_DIALOG_DENIED $path"
+            trace_event BLOCKED "$path ($MSG_ADMIN_DIALOG_DENIED)"
+            continue
+        fi
+        full_stderr="$(printf '%s' "${msgs[i]:-}" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
+        full_stderr="${full_stderr# }"
+        full_stderr="${full_stderr% }"
+        cap_text "$full_stderr" 200
+        add_stderr="$CAP_TEXT"
         if [[ "${ADMIN_Q_OP[i]}" = add ]]; then
             if [[ "$status" = 0 ]]; then
                 TOTAL_EXCLUDED=$((TOTAL_EXCLUDED + 1))
@@ -3244,11 +3432,6 @@ RESULTS
                 trace_event ADD "$path"
             else
                 excl_track_path "$path" B
-                add_stderr="$(printf '%s' "${msgs[i]:-}" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
-                add_stderr="${add_stderr# }"
-                add_stderr="${add_stderr% }"
-                cap_text "$add_stderr" 200
-                add_stderr="$CAP_TEXT"
                 record_error "$MSG_ADD_FAILED $path${add_stderr:+ ($add_stderr)}"
                 trace_event ERROR "$MSG_ADD_FAILED $path"
             fi
@@ -3258,7 +3441,10 @@ RESULTS
             add_report_line "REMOVE $path"
             trace_event REMOVE "$path"
         else
-            record_error "$MSG_REMOVE_FAILED $path"
+            # sudo's message is kept only for a policy refusal (the diagnostic
+            # that explains the rest of the batch being blocked).
+            policy_refusal_message "$full_stderr"
+            record_error "$MSG_REMOVE_FAILED $path${CAP_TEXT:+ ($CAP_TEXT)}"
             trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
         fi
     done
@@ -3344,7 +3530,13 @@ process_path() {
                 record_blocked "$MSG_SKIP_PRIVILEGED $path"
                 trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
             else
-                record_error "$MSG_REMOVE_FAILED $path"
+                # sudo's own message only for a policy refusal: it explains why
+                # the other privileged removals are blocked.
+                add_stderr="$(printf '%s' "$add_stderr" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
+                add_stderr="${add_stderr# }"
+                add_stderr="${add_stderr% }"
+                policy_refusal_message "$add_stderr"
+                record_error "$MSG_REMOVE_FAILED $path${CAP_TEXT:+ ($CAP_TEXT)}"
                 trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
             fi
         fi

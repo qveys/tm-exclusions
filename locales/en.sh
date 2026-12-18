@@ -138,6 +138,7 @@ declare_i18n_en() {
     MSG_ADMIN_DIALOG_DENIED="Admin authorization canceled or refused, system-path changes not applied:"
     MSG_ADMIN_DIALOG_FAILED="Admin authorization window failed, system-path changes not applied:"
     MSG_ADMIN_DIALOG_PROMPT="tm-exclusions needs an administrator account to change Time Machine exclusions on system paths."
+    MSG_ADMIN_USER_PROMPT="sudo refuses tmutil for this account. Administrator account to authorize the changes:"
     MSG_SKIP_PRIVILEGED="Skipping (non-interactive / no sudo cache) for system path:"
     MSG_RETIRED_EXCLUSION="Dropping retired exclusion:"
     MSG_INVALID_KEEP="Invalid keep rule: use an absolute path, ~ or \$HOME."
