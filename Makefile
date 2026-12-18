@@ -177,6 +177,14 @@ test: ## Run all test suites
 	@$(TEST_BASH) tests/test_label_rules.sh
 	@echo "Running admin dialog tests..."
 	@$(TEST_BASH) tests/test_admin_dialog.sh
+	@echo "Running exclusion audit tests..."
+	@$(TEST_BASH) tests/test_audit.sh
+	@echo "Running fixed-path export tests..."
+	@$(TEST_BASH) tests/test_export_fixed_paths.sh
+	@echo "Running path status tests..."
+	@$(TEST_BASH) tests/test_status_path.sh
+	@echo "Running stale fixed-path cleanup tests..."
+	@$(TEST_BASH) tests/test_clean_stale.sh
 
 test-summary: ## Run all test suites quietly; print totals and only the failures (nonzero on failure)
 	@$(TEST_BASH) scripts/test-summary.sh
@@ -221,6 +229,10 @@ lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 	@shellcheck -x -s bash tests/test_scan_pruning.sh
 	@shellcheck -x -s bash tests/test_label_rules.sh
 	@shellcheck -x -s bash tests/test_admin_dialog.sh
+	@shellcheck -x -s bash tests/test_audit.sh
+	@shellcheck -x -s bash tests/test_export_fixed_paths.sh
+	@shellcheck -x -s bash tests/test_status_path.sh
+	@shellcheck -x -s bash tests/test_clean_stale.sh
 	@shellcheck -x -s bash scripts/measure-scan.sh
 	@shellcheck -x -s bash tests/test_summary.sh
 	@shellcheck -x -s bash tests/test_apps_inventory.sh
