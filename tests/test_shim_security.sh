@@ -62,6 +62,18 @@ assert_exit_code 0 "setup repoints a shim aimed at another interpreter" \
     env TEST_SHIM_DIR="$D2" "$TEST_BASH" "$SHIM"
 assert_true "the repointed shim resolves to the pinned interpreter" \
     test "$D2/bash" -ef "$TEST_BASH"
+# A hard link or regular file at the shim path is never accepted, even when it
+# is the pinned interpreter's own file (macOS mv reports it as "identical").
+cp "$TEST_BASH" "$T2/pinned-bash"
+mkdir -m 700 "$T2/hard-shim"
+ln "$T2/pinned-bash" "$T2/hard-shim/bash"
+assert_exit_code 1 "a hard link at the shim path is refused" \
+    env TEST_SHIM_DIR="$T2/hard-shim" TEST_BASH="$T2/pinned-bash" "$TEST_BASH" "$SHIM"
+# The pinned interpreter must be a regular executable file, not a directory
+# (not even the shim path itself).
+mkdir -m 700 "$T2/dir-shim" "$T2/dir-shim/bash"
+assert_exit_code 1 "a directory as TEST_BASH is refused" \
+    env TEST_SHIM_DIR="$T2/dir-shim" TEST_BASH="$T2/dir-shim/bash" "$TEST_BASH" "$SHIM"
 
 mkdir "$T2/elsewhere"
 rm "$D2/bash"

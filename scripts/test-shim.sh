@@ -21,7 +21,7 @@ TEST_BASH="${TEST_BASH:-/bin/bash}"
 if [[ "$TEST_BASH" != */* ]]; then
     TEST_BASH="$(command -v bash)" || fail "no bash found on PATH"
 fi
-[[ -x "$TEST_BASH" ]] || fail "TEST_BASH is not executable: $TEST_BASH"
+[[ -f "$TEST_BASH" && -x "$TEST_BASH" ]] || fail "TEST_BASH is not an executable file: $TEST_BASH"
 
 dir="${TEST_SHIM_DIR:-${TMPDIR:-/tmp}/tm-exclusions-test-shim-$(id -u)}"
 [[ -n "$dir" ]] || fail "empty shim directory"
@@ -47,10 +47,11 @@ ln -s -- "$TEST_BASH" "$staging/bash" || fail "cannot stage link for $dir/bash"
 # symlink to a directory. The staged link's basename supplies the final name.
 # macOS refuses the rename ("are identical") when the existing shim already
 # resolves to the same file as the staged link, e.g. on every run after the
-# first. That shim already runs TEST_BASH, so it counts as replaced; any other
-# failure is real.
+# first. A symbolic link that already runs TEST_BASH counts as replaced; any
+# other failure (a hard link or regular file, another binary, a directory) is
+# real.
 if ! mv_err="$(mv -f -- "$staging/bash" "$dir/" 2>&1)"; then
-    [[ -x "$dir/bash" && "$dir/bash" -ef "$TEST_BASH" ]] \
+    [[ -L "$dir/bash" && -x "$dir/bash" && "$dir/bash" -ef "$TEST_BASH" ]] \
         || fail "cannot replace $dir/bash${mv_err:+: $mv_err}"
 fi
 [[ -x "$dir/bash" ]] || fail "shim $dir/bash is not executable"
