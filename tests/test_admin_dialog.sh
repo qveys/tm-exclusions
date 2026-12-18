@@ -304,32 +304,41 @@ exit 1
 STUB
     chmod +x "$BIN/sudo"
 
-    # su(1) stub: records its arguments; the sudo/tmutil commands it would run as
-    # the chosen account are replaced by `echo`, so nothing privileged executes.
+    # su(1) stub (`su -l USER -c CMD`): records its arguments and prints a
+    # password prompt on stdout, as the real one does. The batch is read from
+    # descriptor 4 and its sudo/tmutil commands are replaced by fake_tmutil, so
+    # nothing privileged executes; results go out on descriptor 3.
     cat > "$BIN/su" <<'STUB'
 #!/bin/sh
-printf '%s\n' "$1" >> "$TEST_STATE/su_calls"
-printf '%s\n' "$3" >> "$TEST_STATE/su_cmds"
+printf '%s\n' "$2" >> "$TEST_STATE/su_calls"
+printf '%s\n' "$1" >> "$TEST_STATE/su_flags"
+printf '%s\n' "$4" >> "$TEST_STATE/su_cmds"
+printf 'Password:'
 [ "${TEST_SU_MODE:-ok}" = deny ] && { echo "su: Sorry" >&2; exit 1; }
-script=$(printf '%s' "$3" | sed "s#/usr/bin/sudo /usr/bin/tmutil#$TEST_BIN/fake_tmutil#g")
-eval "$script"
+script=$(sed "s#/usr/bin/sudo /usr/bin/tmutil#$TEST_BIN/fake_tmutil#g" <&4)
+/bin/sh -c "$script"
 STUB
-    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$TEST_STATE/su_exec"\n' > "$BIN/fake_tmutil"
+    cat > "$BIN/fake_tmutil" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$TEST_STATE/su_exec"
+STUB
     chmod +x "$BIN/su" "$BIN/fake_tmutil"
     export TEST_BIN="$BIN"
     ME="$(id -un)"
+    ADMIN="root"  # a valid account other than the one sudoers refuses
 
     # Auto route: sudoers refuses, the account named by the user authorizes both
     # changes in ONE su call; the window is never used and sudo is tried once.
-    reset included; : > "$STATE/sudo_calls"; : > "$STATE/su_calls"; : > "$STATE/su_cmds"; : > "$STATE/su_exec"
-    TM_EXCLUSIONS_ADMIN_USER="$ME" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    reset included; : > "$STATE/sudo_calls"; : > "$STATE/su_calls"; : > "$STATE/su_cmds"; : > "$STATE/su_exec"; : > "$STATE/su_flags"
+    TM_EXCLUSIONS_ADMIN_USER="$ADMIN" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
     assert_eq 1 "$(grep -c . "$STATE/sudo_calls")" "sudoers refusal: sudo tried once, not once per path"
     assert_eq 0 "$(osa_count)" "sudoers refusal: no macOS window"
     assert_eq 1 "$(grep -c . "$STATE/su_calls")" "sudoers refusal: one su call for every queued change"
-    assert_eq "$ME" "$(head -n1 "$STATE/su_calls")" "sudoers refusal: su targets the chosen account"
-    assert_eq 2 "$(grep -o 'addexclusion -p' "$STATE/su_cmds" | wc -l | tr -d ' ')" "sudoers refusal: both paths in the su command"
-    assert_true "sudoers refusal: path with ; and quotes is single-quoted" \
-        grep -Fq "'$P2'" "$STATE/su_cmds"
+    assert_eq "$ADMIN" "$(head -n1 "$STATE/su_calls")" "sudoers refusal: su targets the chosen account"
+    assert_eq "-l" "$(head -n1 "$STATE/su_flags")" "sudoers refusal: su starts a clean login environment (-l)"
+    assert_true "sudoers refusal: the su command line carries no path" \
+        not grep -Fq "$SYS" "$STATE/su_cmds"
+    assert_eq 2 "$(wc -l < "$STATE/su_exec" | tr -d ' ')" "sudoers refusal: both changes ran in the account's shell"
     assert_true "sudoers refusal: the account's shell receives the apostrophe path verbatim" \
         grep -Fxq "addexclusion -p $P1" "$STATE/su_exec"
     assert_true "sudoers refusal: the account's shell receives the quoted path verbatim" \
@@ -339,9 +348,15 @@ STUB
 
     # su refused (wrong password): the queued changes are Blocked, not errors.
     reset included; : > "$STATE/su_calls"; : > "$STATE/su_cmds"
-    TEST_SU_MODE=deny TM_EXCLUSIONS_ADMIN_USER="$ME" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    TEST_SU_MODE=deny TM_EXCLUSIONS_ADMIN_USER="$ADMIN" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
     assert_eq 2 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "su refused: both changes are Blocked"
     assert_true "su refused: no ERROR line" not grep -q '^ERROR' "$TM_EXCLUSIONS_REPORT"
+
+    # The account sudoers just refused is not accepted again (no default either).
+    reset included; : > "$STATE/su_calls"; : > "$STATE/su_cmds"
+    TM_EXCLUSIONS_ADMIN_USER="$ME" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    assert_eq 0 "$(grep -c . "$STATE/su_calls")" "refused identity: su never invoked"
+    assert_eq 2 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "refused identity: both changes are Blocked"
 
     # An invalid account name never reaches su.
     reset included; : > "$STATE/su_calls"; : > "$STATE/su_cmds"

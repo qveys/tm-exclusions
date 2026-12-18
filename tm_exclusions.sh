@@ -2023,32 +2023,56 @@ shell_quote() {
 }
 
 # Administrator account for the admin-user route, chosen by whoever runs the
-# script: TM_EXCLUSIONS_ADMIN_USER, else asked on the terminal (default: the
-# current user). Sets ADMIN_USER; returns 1 when no valid account results.
+# script: TM_EXCLUSIONS_ADMIN_USER, else asked on the terminal (no default: the
+# account sudoers just refused is not a useful one). Needs a terminal either way
+# (su and sudo read the passwords there). Sets ADMIN_USER; returns 1 when there
+# is no terminal, no valid account, or the account is the one sudoers refused.
 admin_user_resolve() {
-    local def answer="${TM_EXCLUSIONS_ADMIN_USER:-}"
-    def="${USER:-$(id -un 2>/dev/null)}"
+    local answer="${TM_EXCLUSIONS_ADMIN_USER:-}"
+    { : >/dev/tty; } 2>/dev/null || return 1
     if [[ -z "$answer" ]]; then
-        printf '%s [%s] ' "$MSG_ADMIN_USER_PROMPT" "$def" >/dev/tty 2>/dev/null || return 1
+        printf '%s ' "$MSG_ADMIN_USER_PROMPT" >/dev/tty 2>/dev/null || return 1
         IFS= read -r answer </dev/tty 2>/dev/null || return 1
-        answer="${answer:-$def}"
     fi
     # A plain account name only: it is passed to su(1) as an argument.
     [[ "$answer" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || return 1
-    id -u "$answer" >/dev/null 2>&1 || return 1
+    local uid
+    uid="$(id -u "$answer" 2>/dev/null)" || return 1
+    # Sudoers already refused this identity: the same refusal would repeat.
+    if [[ "${SUDO_POLICY_DENIED}" -eq 1 && "$uid" = "$EUID" ]]; then return 1; fi
     ADMIN_USER="$answer"
 }
 
-# Shell text run as the chosen administrator: one `sudo tmutil` per queued
-# change, each followed by `@@rc:<token>:<index>:<status>` on its own line.
-# Paths are single-quoted here, never left to the shell's own parsing.
+# Script run by /bin/sh as the chosen administrator: one `sudo tmutil` per queued
+# change, each followed by `@@rc:<token>:<index>:<status>` on its own line. The
+# results go to descriptor 3 so that the password prompts stay on the terminal.
+# Paths are single-quoted here and travel on descriptor 4, never in the su(1)
+# command line (the account's login shell does not parse them).
 admin_user_script() {
-    local tok="$1" i verb cmds=""
+    local tok="$1" i verb cmds="exec >&3; "
     for ((i = 0; i < ADMIN_Q_COUNT; i++)); do
         if [[ "${ADMIN_Q_OP[i]}" = add ]]; then verb=addexclusion; else verb=removeexclusion; fi
         cmds="$cmds/usr/bin/sudo /usr/bin/tmutil $verb -p $(shell_quote "${ADMIN_Q_TARGET[i]}") 2>&1; rc=\$?; echo; echo @@rc:$tok:$i:\$rc; "
     done
     printf '%s' "$cmds"
+}
+
+# Run the queued changes as ADMIN_USER and print their results. `su -l` starts
+# from a clean environment (nothing of the caller's, such as ZDOTDIR, reaches the
+# account's shell). The command line is fixed: the script is read from
+# descriptor 4 by /bin/sh, results come back on descriptor 3, and su(1)'s own
+# output (the password prompt) stays on the terminal.
+admin_user_run() {
+    local tok="$1" scriptf="" resultf="" rc=0
+    make_tmp_file scriptf "admin-user-script" || return 1
+    make_tmp_file resultf "admin-user-results" || return 1
+    admin_user_script "$tok" > "$scriptf" || return 1
+    # shellcheck disable=SC2016  # the command is meant to expand in the target shell
+    su -l "$ADMIN_USER" -c '/bin/sh -c '\''eval "$(/bin/cat <&4)"'\' \
+        3>"$resultf" 4<"$scriptf" </dev/tty >/dev/tty 2>/dev/tty || rc=$?
+    cat "$resultf"
+    rm -f -- "$scriptf" "$resultf" 2>/dev/null || true
+    return "$rc"
 }
 
 # Queue one privileged change for the single authorization window (op: add or
@@ -3260,7 +3284,7 @@ admin_dialog_flush() {
         # wrong password or no valid account blocks every queued change.
         if admin_user_resolve; then
             trace_event TMUTIL "su $ADMIN_USER admin ($n change(s))"
-            out="$(su "$ADMIN_USER" -c "/bin/sh -c $(shell_quote "$(admin_user_script "$tok")")" 2>/dev/null)" || rc=$?
+            out="$(admin_user_run "$tok")" || rc=$?
         else
             rc=1
         fi
@@ -3303,7 +3327,7 @@ admin_dialog_flush() {
 $out
 RESULTS
     fi
-    local path size_col status add_stderr
+    local path size_col status add_stderr policy_seen=0
     for ((i = 0; i < n; i++)); do
         path="${ADMIN_Q_PATH[i]}"
         size_col="${ADMIN_Q_SIZE[i]}"
@@ -3339,6 +3363,16 @@ RESULTS
                 add_stderr="${add_stderr% }"
                 cap_text "$add_stderr" 200
                 add_stderr="$CAP_TEXT"
+                # The chosen account is refused by sudoers too: one error with
+                # sudo's message, the rest of the batch is blocked, not repeated.
+                if sudo_refused_by_policy "$add_stderr"; then
+                    if [[ "$policy_seen" -eq 1 ]]; then
+                        record_blocked "$MSG_ADMIN_DIALOG_DENIED $path"
+                        trace_event BLOCKED "$path ($MSG_ADMIN_DIALOG_DENIED)"
+                        continue
+                    fi
+                    policy_seen=1
+                fi
                 record_error "$MSG_ADD_FAILED $path${add_stderr:+ ($add_stderr)}"
                 trace_event ERROR "$MSG_ADD_FAILED $path"
             fi
