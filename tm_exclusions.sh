@@ -4289,16 +4289,33 @@ archive_previous_report() {
                *) stamp="$(date '+%Y%m%d')" ;;
            esac ;;
     esac
-    archive="${dir}/report_${stamp}.txt"
-    while [[ -e "${archive}" ]]; do
-        n=$((n + 1))
-        archive="${dir}/report_${stamp}_${n}.txt"
-    done
     # Owner-only before the rename (#149): an older 0644 report must not stay
     # world-readable in an archive that is never pruned. chmod keeps the mtime.
     chmod 600 "${dest}" 2>/dev/null || return 1
-    mv -- "${dest}" "${archive}" 2>/dev/null || return 1
-    printf '%s' "${archive}"
+    # Claim the archive name atomically: `ln` never replaces an existing name
+    # (a regular file, or a dangling symbolic link that -e would miss), so two
+    # concurrent runs cannot pick the same archive. The previous report then
+    # lives under both names until the original is unlinked. A filesystem
+    # without hard links falls back to `mv -n` (no clobber).
+    while [[ "${n}" -le 1000 ]]; do
+        archive="${dir}/report_${stamp}.txt"
+        [[ "${n}" -eq 1 ]] || archive="${dir}/report_${stamp}_${n}.txt"
+        n=$((n + 1))
+        [[ -e "${archive}" || -L "${archive}" ]] && continue
+        if ln -- "${dest}" "${archive}" 2>/dev/null; then
+            rm -f -- "${dest}" 2>/dev/null || { rm -f -- "${archive}"; return 1; }
+            printf '%s' "${archive}"
+            return 0
+        fi
+        # Lost a race for this name: try the next one.
+        [[ -e "${archive}" || -L "${archive}" ]] && continue
+        if mv -n -- "${dest}" "${archive}" 2>/dev/null && [[ ! -e "${dest}" ]]; then
+            printf '%s' "${archive}"
+            return 0
+        fi
+        return 1
+    done
+    return 1
 }
 
 desktop_report_enabled() {

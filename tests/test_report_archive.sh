@@ -125,6 +125,35 @@ assert_true "saved report no longer holds the old content" not grep -q "RO DIR O
 assert_true "saved report counts the archive error" grep -Eq '^Errors:[[:space:]]*[1-9]' "$TEST_DIR/rodir/mine.txt"
 
 echo ""
+echo "--- A dangling symlink holding the archive name is never replaced ---"
+mkdir -p "$TEST_DIR/dangling"
+printf 'DANGLING OLD\n' > "$TEST_DIR/dangling/mine.txt"
+age_file "$TEST_DIR/dangling/mine.txt" 202601020800
+ln -s "$TEST_DIR/dangling/missing-target" "$TEST_DIR/dangling/report_20260102.txt"
+TM_EXCLUSIONS_REPORT="$TEST_DIR/dangling/mine.txt" run_cli 0 "$TEST_DIR/out-dangling" --report-only
+assert_true "the dangling symlink is left in place" test -L "$TEST_DIR/dangling/report_20260102.txt"
+assert_true "the dangling symlink target was not created" not test -e "$TEST_DIR/dangling/missing-target"
+assert_file_contains "$TEST_DIR/dangling/report_20260102_2.txt" "DANGLING OLD" \
+    "the archive goes to the next free name"
+
+echo ""
+echo "--- Concurrent archivers never share one archive name ---"
+mkdir -p "$TEST_DIR/race"
+for i in 1 2 3 4 5 6; do
+    printf 'RACE %s\n' "$i" > "$TEST_DIR/race/r$i.txt"
+    age_file "$TEST_DIR/race/r$i.txt" 202601020800
+done
+for i in 1 2 3 4 5 6; do
+    TM_EXCLUSIONS_REPORT="$TEST_DIR/race/r$i.txt" bash "$TM_EXCLUSIONS" --report-only > "$TEST_DIR/out-race$i" 2>&1 &
+done
+wait
+raced=0
+for i in 1 2 3 4 5 6; do
+    if grep -qh "^RACE $i\$" "$TEST_DIR"/race/report_20260102*.txt 2>/dev/null; then raced=$((raced + 1)); fi
+done
+assert_eq "6" "$raced" "all six concurrent previous reports survive in distinct archives"
+
+echo ""
 echo "--- French locale announces the archive ---"
 printf 'FR OLD\n' > "$LAST"
 age_file "$LAST" 202601030800
