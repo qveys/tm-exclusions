@@ -73,8 +73,8 @@ ln "$T2/pinned-bash" "$T2/hard-shim/bash"
 hard_rc=0
 env TEST_SHIM_DIR="$T2/hard-shim" TEST_BASH="$T2/pinned-bash" "$TEST_BASH" "$SHIM" >/dev/null 2>&1 || hard_rc=$?
 if [[ "$hard_rc" -eq 0 ]]; then
-    assert_true "a hard link at the shim path is replaced by a symbolic link" \
-        test -L "$T2/hard-shim/bash"
+    assert_true "a hard link at the shim path is replaced by a symbolic link to the pinned interpreter" \
+        test -L "$T2/hard-shim/bash" -a "$T2/hard-shim/bash" -ef "$T2/pinned-bash"
 else
     assert_eq "1" "$hard_rc" "a hard link at the shim path is refused"
 fi
