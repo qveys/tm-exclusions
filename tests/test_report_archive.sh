@@ -195,6 +195,8 @@ assert_file_contains "$TEST_DIR/publish/chmod_fail_report.txt" "PUBLISHED BY ANO
     "the report published meanwhile is kept"
 assert_file_contains "$TEST_DIR/publish/report_20260106.txt" "PUBLISH OLD" \
     "the previous report stays safe in its archive"
+assert_output_contains "report_20260106.txt" "the kept archive is announced when the destination holds other content" \
+    cat "$TEST_DIR/out-publish"
 
 echo ""
 echo "--- A dangling symlink holding the archive name is never replaced ---"
