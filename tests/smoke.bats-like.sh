@@ -1491,9 +1491,9 @@ for audit_mode in --dry-run --report-only; do
     assert_true "$audit_mode --no-size preserves exclusion decisions" \
         cmp -s "${SZ_HOME}/audit-default.decisions" "${SZ_HOME}/audit-flag.decisions"
     for output in stdout report; do
-        # Report timestamps and output filenames can legitimately differ between runs.
+        # Report timestamps, output filenames and archive names can legitimately differ between runs.
         for sizing in env flag; do
-            sed -e '/^Date: /d' -e '/Report saved to:/d' "${SZ_HOME}/audit-${sizing}.${output}" \
+            sed -e '/^Date: /d' -e '/Report saved to:/d' -e '/Previous report archived to:/d' "${SZ_HOME}/audit-${sizing}.${output}" \
                 > "${SZ_HOME}/audit-${sizing}.normalized"
         done
         assert_true "$audit_mode --no-size matches the environment opt-out in $output" \
