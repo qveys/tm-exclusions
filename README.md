@@ -626,6 +626,8 @@ setting|desktop_report|true
 
 The `inventory` setting has its own order (highest first): `TM_EXCLUSIONS_SKIP_INVENTORY=1` (always skips it), then `--inventory` (always enables it, even over `setting|inventory|false`), then `setting|inventory` in config (last file wins), then the built-in default (off).
 
+**Report history.** When the saved report file already exists, the previous one is renamed to `report_YYYYMMDD.txt` (the date it was written) in the same directory before the new report is created, e.g. `~/.config/tm_exclusions/report_20261217.txt`. A second archive for the same day gets a `_2`, `_3`… suffix, so no archive is overwritten. The Desktop copy is simply replaced, and a report path that is a symbolic link is written through without archiving. Archives are set to owner-only (`0600`). Archives are never pruned automatically.
+
 The report lists installed apps, `PATH` directories and project paths, so the saved file and the Desktop copy are readable by their owner only (mode `0600`). An existing file you own is set to `0600` on the next write, even when it is read-only (`0444`).
 
 `--add` accepts `path`, `pattern`, `pattern-if`, `prune`, and `keep`. Add `setting` lines with `--edit` or by editing `custom.conf`.
