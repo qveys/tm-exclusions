@@ -96,6 +96,8 @@ SUDO_KEEPALIVE_PID=""
 INTERACTIVE_TTY=0
 # 1 after a sudo prompt failed: later paths are blocked without a new prompt.
 SUDO_PROMPT_FAILED=0
+# 1 after the Full Disk Access hint was shown: it prints once per run.
+FDA_HINT_SHOWN=0
 # How privileged tmutil calls are authorized: sudo | admin-dialog | none.
 # Resolved once in main by priv_route.
 PRIV_ROUTE=sudo
@@ -612,6 +614,8 @@ trace_event() {
             REMOVE) color=$'\033[38;5;166m' ;;
             MATCH) color=$'\033[38;5;98m' ;;
             BLOCKED) color=$'\033[38;5;136m' ;;
+            HINT) color=$'\033[38;5;29m' ;;
+            QUEUED) color=$'\033[38;5;100m' ;;
             ERROR) color=$'\033[1;38;5;160m' ;;
             SCAN) color=$'\033[1;38;5;163m' ;;
             STAGE) color=$'\033[38;5;168m' ;;
@@ -2382,6 +2386,37 @@ tm_link_target() {
     printf '%s\n' "$target"
 }
 
+# Retain a printable per-path diagnostic and emit the privacy hint once per run.
+record_tm_mutation_failure() {
+    local rc="$1" path="$2" message="$3" raw="$4" clean fda=0 suffix
+    clean="$(printf '%s' "$raw" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
+    clean="${clean# }"
+    clean="${clean% }"
+    case "$(printf '%s' "$clean" | LC_ALL=C tr '[:upper:]' '[:lower:]')" in
+        *"full disk access"*) fda=1 ;;
+    esac
+    cap_text "$clean" 200
+    suffix="${CAP_TEXT:+ ($CAP_TEXT)}"
+
+    if [[ "$rc" -eq 3 ]]; then
+        # A plain mutation can fail before the fixed-path fallback needs sudo.
+        [[ "$fda" -eq 1 ]] || suffix=""
+        record_blocked "$MSG_SKIP_PRIVILEGED $path$suffix"
+        trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)$suffix"
+    else
+        record_error "$message $path$suffix"
+        trace_event ERROR "$message $path$suffix"
+    fi
+
+    if [[ "$fda" -eq 1 && "$FDA_HINT_SHOWN" -eq 0 ]]; then
+        FDA_HINT_SHOWN=1
+        local RULE_CONTEXT="" RULE_CATEGORY=""
+        log_error "$MSG_FDA_HINT"
+        add_report_line "HINT  $MSG_FDA_HINT"
+        trace_event HINT "$MSG_FDA_HINT"
+    fi
+}
+
 # Returns 0 when the exclusion is added, 1 on failure, 3 when the addition
 # needs sudo and sudo cannot run without blocking, 4 when it was queued for the
 # admin authorization window (see admin_dialog_flush). Each tmutil call leaves its
@@ -2441,21 +2476,24 @@ tm_verify_fixed_removal() {
 
 # Returns 0 when the exclusion is removed, 1 on failure, 3 when sudo is
 # unavailable, 4 when it was queued for the admin authorization window.
+# Like tm_add_exclusion, each tmutil call leaves its stderr in process_path's
+# remove_stderr (stdout and status are preserved).
 tm_remove_exclusion() {
     local path="$1" target rc=0 plain=0 target_status=1
+    remove_stderr=""
     if [[ "${HAS_TMUTIL}" -ne 1 ]]; then
         trace_event TMUTIL "removeexclusion $path (simulated)"
         return 0
     fi
     if path_under_home "$path"; then
         trace_event TMUTIL "removeexclusion $path"
-        tmutil removeexclusion "$path" 2>/dev/null
+        { remove_stderr="$(tmutil removeexclusion "$path" 2>&1 >&3)"; } 3>&1
         return $?
     fi
     if ! path_needs_privilege "$path"; then
         plain=1
         trace_event TMUTIL "removeexclusion $path"
-        tmutil removeexclusion "$path" 2>/dev/null || rc=$?
+        { remove_stderr="$(tmutil removeexclusion "$path" 2>&1 >&3)"; } 3>&1 || rc=$?
     fi
 
     # Check the target before using the lexical parent to infer inheritance.
@@ -2487,7 +2525,7 @@ tm_remove_exclusion() {
     sudo_usable || return 3
     sudo_refresh || return 3
     trace_event TMUTIL "sudo removeexclusion -p $path"
-    sudo tmutil removeexclusion -p "$path" 2>/dev/null || return 1
+    { remove_stderr="$(sudo tmutil removeexclusion -p "$path" 2>&1 >&3)"; } 3>&1 || return 1
     tm_verify_fixed_removal "$path"
 }
 
@@ -3213,7 +3251,7 @@ admin_dialog_flush() {
 $out
 RESULTS
     fi
-    local path size_col status add_stderr
+    local path size_col status
     for ((i = 0; i < n; i++)); do
         path="${ADMIN_Q_PATH[i]}"
         size_col="${ADMIN_Q_SIZE[i]}"
@@ -3244,13 +3282,7 @@ RESULTS
                 trace_event ADD "$path"
             else
                 excl_track_path "$path" B
-                add_stderr="$(printf '%s' "${msgs[i]:-}" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
-                add_stderr="${add_stderr# }"
-                add_stderr="${add_stderr% }"
-                cap_text "$add_stderr" 200
-                add_stderr="$CAP_TEXT"
-                record_error "$MSG_ADD_FAILED $path${add_stderr:+ ($add_stderr)}"
-                trace_event ERROR "$MSG_ADD_FAILED $path"
+                record_tm_mutation_failure 1 "$path" "$MSG_ADD_FAILED" "${msgs[i]:-}"
             fi
         elif [[ "$status" = 0 ]] && tm_verify_fixed_removal "${ADMIN_Q_TARGET[i]}"; then
             TOTAL_REMOVED=$((TOTAL_REMOVED + 1))
@@ -3258,8 +3290,7 @@ RESULTS
             add_report_line "REMOVE $path"
             trace_event REMOVE "$path"
         else
-            record_error "$MSG_REMOVE_FAILED $path"
-            trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
+            record_tm_mutation_failure 1 "$path" "$MSG_REMOVE_FAILED" "${msgs[i]:-}"
         fi
     done
     ADMIN_Q_COUNT=0
@@ -3270,7 +3301,7 @@ RESULTS
 
 # One decision path for static rules, dynamic matches and discovered paths.
 process_path() {
-    local path="$1" status size_col="" tm_rc=0 add_stderr="" sudo_suffix=""
+    local path="$1" status size_col="" tm_rc=0 add_stderr="" remove_stderr="" sudo_suffix=""
     TOTAL_CHECKED=$((TOTAL_CHECKED + 1))
     if keep_blocks "$path"; then
         TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
@@ -3339,13 +3370,8 @@ process_path() {
             elif [[ "$tm_rc" -eq 4 ]]; then
                 admin_queue_complete "$path" "$size_col"
                 trace_event QUEUED "remove $path"
-            elif [[ "$tm_rc" -eq 3 ]]; then
-                # A leftover fixed-path exclusion on a user-writable path.
-                record_blocked "$MSG_SKIP_PRIVILEGED $path"
-                trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
             else
-                record_error "$MSG_REMOVE_FAILED $path"
-                trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
+                record_tm_mutation_failure "$tm_rc" "$path" "$MSG_REMOVE_FAILED" "$remove_stderr"
             fi
         fi
     elif [[ "$status" -eq 0 ]]; then
@@ -3385,25 +3411,9 @@ process_path() {
             # Counted and reported by admin_dialog_flush after the window.
             admin_queue_complete "$path" "$size_col"
             trace_event QUEUED "add $path"
-        elif [[ "$tm_rc" -eq 3 ]]; then
-            # The attribute could not be set on a user-writable path and the
-            # fixed-path fallback needs sudo.
-            excl_track_path "$path" B
-            record_blocked "$MSG_SKIP_PRIVILEGED $path"
-            trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
         else
             excl_track_path "$path" B
-            # One printable line: control bytes (CR, LF, ESC, tab...) become a
-            # space, runs collapse, and a long diagnostic is cut. High bytes
-            # stay, so UTF-8 text survives.
-            add_stderr="$(printf '%s' "$add_stderr" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
-            add_stderr="${add_stderr# }"
-            add_stderr="${add_stderr% }"
-            cap_text "$add_stderr" 200
-            add_stderr="$CAP_TEXT"
-            local failure="$MSG_ADD_FAILED $path${add_stderr:+ ($add_stderr)}"
-            record_error "$failure"
-            trace_event ERROR "$failure"
+            record_tm_mutation_failure "$tm_rc" "$path" "$MSG_ADD_FAILED" "$add_stderr"
         fi
     fi
 }

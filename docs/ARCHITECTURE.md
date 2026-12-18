@@ -194,8 +194,14 @@ With `admin-dialog`, `sudo_usable()` is true (no check before the window), no ke
 
 A background **sudo credential refresh** loop may start when a privileged path (outside `$HOME` and not user-writable) is processed, mirroring long interactive runs.
 
-`tm_add_exclusion` captures stderr from both direct and sudo calls. On failure,
-`process_path` puts that text on one line in the report, stderr log and trace.
+`tm_add_exclusion` captures stderr from both direct and sudo calls, and
+`tm_remove_exclusion` does the same on every removal route (home, plain and
+fixed-path). On failure, `process_path` puts that text on one line in the
+report, stderr log and trace. When either diagnostic explicitly names Full
+Disk Access, one localized hint (`MSG_FDA_HINT`) is logged and reported once
+per run, outside the rule summary. If sudo credentials are unavailable
+after an explicit denial from a plain mutation, the blocked path retains
+that diagnostic.
 
 ### Cleanup and Signal Traps
 
