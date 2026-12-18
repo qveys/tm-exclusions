@@ -405,8 +405,11 @@ setting|desktop_report|true
 | `pattern` | 🔍 Directory name matched by `find -name` during scan |
 | `pattern-if` | Directory name matched during scan when its parent contains a matching regular file |
 | `prune` | ✂️ Directory ignored by the scan, with or without a trailing `/` (no TM exclusion applied) |
+| `prune-pattern` | ✂️ Scan-only prune by directory name: a single basename glob (for example `ArchivedWork*`). The developer-pattern scan and `--trace` skip every matching directory below `$HOME`. Explicit `path` rules still apply. No active rules ship by default |
 | `keep` | Protect a literal path and its descendants; blocks exclusions of ancestors too |
 | `setting` | ⚙️ Preference (`report_path`, `desktop_report`, `scan_images`, `inventory`); not a Time Machine rule |
+
+> An opt-in `prune` or `prune-pattern` hides what it covers from discovery in every mode, including `--uninstall`: a dynamic exclusion applied there earlier is not found for removal while the rule is configured. Remove the rule before uninstalling to retire those exclusions.
 
 ### Category sections
 
@@ -533,7 +536,7 @@ setting|report_path|~/Documents/tm-exclusions-last.txt
 setting|desktop_report|true
 ```
 
-`report_path` is a **file** path (`~/` and `$HOME` expand like other config targets). `desktop_report` and `inventory` accept `true`/`1`/`yes` or `false`/`0`/`no` (`setting|inventory|true` is the persistent form of `--inventory`; the inventory is off by default). Later config files override earlier `setting` lines (last wins); rule types (`path`/`pattern`/`pattern-if`/`prune`/`keep`) still append; `keep` always wins.
+`report_path` is a **file** path (`~/` and `$HOME` expand like other config targets). `desktop_report` and `inventory` accept `true`/`1`/`yes` or `false`/`0`/`no` (`setting|inventory|true` is the persistent form of `--inventory`; the inventory is off by default). Later config files override earlier `setting` lines (last wins); rule types (`path`/`pattern`/`pattern-if`/`prune`/`prune-pattern`/`keep`) still append; `keep` always wins.
 
 **Precedence** (highest first):
 
@@ -549,7 +552,8 @@ The `inventory` setting has its own order (highest first): `TM_EXCLUSIONS_SKIP_I
 The report lists installed apps, `PATH` directories and project paths, so the saved file and the Desktop copy are readable by their owner only (mode `0600`). An existing file you own is set to `0600` on the next write, even when it is read-only (`0444`).
 
 `--add` accepts `path`, `pattern`, `pattern-if`, `prune`, and `keep`. Add `setting` lines with `--edit` or by editing `custom.conf`.
-A target must be non-empty, and a `pattern` target must be a directory name glob without `/`.
+A target must be non-empty, and a `pattern` or `prune-pattern` target must be a directory name glob without `/`.
+For `prune-pattern`, `.` and `..` are invalid targets. The glob treats `~` and `$HOME` as literal text.
 Pass `--lang fr` or `--lang=fr` before or after the three `--add` operands.
 
 ### Add custom exclusions
@@ -566,6 +570,9 @@ tm-exclusions --add pattern-if 'meson.build/meson-out-*' "Local Meson build outp
 
 # ✂️ Ignore a directory during scan
 tm-exclusions --add prune ~/VMs "Skip dynamic matches"
+
+# ✂️ Ignore every directory with this name during scan (never excluded)
+tm-exclusions --add prune-pattern 'ArchivedWork*' "Skip archived project trees"
 ```
 
 In `custom.conf`, add `pattern-if|marker-glob/directory-glob|reason`. The two

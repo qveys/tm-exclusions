@@ -71,7 +71,7 @@ This file provides guidance to AI agentic LLM CLI tools when working with code i
 - Processing model:
   - Static rules (`path`) are handled directly.
   - Dynamic rules (`pattern`) are discovered with one consolidated `find "$HOME" -maxdepth 6 -type d \( -name <p1> -o -name <p2> … \)`.
-  - Prune rules (`prune`) do not create Time Machine exclusions. They are never excluded and nothing below them is scanned: the `find` expression stops at each existing prune zone (`-path <zone> -print -prune`, all modes), and the same prefix filter still runs on matches afterward. Static `path` rules and unguarded pattern matches prune the traversal too (outside `--uninstall`); see "Scan pruning layers" in `docs/ARCHITECTURE.md`. `TM_EXCLUSIONS_NO_SCAN_PRUNE=1` restores the full traversal.
+  - Scan-only prune rules target paths (`prune`) or directory basename globs (`prune-pattern`). The `find` expression stops at reached prune roots in all modes, and post-scan filters enforce the same rules. Static `path` rules and unguarded pattern matches prune the traversal too (outside `--uninstall`); see "Scan pruning layers" in `docs/ARCHITECTURE.md`. `TM_EXCLUSIONS_NO_SCAN_PRUNE=1` restores the full traversal.
 - `tmutil` integration:
   - All Time Machine operations are wrapped via `tm_is_excluded`, `tm_add_exclusion`, `tm_remove_exclusion`.
   - On non-macOS or when `tmutil` is unavailable, wrappers simulate behavior so tests can run without mutating Time Machine state.
@@ -83,9 +83,9 @@ This file provides guidance to AI agentic LLM CLI tools when working with code i
 
 - Bash compatibility target is Bash 3.2+ (stock macOS). Avoid Bash 4+ features.
 - Keep quoting strict and portable shell style consistent with current script.
-- Config file format is `type|target|reason`; supported types are `path`, `pattern`, `pattern-if`, `prune`, `keep`, and `setting`.
+- Config file format is `type|target|reason`; supported types are `path`, `pattern`, `pattern-if`, `prune`, `prune-pattern`, `keep`, and `setting`.
   - `pattern-if` targets use `marker-glob/directory-glob`; a matching regular file must sit beside the candidate directory.
-  - `path` / `pattern` / `prune` create exclusions and filters; `keep` protects a path from ever being excluded (including by a parent rule), and `setting` configures tool behavior.
+  - `path`, `pattern` and `pattern-if` define exclusions. `prune` and `prune-pattern` filter the scan. `keep` protects a path from exclusions (including by a parent rule), and `setting` configures tool behavior.
   - Raw `keep` targets must be `/...`, `~`, `~/...`, `$HOME`, or `$HOME/...` before expansion; see `parse_config_file` in `tm_exclusions.sh`.
   - Keep `config/default.conf`'s format header, the README, and this list in sync when a new type is added.
 - Conventional Commits with leading emoji are enforced by local hooks in `.githooks/`.

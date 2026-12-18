@@ -61,9 +61,9 @@ After all three config files are parsed, `derive_bak_old_prunes()` runs a one-ti
 
 Strings for **en** / **fr** live in `locales/{en,fr}.sh`; see **`docs/I18N.md`**.
 
-Later **rule** entries (`path` / `pattern` / `pattern-if` / `prune` / `keep`) are appended; there is no override or deduplication. **`setting`** lines are last-wins (a later file or later line replaces the earlier value for that key). Both files use the same `type|target|reason` format.
+Later **rule** entries (`path` / `pattern` / `pattern-if` / `prune` / `prune-pattern` / `keep`) are appended; there is no override or deduplication. **`setting`** lines are last-wins (a later file or later line replaces the earlier value for that key). Both files use the same `type|target|reason` format.
 
-Targets may use leading `~` (expanded to `$HOME`) or the literal substring `$HOME` (expanded at parse time). For `setting|report_path|<file>`, those expansions apply to the **value** (third field). `path` targets may also contain glob metacharacters (`*`, `?`, `[`); they are expanded with `compgen -G` at load time. Unmatched globs are dropped so a literal `*` is never passed to `tmutil`. This is how versioned folders such as `$HOME/Library/Application Support/JetBrains/IntelliJIdea2026.3/plugins` are covered without listing every IDE release.
+Targets may use leading `~` (expanded to `$HOME`) or the literal substring `$HOME` (expanded at parse time). Both tokens remain literal in `pattern-if` and `prune-pattern` globs. For `setting|report_path|<file>`, those expansions apply to the **value** (third field). `path` targets may also contain glob metacharacters (`*`, `?`, `[`); they are expanded with `compgen -G` at load time. Unmatched globs are dropped so a literal `*` is never passed to `tmutil`. This is how versioned folders such as `$HOME/Library/Application Support/JetBrains/IntelliJIdea2026.3/plugins` are covered without listing every IDE release.
 
 ## Config Entry Types
 
@@ -73,6 +73,7 @@ Targets may use leading `~` (expanded to `$HOME`) or the literal substring `$HOM
 | `pattern` | Dynamic scan: a single `find $HOME -maxdepth 6 -type d \( -name <p1> -o -name <p2> … \)` over all patterns, then exclude matches |
 | `prune` | Scan skip: paths under this prefix are ignored during dynamic pattern scanning (not excluded from backup) |
 | `pattern-if` | Conditional scan match using `marker-glob/directory-glob` |
+| `prune-pattern` | Scan-only prune using a directory basename glob |
 | `keep` | Protect a literal path and descendants across all modes; also block ancestor exclusions. Existing exclusions are reported, not automatically removed — except retired catalog exclusions (`migrate_retired_exclusions()`): the migration drops those before keeps are checked, so a `keep` below a retired path gets its parent exclusion removed, unless an active static `path` rule still asks for that path. |
 | `setting` | Preference, not a Time Machine rule. Keys: `report_path` (saved report **file** path) and boolean `desktop_report` / `scan_images` / `inventory` (`true`/`1`/`yes` or `false`/`0`/`no`). Unknown keys and invalid `desktop_report` / `inventory` values warn on stderr and are ignored. |
 
@@ -111,13 +112,14 @@ The scan used to filter after discovery: `find` walked every directory under `$H
 
 | Layer | Expression | Skips | Active |
 |-------|------------|-------|--------|
-| 1. Prune zones | `-path <zone> -print -prune` | everything under each existing `prune` zone (`~/Library`, `~/.bun`, the `.bak`/`.old` shadow copies, …) | all modes, including `--uninstall` |
+| 1. Prune zones | `-path <zone> -print -prune` | everything under each existing `prune` zone (`~/Library`, `~/.bun`, the `.bak`/`.old` shadow copies, …) and under each directory named by a `prune-pattern` glob | all modes, including `--uninstall` |
 | 2. Static exclusions | `-path <path> -prune` | everything under an existing `path` rule not blocked by a `keep` (the tree is excluded wholesale, so nested matches are redundant) | not in `--uninstall` |
 | 3. Unconditional matches | `-name <pattern> -print -prune` | everything below a directory matched by a pattern with no match guard (e.g. below `node_modules`: `.pnpm/*/node_modules`) | not in `--uninstall`, and only when no `keep` rule exists |
 
 Paths containing newlines are pruned before discovery output reaches the line-based classifier.
 
 - **Layer 1** prints each zone root once before pruning it; the scan reports one `PRUNE  <path> (scan skipped, not an exclusion)` entry per zone root (and the `Prune zones:` counter counts zones). Before #13 it reported one entry per nested match, which the traversal no longer visits. The zone is still never excluded from Time Machine.
+- **`prune-pattern`** (#235) is a scan-only prune by directory basename: a glob such as `ArchivedWork*`. The loader, `--add` and `scripts/check-conf.sh` reject empty targets, `/`, and the entries `.` and `..`. The loader preserves literal `~` and `$HOME` in these globs. It joins layer 1: `-type d ! -path <scan root> ( -name <glob> … ) -print -prune`, in all modes including `--uninstall`, and in the `--trace` walk, so each reached matching directory is listed once and its subtree is never walked. Each root yields one `PRUNE` entry whose provenance is the `prune-pattern` rule. The prune itself makes no Time Machine changes. With `TM_EXCLUSIONS_NO_SCAN_PRUNE=1` the traversal is full, and `is_pruned()` drops every match with a matching directory name in its path below `$HOME` (the same filter as the zones), so the candidates stay identical. Both traversals classify names using a `$HOME` prefix with its trailing separators removed. The names come from the `prune-pattern` rules only; the shipped defaults contain none. As with a literal `prune`, an opt-in rule can hide dynamic exclusions applied earlier from discovery, so `--uninstall` does not remove them while the rule is configured. Static `path` rules keep their own handling, and the scan keeps its symlink policy (`find` does not follow links).
 - **Layer 2** reuses the kept-file seed of the prefix-prune (#23): a static path seeded there already covers all of its descendants, so descending adds nothing. Static paths protected by (or protecting) a `keep` are not seeded and not pruned.
 - **Layer 3** applies to patterns without their own match guard. Every descendant of a skipped bundle match is also inside the bundle, so pruning below that match is safe. Patterns listed in `pattern_is_guarded()` may be dropped after discovery while leaving eligible descendants, so their subtrees keep being traversed. A test keeps that list in sync with `pattern_match_allowed()`. With any `keep` rule configured the layer is off: a `keep` decides per match whether a directory is excluded, so nothing can be assumed covered.
 - `--uninstall` bypasses the kept-prefix filter on purpose (every nested exclusion added by older versions must be removed individually), so only layer 1 applies there.
@@ -610,7 +612,7 @@ localized **Prune zones** category, independent of the source section or pattern
 
 ### Rule provenance and failures
 
-`CONF_RULES` preserves expanded path/prune targets or pattern/pattern-if/keep targets with config file,
+`CONF_RULES` preserves expanded path/prune targets or pattern/pattern-if/prune-pattern/keep targets with config file,
 line, original rule and reason. `set_rule_context()` selects the first matching rule's
 provenance before processing. Identical duplicate rules therefore use the first source.
 The report adds this context to action lines; discovered paths use a discovery label.
