@@ -4885,11 +4885,9 @@ ${MSG_REPORT_RULE_SUMMARY_EMPTY}"
         # failed run never leaves the destination empty. A destination that
         # holds content now (published by a concurrent run) is left alone; the
         # previous report then stays in its archive.
-        if [[ ! -s "${out_path}" ]]; then
-            mv -f -- "${archived_path}" "${out_path}" 2>/dev/null || true
-        else
-            # Partial or foreign content sits there: say where the previous
-            # report went instead of leaving it unannounced.
+        # When it is not put back (content there already, or the move fails),
+        # say where the previous report went instead of leaving it unannounced.
+        if [[ -s "${out_path}" ]] || ! mv -f -- "${archived_path}" "${out_path}" 2>/dev/null; then
             log_info "${MSG_REPORT_ARCHIVED} ${archived_path}"
         fi
     fi

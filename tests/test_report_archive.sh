@@ -175,6 +175,32 @@ assert_file_contains "$TEST_DIR/casename/REPORT_20260102.TXT" "Host:" \
     "the new report is written under the requested name"
 
 echo ""
+echo "--- A restore that fails announces where the previous report is ---"
+mkdir -p "$TEST_DIR/restorefail" "$TEST_DIR/mv-bin"
+printf 'RESTORE FAIL OLD\n' > "$TEST_DIR/restorefail/chmod_fail_report.txt"
+age_file "$TEST_DIR/restorefail/chmod_fail_report.txt" 202601070800
+REAL_MV="$(command -v mv)"
+cat > "$TEST_DIR/mv-bin/mv" <<STUB
+#!/bin/bash
+# Only the restore (mv -f archive dest) fails.
+case "\$1 \$2" in "-f --") exit 1 ;; esac
+exec "$REAL_MV" "\$@"
+STUB
+"$REAL_CHMOD" +x "$TEST_DIR/mv-bin/mv"
+cat > "$TEST_DIR/chmod-bin/chmod" <<STUB
+#!/bin/bash
+case "\$*" in *restorefail/chmod_fail_report.txt)
+    [ -s "$TEST_DIR/restorefail/chmod_fail_report.txt" ] && exec "$REAL_CHMOD" "\$@"; exit 1 ;; esac
+exec "$REAL_CHMOD" "\$@"
+STUB
+PATH="$TEST_DIR/mv-bin:$TEST_DIR/chmod-bin:$PATH" TM_EXCLUSIONS_REPORT="$TEST_DIR/restorefail/chmod_fail_report.txt" \
+    bash "$TM_EXCLUSIONS" --report-only > "$TEST_DIR/out-restorefail" 2>&1 || true
+assert_file_contains "$TEST_DIR/restorefail/report_20260107.txt" "RESTORE FAIL OLD" \
+    "the previous report stays in its archive when the restore fails"
+assert_output_contains "report_20260107.txt" "the archive path is announced when the restore fails" \
+    cat "$TEST_DIR/out-restorefail"
+
+echo ""
 echo "--- A restore never overwrites a report published meanwhile ---"
 mkdir -p "$TEST_DIR/publish"
 printf 'PUBLISH OLD\n' > "$TEST_DIR/publish/chmod_fail_report.txt"
