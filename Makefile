@@ -151,6 +151,8 @@ test: ## Run all test suites
 	@$(TEST_BASH) tests/test_path_inventory.sh
 	@echo "Running Brewfile export tests..."
 	@$(TEST_BASH) tests/test_export_brewfile.sh
+	@echo "Running report archive tests..."
+	@$(TEST_BASH) tests/test_report_archive.sh
 	@echo "Running pre-commit hook tests..."
 	@$(TEST_BASH) tests/test_pre_commit.sh
 	@echo "Running end-of-run banner tests..."
