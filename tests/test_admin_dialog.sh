@@ -321,7 +321,9 @@ STUB
     cat > "$BIN/fake_tmutil" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "$TEST_STATE/su_exec"
+[ "${TEST_FAKE_EXIT:-0}" != 0 ] && { echo "tmutil: failed on purpose" >&2; exit "$TEST_FAKE_EXIT"; }
 if [ "${TEST_FAKE_REFUSE:-0}" = 1 ]; then
+    [ "${TEST_FAKE_WARN:-0}" = 1 ] && printf 'warning: %0300d ' 0 >&2
     echo "Sorry, user admin is not allowed to execute '/usr/bin/tmutil $*' as root on host." >&2
     exit 1
 fi
@@ -382,7 +384,22 @@ STUB
     assert_true "chosen account refused: the error carries sudo's message" \
         grep -q "^ERROR .*not allowed to execute" "$TM_EXCLUSIONS_REPORT"
     assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "chosen account refused: the other change is Blocked"
-    assert_eq 0 "$(find /private/tmp -maxdepth 1 -name 'tm_exc_admin.*' 2>/dev/null | wc -l | tr -d ' ')" "no temporary batch file is left behind"
+    assert_eq 0 "$(find /private/tmp /tmp -maxdepth 1 -name 'tm_exc_admin.*' 2>/dev/null | wc -l | tr -d ' ')" "no temporary batch file is left behind"
+
+    # A real exit status 126 from tmutil is an ERROR, not a skipped (Blocked) change.
+    reset included; : > "$STATE/su_exec"
+    TEST_FAKE_EXIT=126 TM_EXCLUSIONS_ADMIN_USER="$ADMIN" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    assert_eq 2 "$(wc -l < "$STATE/su_exec" | tr -d ' ')" "exit 126: both changes were attempted"
+    assert_eq 2 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "exit 126: both are errors"
+    assert_true "exit 126: nothing is reported Blocked" not grep -q '^BLOCKED' "$TM_EXCLUSIONS_REPORT"
+
+    # A refused removal keeps sudo's message even behind a long warning.
+    reset excluded; : > "$STATE/su_exec"
+    TEST_FAKE_REFUSE=1 TEST_FAKE_WARN=1 TM_EXCLUSIONS_ADMIN_USER="$ADMIN" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --uninstall --quiet || true
+    assert_eq 1 "$(wc -l < "$STATE/su_exec" | tr -d ' ')" "refused removal: tmutil attempted once"
+    assert_true "refused removal: sudo's message survives a long leading warning" \
+        grep -q "^ERROR .*not allowed to execute" "$TM_EXCLUSIONS_REPORT"
+    assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "refused removal: the other change is Blocked"
 
     # The account sudoers just refused is not accepted again (no default either).
     reset included; : > "$STATE/su_calls"; : > "$STATE/su_cmds"

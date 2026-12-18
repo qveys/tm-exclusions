@@ -1986,6 +1986,17 @@ priv_route() {
     PRIV_ROUTE=admin-dialog
 }
 
+# Message to show for a refused privileged removal: sudo's own refusal, taken
+# from the full text before it is cut (a leading warning must not hide it); empty
+# for any other failure. $1 = the sanitized, uncut diagnostic.
+policy_refusal_message() {
+    sudo_refused_by_policy "$1" || { CAP_TEXT=""; return 0; }
+    case "$1" in
+        *"Sorry, "*) cap_text "Sorry, ${1#*Sorry, }" 200 ;;
+        *) cap_text "$1" 200 ;;
+    esac
+}
+
 # True when sudo's own message says the sudoers policy refuses the command for
 # this user (not a sudoer, or a rule that does not cover tmutil), as opposed to
 # a tmutil failure. $1 = the captured stderr.
@@ -2061,32 +2072,46 @@ admin_user_batch() {
     done
 }
 
-# Fixed program run as `/bin/sh -c <program> sh <batch> <results> <token>`. No
-# newline, quote or history character: the account's login shell parses it
-# first. After sudoers refuses one change the rest are not attempted (status 126).
+# Fixed program run as `/bin/sh -c <program> sh <batch> <token>`. No newline,
+# quote or history character: the account's login shell parses it first. Its
+# results go to descriptor 2, a file the caller opened (the account never opens
+# a path of ours for writing). After sudoers refuses one change the rest are not
+# attempted: they get the status `S` (skipped), distinct from any exit code.
 # shellcheck disable=SC2016  # expands in the target shell, not here
-ADMIN_USER_PROGRAM='n=0; deny=0; while IFS= read -r op && IFS= read -r p; do if [ "$deny" = 1 ]; then echo; echo "@@rc:$3:$n:126"; else case "$op" in add) v=addexclusion;; remove) v=removeexclusion;; *) v=;; esac; if [ -n "$v" ]; then o=$(/usr/bin/sudo /usr/bin/tmutil "$v" -p "$p" 2>&1 </dev/null); rc=$?; else o="invalid path"; rc=1; fi; printf "%s\n" "$o"; echo; echo "@@rc:$3:$n:$rc"; case "$o" in *"is not allowed to execute"*|*"may not run sudo"*|*"is not in the sudoers file"*) deny=1;; esac; fi; n=$((n + 1)); done <"$1" >"$2"'
+ADMIN_USER_PROGRAM='n=0; deny=0; while IFS= read -r op && IFS= read -r p; do if [ "$deny" = 1 ]; then echo; echo "@@rc:$2:$n:S"; else case "$op" in add) v=addexclusion;; remove) v=removeexclusion;; *) v=;; esac; if [ -n "$v" ]; then o=$(/usr/bin/sudo /usr/bin/tmutil "$v" -p "$p" 2>&1 </dev/null); rc=$?; else o="invalid path"; rc=1; fi; printf "%s\n" "$o"; echo; echo "@@rc:$2:$n:$rc"; case "$o" in *"is not allowed to execute"*|*"may not run sudo"*|*"is not in the sudoers file"*) deny=1;; esac; fi; n=$((n + 1)); done <"$1" >&2'
 
 # Run the queued changes as ADMIN_USER (`su -l`: a clean environment, nothing of
 # the caller's such as ZDOTDIR reaches the account's shell) and leave their
-# results in ADMIN_USER_OUT. Not for use in a command substitution: the files
-# are registered for cleanup in the main shell. Returns su's status.
+# results in ADMIN_USER_OUT. The batch is a data file the account can read (ACL
+# for that account when the system has them, else world-readable: only paths);
+# the results file is private to the caller and reaches the program as
+# descriptor 2. Not for use in a command substitution: the files are registered
+# for cleanup in the main shell. Returns su's status.
 admin_user_run() {
-    local tok="$1" batchf="" resultf="" rc=0
+    local tok="$1" batchf="" resultf="" rc=0 base=/private/tmp
+    local saved_int saved_term saved_hup
     ADMIN_USER_OUT=""
-    # /private/tmp, not the private work directory: the account must reach them.
-    batchf="$(mktemp /private/tmp/tm_exc_admin.XXXXXXXX 2>/dev/null)" || return 1
-    register_tmp_file "$batchf"
-    resultf="$(mktemp /private/tmp/tm_exc_admin.XXXXXXXX 2>/dev/null)" || return 1
-    register_tmp_file "$resultf"
+    [[ -d "$base" ]] || base=/tmp
+    make_tmp_file resultf "admin-user-results" || return 1
+    # The batch lives outside the private work directory: the account must
+    # reach it. Creation and registration are one step for signals.
+    saved_int="$(trap -p INT)"
+    saved_term="$(trap -p TERM)"
+    saved_hup="$(trap -p HUP)"
+    defer_cleanup_signals
+    batchf="$(trap '' INT TERM HUP; exec mktemp "$base/tm_exc_admin.XXXXXXXX" 2>/dev/null)" || batchf=""
+    [[ -z "$batchf" ]] || register_tmp_file "$batchf"
+    restore_cleanup_signals "$saved_int" "$saved_term" "$saved_hup"
+    [[ -n "$batchf" ]] || return 1
     # Only a plain path may reach the su command line.
-    [[ "$batchf$resultf" =~ ^[A-Za-z0-9._/]+$ ]] || return 1
+    [[ "$batchf" =~ ^[A-Za-z0-9._/]+$ ]] || return 1
     admin_user_batch > "$batchf" || return 1
-    chmod 0644 "$batchf" && chmod 0666 "$resultf" || return 1
-    su -l "$ADMIN_USER" -c "/bin/sh -c '$ADMIN_USER_PROGRAM' sh $batchf $resultf $tok" \
-        </dev/tty >/dev/tty 2>/dev/tty || rc=$?
-    ADMIN_USER_OUT="$(cat "$resultf" 2>/dev/null)"
-    rm -f -- "$batchf" "$resultf" 2>/dev/null || true
+    chmod 0600 "$batchf" || return 1
+    chmod +a "$ADMIN_USER allow read" "$batchf" 2>/dev/null || chmod 0644 "$batchf" || return 1
+    su -l "$ADMIN_USER" -c "/bin/sh -c '$ADMIN_USER_PROGRAM' sh $batchf $tok" \
+        </dev/tty >/dev/tty 2>"$resultf" || rc=$?
+    ADMIN_USER_OUT="$(head -c 1048576 "$resultf" 2>/dev/null)"
+    rm -f -- "$batchf" 2>/dev/null || true
     return "$rc"
 }
 
@@ -3332,7 +3357,7 @@ admin_dialog_flush() {
             # Only `@@rc:<token>:<k>:<status>` with this run's token and the
             # expected index k is a status; anything else (even tmutil output
             # containing @@rc:) is message text.
-            if [[ "$line" =~ ^@@rc:([0-9]+):([0-9]+):([0-9]+)$ && "${BASH_REMATCH[1]}" = "$tok" && "${BASH_REMATCH[2]}" = "$k" ]]; then
+            if [[ "$line" =~ ^@@rc:([0-9]+):([0-9]+):([0-9]+|S)$ && "${BASH_REMATCH[1]}" = "$tok" && "${BASH_REMATCH[2]}" = "$k" ]]; then
                 rcs[k]="${BASH_REMATCH[3]}"
                 msgs[k]="$msg"
                 msg=""
@@ -3344,7 +3369,7 @@ admin_dialog_flush() {
 $out
 RESULTS
     fi
-    local path size_col status add_stderr
+    local path size_col status add_stderr full_stderr
     for ((i = 0; i < n; i++)); do
         path="${ADMIN_Q_PATH[i]}"
         size_col="${ADMIN_Q_SIZE[i]}"
@@ -3366,7 +3391,7 @@ RESULTS
             continue
         fi
         status="${rcs[i]:-1}"
-        if [[ "$status" = 126 ]]; then
+        if [[ "$status" = S ]]; then
             # Not attempted: sudoers refused the chosen account on an earlier
             # change of this batch (one error with sudo's message, the rest blocked).
             if [[ "${ADMIN_Q_OP[i]}" = add ]]; then excl_track_path "$path" B; fi
@@ -3374,10 +3399,10 @@ RESULTS
             trace_event BLOCKED "$path ($MSG_ADMIN_DIALOG_DENIED)"
             continue
         fi
-        add_stderr="$(printf '%s' "${msgs[i]:-}" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
-        add_stderr="${add_stderr# }"
-        add_stderr="${add_stderr% }"
-        cap_text "$add_stderr" 200
+        full_stderr="$(printf '%s' "${msgs[i]:-}" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
+        full_stderr="${full_stderr# }"
+        full_stderr="${full_stderr% }"
+        cap_text "$full_stderr" 200
         add_stderr="$CAP_TEXT"
         if [[ "${ADMIN_Q_OP[i]}" = add ]]; then
             if [[ "$status" = 0 ]]; then
@@ -3399,8 +3424,8 @@ RESULTS
         else
             # sudo's message is kept only for a policy refusal (the diagnostic
             # that explains the rest of the batch being blocked).
-            sudo_refused_by_policy "$add_stderr" || add_stderr=""
-            record_error "$MSG_REMOVE_FAILED $path${add_stderr:+ ($add_stderr)}"
+            policy_refusal_message "$full_stderr"
+            record_error "$MSG_REMOVE_FAILED $path${CAP_TEXT:+ ($CAP_TEXT)}"
             trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
         fi
     done
@@ -3491,10 +3516,8 @@ process_path() {
                 add_stderr="$(printf '%s' "$add_stderr" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
                 add_stderr="${add_stderr# }"
                 add_stderr="${add_stderr% }"
-                cap_text "$add_stderr" 200
-                add_stderr="$CAP_TEXT"
-                sudo_refused_by_policy "$add_stderr" || add_stderr=""
-                record_error "$MSG_REMOVE_FAILED $path${add_stderr:+ ($add_stderr)}"
+                policy_refusal_message "$add_stderr"
+                record_error "$MSG_REMOVE_FAILED $path${CAP_TEXT:+ ($CAP_TEXT)}"
                 trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
             fi
         fi
