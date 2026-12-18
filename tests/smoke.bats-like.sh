@@ -748,6 +748,32 @@ assert_output_contains "sont incompatibles" \
     "the mode conflict diagnostic is localized" \
     bash "$TM_EXCLUSIONS" --lang=fr --uninstall --report-only --dry-run
 
+# ---- Inspection commands: entry points (details in tests/test_audit.sh,
+# tests/test_status_path.sh and tests/test_clean_stale.sh) ----
+assert_exit_code 1 \
+    "--audit with --uninstall exits 1" \
+    bash "$TM_EXCLUSIONS" --audit --uninstall
+
+assert_exit_code 1 \
+    "--children without --status exits 1" \
+    bash "$TM_EXCLUSIONS" --children
+
+assert_exit_code 1 \
+    "--status of a missing path exits 1" \
+    bash "$TM_EXCLUSIONS" --status "$TEST_HOME/does-not-exist"
+
+assert_exit_code 0 \
+    "--status of an existing path exits 0" \
+    bash "$TM_EXCLUSIONS" --status "$TEST_HOME/bin"
+
+assert_output_contains "included  $TEST_HOME/bin" \
+    "--status prints the effective status of the path" \
+    bash "$TM_EXCLUSIONS" --status "$TEST_HOME/bin"
+
+assert_output_contains "--clean-stale <root>" \
+    "--help documents --clean-stale" \
+    bash "$TM_EXCLUSIONS" --help
+
 # ---- Uninstall dry-run ----
 echo ""
 echo "--- Uninstall dry-run ---"
