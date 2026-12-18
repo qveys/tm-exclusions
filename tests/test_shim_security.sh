@@ -62,13 +62,22 @@ assert_exit_code 0 "setup repoints a shim aimed at another interpreter" \
     env TEST_SHIM_DIR="$D2" "$TEST_BASH" "$SHIM"
 assert_true "the repointed shim resolves to the pinned interpreter" \
     test "$D2/bash" -ef "$TEST_BASH"
-# A hard link or regular file at the shim path is never accepted, even when it
-# is the pinned interpreter's own file (macOS mv reports it as "identical").
+# A hard link or regular file at the shim path is never kept as the shim, even
+# when it is the pinned interpreter's own file. BSD mv (macOS) refuses the
+# rename ("identical") and the script must fail; GNU mv replaces it with the
+# expected symbolic link and the script succeeds. Either way no hard link may
+# be left in place as an accepted shim.
 cp "$TEST_BASH" "$T2/pinned-bash"
 mkdir -m 700 "$T2/hard-shim"
 ln "$T2/pinned-bash" "$T2/hard-shim/bash"
-assert_exit_code 1 "a hard link at the shim path is refused" \
-    env TEST_SHIM_DIR="$T2/hard-shim" TEST_BASH="$T2/pinned-bash" "$TEST_BASH" "$SHIM"
+hard_rc=0
+env TEST_SHIM_DIR="$T2/hard-shim" TEST_BASH="$T2/pinned-bash" "$TEST_BASH" "$SHIM" >/dev/null 2>&1 || hard_rc=$?
+if [[ "$hard_rc" -eq 0 ]]; then
+    assert_true "a hard link at the shim path is replaced by a symbolic link" \
+        test -L "$T2/hard-shim/bash"
+else
+    assert_eq "1" "$hard_rc" "a hard link at the shim path is refused"
+fi
 # The pinned interpreter must be a regular executable file, not a directory
 # (not even the shim path itself).
 mkdir -m 700 "$T2/dir-shim" "$T2/dir-shim/bash"
