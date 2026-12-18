@@ -50,6 +50,39 @@ case "$(uname -s)" in
 esac
 assert_eq "700" "$mode" "shim dir is mode 700"
 assert_exit_code 0 "shim bash runs" "$D2/bash" -c 'exit 0'
+# Running it again over a good shim must succeed (macOS mv refuses a rename
+# between two links to the same file with "are identical").
+assert_exit_code 0 "a second setup reuses the existing shim" \
+    env TEST_SHIM_DIR="$D2" "$TEST_BASH" "$SHIM"
+assert_eq "$D2" "$(env TEST_SHIM_DIR="$D2" "$TEST_BASH" "$SHIM")" \
+    "a repeated setup prints the same dir"
+# A shim aimed at another interpreter is repointed, not accepted.
+ln -sfn /bin/sh "$D2/bash"
+assert_exit_code 0 "setup repoints a shim aimed at another interpreter" \
+    env TEST_SHIM_DIR="$D2" "$TEST_BASH" "$SHIM"
+assert_true "the repointed shim resolves to the pinned interpreter" \
+    test "$D2/bash" -ef "$TEST_BASH"
+# A hard link or regular file at the shim path is never kept as the shim, even
+# when it is the pinned interpreter's own file. BSD mv (macOS) refuses the
+# rename ("identical") and the script must fail; GNU mv replaces it with the
+# expected symbolic link and the script succeeds. Either way no hard link may
+# be left in place as an accepted shim.
+cp "$TEST_BASH" "$T2/pinned-bash"
+mkdir -m 700 "$T2/hard-shim"
+ln "$T2/pinned-bash" "$T2/hard-shim/bash"
+hard_rc=0
+env TEST_SHIM_DIR="$T2/hard-shim" TEST_BASH="$T2/pinned-bash" "$TEST_BASH" "$SHIM" >/dev/null 2>&1 || hard_rc=$?
+if [[ "$hard_rc" -eq 0 ]]; then
+    assert_true "a hard link at the shim path is replaced by a symbolic link to the pinned interpreter" \
+        test -L "$T2/hard-shim/bash" -a "$T2/hard-shim/bash" -ef "$T2/pinned-bash"
+else
+    assert_eq "1" "$hard_rc" "a hard link at the shim path is refused"
+fi
+# The pinned interpreter must be a regular executable file, not a directory
+# (not even the shim path itself).
+mkdir -m 700 "$T2/dir-shim" "$T2/dir-shim/bash"
+assert_exit_code 1 "a directory as TEST_BASH is refused" \
+    env TEST_SHIM_DIR="$T2/dir-shim" TEST_BASH="$T2/dir-shim/bash" "$TEST_BASH" "$SHIM"
 
 mkdir "$T2/elsewhere"
 rm "$D2/bash"
