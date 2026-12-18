@@ -50,6 +50,18 @@ case "$(uname -s)" in
 esac
 assert_eq "700" "$mode" "shim dir is mode 700"
 assert_exit_code 0 "shim bash runs" "$D2/bash" -c 'exit 0'
+# Running it again over a good shim must succeed (macOS mv refuses a rename
+# between two links to the same file with "are identical").
+assert_exit_code 0 "a second setup reuses the existing shim" \
+    env TEST_SHIM_DIR="$D2" "$TEST_BASH" "$SHIM"
+assert_eq "$D2" "$(env TEST_SHIM_DIR="$D2" "$TEST_BASH" "$SHIM")" \
+    "a repeated setup prints the same dir"
+# A shim aimed at another interpreter is repointed, not accepted.
+ln -sfn /bin/sh "$D2/bash"
+assert_exit_code 0 "setup repoints a shim aimed at another interpreter" \
+    env TEST_SHIM_DIR="$D2" "$TEST_BASH" "$SHIM"
+assert_true "the repointed shim resolves to the pinned interpreter" \
+    test "$D2/bash" -ef "$TEST_BASH"
 
 mkdir "$T2/elsewhere"
 rm "$D2/bash"

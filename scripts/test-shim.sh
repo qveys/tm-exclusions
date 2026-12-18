@@ -45,7 +45,14 @@ trap 'rm -rf -- "$staging"' EXIT
 ln -s -- "$TEST_BASH" "$staging/bash" || fail "cannot stage link for $dir/bash"
 # Use the parent as the destination so mv replaces bash even if it is a
 # symlink to a directory. The staged link's basename supplies the final name.
-mv -f -- "$staging/bash" "$dir/" || fail "cannot replace $dir/bash"
+# macOS refuses the rename ("are identical") when the existing shim already
+# resolves to the same file as the staged link, e.g. on every run after the
+# first. That shim already runs TEST_BASH, so it counts as replaced; any other
+# failure is real.
+if ! mv_err="$(mv -f -- "$staging/bash" "$dir/" 2>&1)"; then
+    [[ -x "$dir/bash" && "$dir/bash" -ef "$TEST_BASH" ]] \
+        || fail "cannot replace $dir/bash${mv_err:+: $mv_err}"
+fi
 [[ -x "$dir/bash" ]] || fail "shim $dir/bash is not executable"
 
 printf '%s\n' "$dir"
