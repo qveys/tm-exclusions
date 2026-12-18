@@ -304,10 +304,10 @@ exit 1
 STUB
     chmod +x "$BIN/sudo"
 
-    # su(1) stub (`su -l USER -c CMD`): records its arguments and prints a
-    # password prompt on stdout, as the real one does. The batch is read from
-    # descriptor 4 and its sudo/tmutil commands are replaced by fake_tmutil, so
-    # nothing privileged executes; results go out on descriptor 3.
+    # su(1) stub (`su -l USER -c CMD`): records its arguments, prints a password
+    # prompt on stdout as the real one does, then RUNS the fixed command line in
+    # TEST_SU_SHELL (default /bin/sh; tcsh in its own scenario) with every
+    # `sudo tmutil` replaced by fake_tmutil, so nothing privileged executes.
     cat > "$BIN/su" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$2" >> "$TEST_STATE/su_calls"
@@ -315,12 +315,16 @@ printf '%s\n' "$1" >> "$TEST_STATE/su_flags"
 printf '%s\n' "$4" >> "$TEST_STATE/su_cmds"
 printf 'Password:'
 [ "${TEST_SU_MODE:-ok}" = deny ] && { echo "su: Sorry" >&2; exit 1; }
-script=$(sed "s#/usr/bin/sudo /usr/bin/tmutil#$TEST_BIN/fake_tmutil#g" <&4)
-/bin/sh -c "$script"
+cmd=$(printf '%s' "$4" | sed "s#/usr/bin/sudo /usr/bin/tmutil#$TEST_BIN/fake_tmutil#g")
+exec "${TEST_SU_SHELL:-/bin/sh}" -c "$cmd"
 STUB
     cat > "$BIN/fake_tmutil" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >> "$TEST_STATE/su_exec"
+if [ "${TEST_FAKE_REFUSE:-0}" = 1 ]; then
+    echo "Sorry, user admin is not allowed to execute '/usr/bin/tmutil $*' as root on host." >&2
+    exit 1
+fi
 STUB
     chmod +x "$BIN/su" "$BIN/fake_tmutil"
     export TEST_BIN="$BIN"
@@ -351,6 +355,34 @@ STUB
     TEST_SU_MODE=deny TM_EXCLUSIONS_ADMIN_USER="$ADMIN" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
     assert_eq 2 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "su refused: both changes are Blocked"
     assert_true "su refused: no ERROR line" not grep -q '^ERROR' "$TM_EXCLUSIONS_REPORT"
+
+    # The account's login shell is tcsh (closes descriptors above 2, reads `!`):
+    # the batch still runs and a path with `!` arrives intact.
+    if [[ -x /bin/tcsh ]]; then
+        P3="$SYS/bang! x"
+        mkdir -p "$P3"; chmod 555 "$P3"
+        cp "$TM_EXCLUSIONS_DEFAULT_CONF" "$WORK/default.conf.keep"
+        printf 'path|%s|bang path\n' "$P3" > "$TM_EXCLUSIONS_DEFAULT_CONF"
+        reset included; : > "$STATE/su_calls"; : > "$STATE/su_exec"
+        TEST_SU_SHELL=/bin/tcsh TM_EXCLUSIONS_ADMIN_USER="$ADMIN" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
+        assert_true "tcsh account: the batch runs and the path with ! arrives intact" \
+            grep -Fxq "addexclusion -p $P3" "$STATE/su_exec"
+        assert_true "tcsh account: no error in the report" not grep -q '^ERROR' "$TM_EXCLUSIONS_REPORT"
+        cp "$WORK/default.conf.keep" "$TM_EXCLUSIONS_DEFAULT_CONF"
+    else
+        test_skip tcsh "no /bin/tcsh on this system"
+    fi
+
+    # The chosen account is refused by sudoers too: the first change is tried,
+    # reports sudo's message, and the rest is not attempted (Blocked).
+    reset included; : > "$STATE/su_calls"; : > "$STATE/su_exec"
+    TEST_FAKE_REFUSE=1 TM_EXCLUSIONS_ADMIN_USER="$ADMIN" TM_EXCLUSIONS_PRIV_ROUTE=auto run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    assert_eq 1 "$(wc -l < "$STATE/su_exec" | tr -d ' ')" "chosen account refused: tmutil attempted once"
+    assert_eq 1 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "chosen account refused: one error"
+    assert_true "chosen account refused: the error carries sudo's message" \
+        grep -q "^ERROR .*not allowed to execute" "$TM_EXCLUSIONS_REPORT"
+    assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "chosen account refused: the other change is Blocked"
+    assert_eq 0 "$(find /private/tmp -maxdepth 1 -name 'tm_exc_admin.*' 2>/dev/null | wc -l | tr -d ' ')" "no temporary batch file is left behind"
 
     # The account sudoers just refused is not accepted again (no default either).
     reset included; : > "$STATE/su_calls"; : > "$STATE/su_cmds"

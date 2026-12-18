@@ -108,6 +108,7 @@ PRIV_ROUTE=sudo
 ADMIN_Q_COUNT=0
 # Administrator account chosen for the admin-user route (admin_user_resolve).
 ADMIN_USER=""
+ADMIN_USER_OUT=""
 # 1 when the last admin_queue_push found its (op, target) already queued.
 ADMIN_Q_DUP=0
 ADMIN_Q_OP=()
@@ -2043,35 +2044,49 @@ admin_user_resolve() {
     ADMIN_USER="$answer"
 }
 
-# Script run by /bin/sh as the chosen administrator: one `sudo tmutil` per queued
-# change, each followed by `@@rc:<token>:<index>:<status>` on its own line. The
-# results go to descriptor 3 so that the password prompts stay on the terminal.
-# Paths are single-quoted here and travel on descriptor 4, never in the su(1)
-# command line (the account's login shell does not parse them).
-admin_user_script() {
-    local tok="$1" i verb cmds="exec >&3; "
+# The batch for the chosen administrator travels as DATA, never as code: two
+# lines per change (op, then target) in a file the account can read, while the
+# code it runs is the fixed program below. Only descriptors 0-2 survive the
+# account's login shell (tcsh closes the others), so the results come back in a
+# file the account can write, and `su`'s own output (the password prompt) stays
+# on the terminal. Writes one `add|remove` line and one target line per change.
+admin_user_batch() {
+    local i op
     for ((i = 0; i < ADMIN_Q_COUNT; i++)); do
-        if [[ "${ADMIN_Q_OP[i]}" = add ]]; then verb=addexclusion; else verb=removeexclusion; fi
-        cmds="$cmds/usr/bin/sudo /usr/bin/tmutil $verb -p $(shell_quote "${ADMIN_Q_TARGET[i]}") 2>&1; rc=\$?; echo; echo @@rc:$tok:$i:\$rc; "
+        op="${ADMIN_Q_OP[i]}"
+        case "${ADMIN_Q_TARGET[i]}" in
+            *$'\n'*) printf '%s\n%s\n' skip - ;;  # one line per field: not representable
+            *) printf '%s\n%s\n' "$op" "${ADMIN_Q_TARGET[i]}" ;;
+        esac
     done
-    printf '%s' "$cmds"
 }
 
-# Run the queued changes as ADMIN_USER and print their results. `su -l` starts
-# from a clean environment (nothing of the caller's, such as ZDOTDIR, reaches the
-# account's shell). The command line is fixed: the script is read from
-# descriptor 4 by /bin/sh, results come back on descriptor 3, and su(1)'s own
-# output (the password prompt) stays on the terminal.
+# Fixed program run as `/bin/sh -c <program> sh <batch> <results> <token>`. No
+# newline, quote or history character: the account's login shell parses it
+# first. After sudoers refuses one change the rest are not attempted (status 126).
+# shellcheck disable=SC2016  # expands in the target shell, not here
+ADMIN_USER_PROGRAM='n=0; deny=0; while IFS= read -r op && IFS= read -r p; do if [ "$deny" = 1 ]; then echo; echo "@@rc:$3:$n:126"; else case "$op" in add) v=addexclusion;; remove) v=removeexclusion;; *) v=;; esac; if [ -n "$v" ]; then o=$(/usr/bin/sudo /usr/bin/tmutil "$v" -p "$p" 2>&1 </dev/null); rc=$?; else o="invalid path"; rc=1; fi; printf "%s\n" "$o"; echo; echo "@@rc:$3:$n:$rc"; case "$o" in *"is not allowed to execute"*|*"may not run sudo"*|*"is not in the sudoers file"*) deny=1;; esac; fi; n=$((n + 1)); done <"$1" >"$2"'
+
+# Run the queued changes as ADMIN_USER (`su -l`: a clean environment, nothing of
+# the caller's such as ZDOTDIR reaches the account's shell) and leave their
+# results in ADMIN_USER_OUT. Not for use in a command substitution: the files
+# are registered for cleanup in the main shell. Returns su's status.
 admin_user_run() {
-    local tok="$1" scriptf="" resultf="" rc=0
-    make_tmp_file scriptf "admin-user-script" || return 1
-    make_tmp_file resultf "admin-user-results" || return 1
-    admin_user_script "$tok" > "$scriptf" || return 1
-    # shellcheck disable=SC2016  # the command is meant to expand in the target shell
-    su -l "$ADMIN_USER" -c '/bin/sh -c '\''eval "$(/bin/cat <&4)"'\' \
-        3>"$resultf" 4<"$scriptf" </dev/tty >/dev/tty 2>/dev/tty || rc=$?
-    cat "$resultf"
-    rm -f -- "$scriptf" "$resultf" 2>/dev/null || true
+    local tok="$1" batchf="" resultf="" rc=0
+    ADMIN_USER_OUT=""
+    # /private/tmp, not the private work directory: the account must reach them.
+    batchf="$(mktemp /private/tmp/tm_exc_admin.XXXXXXXX 2>/dev/null)" || return 1
+    register_tmp_file "$batchf"
+    resultf="$(mktemp /private/tmp/tm_exc_admin.XXXXXXXX 2>/dev/null)" || return 1
+    register_tmp_file "$resultf"
+    # Only a plain path may reach the su command line.
+    [[ "$batchf$resultf" =~ ^[A-Za-z0-9._/]+$ ]] || return 1
+    admin_user_batch > "$batchf" || return 1
+    chmod 0644 "$batchf" && chmod 0666 "$resultf" || return 1
+    su -l "$ADMIN_USER" -c "/bin/sh -c '$ADMIN_USER_PROGRAM' sh $batchf $resultf $tok" \
+        </dev/tty >/dev/tty 2>/dev/tty || rc=$?
+    ADMIN_USER_OUT="$(cat "$resultf" 2>/dev/null)"
+    rm -f -- "$batchf" "$resultf" 2>/dev/null || true
     return "$rc"
 }
 
@@ -2602,6 +2617,7 @@ tm_remove_exclusion() {
     local rm_err="" rm_rc=0
     rm_err="$(sudo tmutil removeexclusion -p "$path" 2>&1 >/dev/null)" || rm_rc=$?
     if [[ "$rm_rc" -ne 0 ]]; then
+        add_stderr="$rm_err"
         if sudo_refused_by_policy "$rm_err"; then
             if sudo_policy_fallback; then
                 admin_queue_push remove "$path"
@@ -3284,7 +3300,8 @@ admin_dialog_flush() {
         # wrong password or no valid account blocks every queued change.
         if admin_user_resolve; then
             trace_event TMUTIL "su $ADMIN_USER admin ($n change(s))"
-            out="$(admin_user_run "$tok")" || rc=$?
+            admin_user_run "$tok" || rc=$?
+            out="$ADMIN_USER_OUT"
         else
             rc=1
         fi
@@ -3327,7 +3344,7 @@ admin_dialog_flush() {
 $out
 RESULTS
     fi
-    local path size_col status add_stderr policy_seen=0
+    local path size_col status add_stderr
     for ((i = 0; i < n; i++)); do
         path="${ADMIN_Q_PATH[i]}"
         size_col="${ADMIN_Q_SIZE[i]}"
@@ -3349,6 +3366,19 @@ RESULTS
             continue
         fi
         status="${rcs[i]:-1}"
+        if [[ "$status" = 126 ]]; then
+            # Not attempted: sudoers refused the chosen account on an earlier
+            # change of this batch (one error with sudo's message, the rest blocked).
+            if [[ "${ADMIN_Q_OP[i]}" = add ]]; then excl_track_path "$path" B; fi
+            record_blocked "$MSG_ADMIN_DIALOG_DENIED $path"
+            trace_event BLOCKED "$path ($MSG_ADMIN_DIALOG_DENIED)"
+            continue
+        fi
+        add_stderr="$(printf '%s' "${msgs[i]:-}" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
+        add_stderr="${add_stderr# }"
+        add_stderr="${add_stderr% }"
+        cap_text "$add_stderr" 200
+        add_stderr="$CAP_TEXT"
         if [[ "${ADMIN_Q_OP[i]}" = add ]]; then
             if [[ "$status" = 0 ]]; then
                 TOTAL_EXCLUDED=$((TOTAL_EXCLUDED + 1))
@@ -3358,21 +3388,6 @@ RESULTS
                 trace_event ADD "$path"
             else
                 excl_track_path "$path" B
-                add_stderr="$(printf '%s' "${msgs[i]:-}" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
-                add_stderr="${add_stderr# }"
-                add_stderr="${add_stderr% }"
-                cap_text "$add_stderr" 200
-                add_stderr="$CAP_TEXT"
-                # The chosen account is refused by sudoers too: one error with
-                # sudo's message, the rest of the batch is blocked, not repeated.
-                if sudo_refused_by_policy "$add_stderr"; then
-                    if [[ "$policy_seen" -eq 1 ]]; then
-                        record_blocked "$MSG_ADMIN_DIALOG_DENIED $path"
-                        trace_event BLOCKED "$path ($MSG_ADMIN_DIALOG_DENIED)"
-                        continue
-                    fi
-                    policy_seen=1
-                fi
                 record_error "$MSG_ADD_FAILED $path${add_stderr:+ ($add_stderr)}"
                 trace_event ERROR "$MSG_ADD_FAILED $path"
             fi
@@ -3382,7 +3397,10 @@ RESULTS
             add_report_line "REMOVE $path"
             trace_event REMOVE "$path"
         else
-            record_error "$MSG_REMOVE_FAILED $path"
+            # sudo's message is kept only for a policy refusal (the diagnostic
+            # that explains the rest of the batch being blocked).
+            sudo_refused_by_policy "$add_stderr" || add_stderr=""
+            record_error "$MSG_REMOVE_FAILED $path${add_stderr:+ ($add_stderr)}"
             trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
         fi
     done
@@ -3468,7 +3486,15 @@ process_path() {
                 record_blocked "$MSG_SKIP_PRIVILEGED $path"
                 trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
             else
-                record_error "$MSG_REMOVE_FAILED $path"
+                # sudo's own message only for a policy refusal: it explains why
+                # the other privileged removals are blocked.
+                add_stderr="$(printf '%s' "$add_stderr" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
+                add_stderr="${add_stderr# }"
+                add_stderr="${add_stderr% }"
+                cap_text "$add_stderr" 200
+                add_stderr="$CAP_TEXT"
+                sudo_refused_by_policy "$add_stderr" || add_stderr=""
+                record_error "$MSG_REMOVE_FAILED $path${add_stderr:+ ($add_stderr)}"
                 trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
             fi
         fi
