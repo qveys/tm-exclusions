@@ -178,6 +178,23 @@ done
 assert_eq "6" "$raced" "all six concurrent previous reports survive in distinct archives"
 
 echo ""
+echo "--- Concurrent runs on the same report neither lose nor corrupt it ---"
+mkdir -p "$TEST_DIR/same"
+printf 'SAME OLD\n' > "$TEST_DIR/same/mine.txt"
+age_file "$TEST_DIR/same/mine.txt" 202601020800
+for i in 1 2 3 4 5 6; do
+    TM_EXCLUSIONS_REPORT="$TEST_DIR/same/mine.txt" bash "$TM_EXCLUSIONS" --report-only > "$TEST_DIR/out-same$i" 2>&1 &
+done
+wait
+assert_true "the shared report still exists after concurrent runs" test -s "$TEST_DIR/same/mine.txt"
+assert_file_contains "$TEST_DIR/same/mine.txt" "Host:" "the shared report holds a complete new report"
+assert_true "the old content survives in exactly one archive" \
+    test "$(cat "$TEST_DIR"/same/report_*.txt 2>/dev/null | grep -c '^SAME OLD$')" -eq 1
+leftover=0
+for f in "$TEST_DIR"/same/.report_archiving.*; do [[ -e "$f" ]] && leftover=$((leftover + 1)); done
+assert_eq "0" "$leftover" "no private temporary name is left behind"
+
+echo ""
 echo "--- French locale announces the archive ---"
 printf 'FR OLD\n' > "$LAST"
 age_file "$LAST" 202601030800

@@ -4273,7 +4273,7 @@ write_private_report() {
 # rename so no world-readable copy is kept. Prints the archive path on success;
 # returns non-zero when the rename fails (the caller warns and still writes).
 archive_previous_report() {
-    local dest="$1" dir stamp archive n=1
+    local dest="$1" dir stamp archive tmp n=1
     # A symbolic link is left alone: the new report is written through it, so
     # renaming the link itself would leave the old report at its target.
     [[ -f "${dest}" && ! -L "${dest}" ]] || return 0
@@ -4292,29 +4292,40 @@ archive_previous_report() {
     # Owner-only before the rename (#149): an older 0644 report must not stay
     # world-readable in an archive that is never pruned. chmod keeps the mtime.
     chmod 600 "${dest}" 2>/dev/null || return 1
-    # Claim the archive name atomically: `ln` never replaces an existing name
-    # (a regular file, or a dangling symbolic link that -e would miss), so two
-    # concurrent runs cannot pick the same archive. The previous report then
-    # lives under both names until the original is unlinked. A filesystem
-    # without hard links falls back to `mv -n` (no clobber).
+    # Step 1: take the previous report out of the way under a private name.
+    # The rename is atomic, so of several runs aimed at the same report only
+    # one gets it; the others find it gone and have nothing to archive.
+    tmp="${dir}/.report_archiving.$$.${RANDOM}"
+    while [[ -e "${tmp}" || -L "${tmp}" ]]; do tmp="${tmp}x"; done
+    if ! mv -- "${dest}" "${tmp}" 2>/dev/null; then
+        [[ -e "${dest}" ]] || return 0
+        return 1
+    fi
+    # Step 2: claim a free archive name. `ln` never replaces an existing name
+    # (a regular file, or a dangling symbolic link that -e would miss), so
+    # concurrent runs in one directory cannot choose the same archive. A
+    # filesystem without hard links falls back to `mv -n` (no clobber).
     while [[ "${n}" -le 1000 ]]; do
         archive="${dir}/report_${stamp}.txt"
         [[ "${n}" -eq 1 ]] || archive="${dir}/report_${stamp}_${n}.txt"
         n=$((n + 1))
-        [[ -e "${archive}" || -L "${archive}" ]] && continue
-        if ln -- "${dest}" "${archive}" 2>/dev/null; then
-            rm -f -- "${dest}" 2>/dev/null || { rm -f -- "${archive}"; return 1; }
+        if [[ -e "${archive}" || -L "${archive}" ]]; then continue; fi
+        if ln -- "${tmp}" "${archive}" 2>/dev/null; then
+            rm -f -- "${tmp}" 2>/dev/null || true
             printf '%s' "${archive}"
             return 0
         fi
-        # Lost a race for this name: try the next one.
-        [[ -e "${archive}" || -L "${archive}" ]] && continue
-        if mv -n -- "${dest}" "${archive}" 2>/dev/null && [[ ! -e "${dest}" ]]; then
+        # The name was taken meanwhile: try the next one.
+        if [[ -e "${archive}" || -L "${archive}" ]]; then continue; fi
+        # No hard links here: rename without clobbering.
+        mv -n -- "${tmp}" "${archive}" 2>/dev/null || true
+        if [[ ! -e "${tmp}" ]]; then
             printf '%s' "${archive}"
             return 0
         fi
-        return 1
     done
+    # No archive name could be claimed: put the previous report back.
+    mv -n -- "${tmp}" "${dest}" 2>/dev/null || true
     return 1
 }
 
