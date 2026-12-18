@@ -85,7 +85,9 @@ CONF_INVENTORY=0
 REPORT_LINES=""
 # Same detail lines as REPORT_LINES, as "<category>\t<line>" records for grouping.
 REPORT_GROUPED=""
-RULE_SUMMARY="" # Rule context events, counted once at report generation.
+REPORT_RULES="" # Source and target of each configured exclusion rule.
+REPORT_JOURNAL=""
+REPORT_JOURNAL_FAILED=0
 # Paths discovered after config (brew cache, large VM images); newline-separated
 EXTRA_PATHS=""
 # Normalized existing paths; deduplicated once for the optional du summary
@@ -782,7 +784,6 @@ add_report_line() {
             TOTAL_NOT_FOUND=$((TOTAL_NOT_FOUND + 1))
             ;;
     esac
-    update_rule_summary "$detail"
     if [[ -n "$RULE_CONTEXT" ]]; then detail="$detail [$RULE_CONTEXT]"; fi
     category_label
     REPORT_GROUPED+="${CATEGORY_LABEL}"$'\t'"${detail//$'\n'/ }"$'\n'
@@ -790,10 +791,34 @@ add_report_line() {
     REPORT_LINES+="$detail"
 }
 
-# Keep events in order; aggregate once when the final report is generated.
-update_rule_summary() {
-    [[ -n "$RULE_CONTEXT" ]] || return 0
-    RULE_SUMMARY+="${RULE_CONTEXT}"$'\n'
+# Keep the journal line-oriented even for paths containing tabs or newlines.
+# Percent is escaped first, so a literal "%09" stays distinct from a tab.
+report_event() {
+    local kind="$1" path="$2" kb="$3" rule="${4:-}"
+    [[ "$REPORT_JOURNAL_FAILED" -eq 0 ]] || return 0
+    if [[ -z "$REPORT_JOURNAL" ]] && ! make_tmp_file REPORT_JOURNAL report-events 2>/dev/null; then
+        REPORT_JOURNAL_FAILED=1
+        return 0
+    fi
+    path="${path//%/%25}"
+    path="${path//$'\t'/%09}"
+    path="${path//$'\n'/%0A}"
+    # Rule text comes from line-oriented config. Only tabs need escaping here.
+    rule="${rule//%/%25}"
+    rule="${rule//$'\t'/%09}"
+    if ! printf '%s\t%s\t%s\t%s\n' "$kind" "${kb:--}" "$path" "$rule" >> "$REPORT_JOURNAL" 2>/dev/null; then
+        REPORT_JOURNAL_FAILED=1
+    fi
+}
+
+report_rule_match() {
+    local path="$1" kb="$2" kind="${3:-M}" spec="${RULE_CONTEXT#* | }"
+    if [[ "${report_static:-0}" -eq 1 ]]; then
+        report_event T "$path" "$kb"
+        return 0
+    fi
+    case "$spec" in path\|*|pattern\|*|pattern-if\|*) ;; *) return 0 ;; esac
+    report_event "$kind" "$path" "$kb" "${RULE_CONTEXT%% | *} | ${spec%% | *}"
 }
 
 # Size measurement only (never called by keep/exclusion/uninstall guards).
@@ -956,6 +981,9 @@ excl_track_path() {
         B) fvar=BLKD_FILE; tvar=BLKD_TRACKED; uvar=BLKD_UNTRACKED ;;
         *) return 0 ;;
     esac
+    if [[ "$kind" = A || ( "$kind" = N && "$DRY_RUN" -eq 0 && "$MODE" = apply ) ]]; then
+        report_event P "$p" "$PATH_SIZE_KB"
+    fi
     du_enabled || return 0
     case "$PATH_SIZE_NP" in
         *$'\001'*) excl_bump "$uvar"; return 0 ;;
@@ -2498,6 +2526,7 @@ tm_remove_exclusion() {
 append_conf_path() {
     local p="$1"
     [[ -z "$p" ]] && return 0
+    report_rule_match "$p" "" S
     CONF_RULES+="path|${p}|${RULE_CATEGORY}|${RULE_CONTEXT}
 "
     if [[ -z "${CONF_PATHS}" ]]; then
@@ -2624,6 +2653,7 @@ parse_config_file() {
 "
                 ;;
             path)
+                REPORT_RULES+="${file}:${line_num} | ${entry_type}|${entry_target}"$'\n'
                 append_conf_path_target "$entry_target"
                 ;;
             pattern|pattern-if)
@@ -2635,6 +2665,7 @@ parse_config_file() {
                     fi
                     scan_pattern="pattern-if|${entry_target}"
                 fi
+                REPORT_RULES+="${file}:${line_num} | ${entry_type}|${entry_target}"$'\n'
                 CONF_RULES="${CONF_RULES}${entry_type}|${entry_target}|${RULE_CATEGORY}|${RULE_CONTEXT}
 "
                 CONF_PATTERNS="${CONF_PATTERNS}${CONF_PATTERNS:+$'\n'}${scan_pattern}"
@@ -2717,6 +2748,7 @@ load_config() {
     CONF_PRUNES=""
     CONF_KEEPS=""
     CONF_RULES=""
+    REPORT_RULES=""
     CONF_PRUNE_RULES=""
     CONF_SCAN_IMAGES=0
     CONF_REPORT_PATH=""
@@ -3273,6 +3305,7 @@ process_path() {
     local path="$1" status size_col="" tm_rc=0 add_stderr="" sudo_suffix=""
     TOTAL_CHECKED=$((TOTAL_CHECKED + 1))
     if keep_blocks "$path"; then
+        if [[ -e "$path" ]]; then report_rule_match "$path" ""; fi
         TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
         add_report_line "KEEP  $path ($MSG_KEEP_SKIP)"
         trace_event KEEP "$path ($MSG_KEEP_SKIP)"
@@ -3294,6 +3327,7 @@ process_path() {
     if [[ "$forced_missing" -eq 0 ]]; then
         if tm_is_excluded "$path"; then status=0; else status=$?; fi
         if [[ "$status" -gt 1 ]]; then
+            report_rule_match "$path" ""
             record_error "$MSG_CHECK_FAILED $path"
             trace_event ERROR "$path ($MSG_CHECK_FAILED)"
             return 0
@@ -3313,6 +3347,7 @@ process_path() {
     # path_size_column sets PATH_SIZE_COL (side effect) — never capture it with $().
     path_size_column "$path"
     size_col="$PATH_SIZE_COL"
+    if [[ "$forced_missing" -eq 0 ]]; then report_rule_match "$path" "$PATH_SIZE_KB"; fi
     if [[ "$MODE" = uninstall ]]; then
         if [[ "$status" -eq 1 && "$FORCE" -eq 0 ]]; then
             TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
@@ -3971,7 +4006,7 @@ apply_static_paths() {
 
     trace_event STAGE "static paths"
     progress_start "${CONF_PATHS}"
-    local static_path static_category static_context static_rules
+    local static_path static_category static_context static_rules report_static=1
     # Index the first category/context once, then emit a path and a metadata line
     # for each CONF_PATHS entry. Expanded glob matches can contain "|".
     static_rules="$(awk -F '|' '
@@ -4665,6 +4700,219 @@ ui_print_inventory() {
 # ---------------------------------------------------------------------------
 # Report
 # ---------------------------------------------------------------------------
+
+# Join static rule expansions with processed paths. Keeping the association
+# here preserves the exclusion pass's first-rule precedence and still credits
+# each matching rule, including globs whose expanded paths contain pipes.
+resolve_report_matches() {
+    local resolved=""
+    [[ "$REPORT_JOURNAL_FAILED" -eq 0 && -n "$REPORT_JOURNAL" ]] || return 0
+    if ! make_tmp_file resolved report-matches 2>/dev/null || ! LC_ALL=C awk -F '\t' '
+        $1 == "S" { rules[$3 FS $4] = 1; next }
+        $1 == "T" {
+            if (!($3 in sizes) || $2 != "-") sizes[$3] = $2
+            next
+        }
+        { print }
+        END {
+            for (record in rules) {
+                split(record, fields, FS)
+                path = fields[1]
+                if (path in sizes) printf "M\t%s\t%s\t%s\n", sizes[path], path, fields[2]
+            }
+        }
+    ' "$REPORT_JOURNAL" > "$resolved"; then
+        REPORT_JOURNAL_FAILED=1
+        return 0
+    fi
+    REPORT_JOURNAL="$resolved"
+}
+
+# Count a matched path once per rule. Keep known KiB even for partial sizes,
+# and mark the resulting total as a lower bound if any match is unmeasured.
+report_rule_summary() {
+    local journal="${REPORT_JOURNAL:-/dev/null}" rows count kb measured partial rule source spec size
+    local sizes=0 missing=0 no_matches="" matched=0
+    if du_enabled; then sizes=1; fi
+    if [[ "$REPORT_JOURNAL_FAILED" -eq 1 ]]; then
+        printf '%s\n' "$MSG_REPORT_RULE_SUMMARY_UNAVAILABLE"
+        return 0
+    fi
+    rows="$(LC_ALL=C awk -F '\t' '
+        function spec(rule) { sub(/^.* \| /, "", rule); return rule }
+        FILENAME == "/dev/fd/3" {
+            if (length($0)) {
+                gsub(/%/, "%25"); gsub(/\t/, "%09")
+                rules[$0] = 1
+            }
+            next
+        }
+        $1 == "M" && ($4 in rules) {
+            target = spec($4)
+            key = target FS $3
+            if (seen[key]++) next
+            count[target]++
+            if ($2 ~ /^[0-9]+!?$/) { total[target] += $2; measured[target]++ }
+            if ($2 !~ /^[0-9]+$/) partial[target] = 1
+        }
+        END {
+            for (rule in rules) {
+                target = spec(rule)
+                printf "%.0f\t%d\t%d\t%d\t%s\n", total[target], count[target], measured[target], partial[target], rule
+            }
+        }
+    ' /dev/fd/3 "$journal" 3<<EOF
+${REPORT_RULES}
+EOF
+)"
+    while IFS=$'\t' read -r kb count measured partial rule; do
+        [[ -n "$rule" ]] || continue
+        rule="${rule//%09/$'\t'}"
+        rule="${rule//%25/%}"
+        source="${rule%% | *}"
+        source="${source##*/}"
+        spec="${rule#* | }"
+        if [[ "$count" -eq 0 ]]; then
+            missing=$((missing + 1))
+            no_matches+="${no_matches:+, }${source} (${spec})"
+            continue
+        fi
+        matched=1
+        if [[ "$sizes" -eq 0 ]]; then
+            printf '%5d  %s  %s\n' "$count" "$source" "$spec"
+        else
+            if [[ "$measured" -eq 0 ]]; then
+                size="$MSG_UI_SIZE_UNKNOWN"
+            elif [[ "$partial" -eq 1 ]]; then
+                size="≥ $(format_size_kb "$kb" floor)"
+            else
+                size="$(format_size_kb "$kb")"
+            fi
+            printf '%5d  %10s  %s  %s\n' "$count" "$size" "$source" "$spec"
+        fi
+    done < <(printf '%s\n' "$rows" | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2nr -k5,5)
+    if [[ "$matched" -eq 0 ]]; then printf '%s\n' "$MSG_REPORT_RULE_SUMMARY_EMPTY"; fi
+    if [[ "$missing" -gt 0 ]]; then
+        printf '%s (%s): %s\n' "$MSG_REPORT_RULE_NO_MATCH" "$missing" "$no_matches"
+    fi
+}
+
+# Internal v1 state: timestamp and complete on-disk total, then keyed path
+# (P) and rule count (R) records. A footer detects incomplete writes. Rules
+# use type|target so comments and line-number changes do not affect comparisons.
+build_report_state() {
+    local timestamp="$1" total_kb="$2" journal="${REPORT_JOURNAL:-/dev/null}"
+    printf 'tm-exclusions-state-v1\t%s\t%s\n' "$timestamp" "$total_kb" || return 1
+    LC_ALL=C awk -F '\t' '
+        $1 == "M" {
+            rule = $4
+            sub(/^.* \| /, "", rule)
+            if (!seen[rule FS $3]++) count[rule]++
+        }
+        $1 == "P" {
+            path = $3
+            sub(/\/+$/, "", path)
+            if (path == "") path = "/"
+            if (!(path in sizes) || $2 ~ /^[0-9]+$/) sizes[path] = $2
+        }
+        END {
+            for (path in sizes) printf "P\t%s\t%s\n", path, sizes[path]
+            for (rule in count) printf "R\t%s\t%d\n", rule, count[rule]
+        }
+    ' "$journal" || return 1
+    printf 'end\n'
+}
+
+report_state_diff() {
+    local previous="$1" current="$2" diff kind first second
+    diff="$(LC_ALL=C awk -F '\t' '
+        FNR == 1 {
+            if (ended == 0 && NR > 1) invalid = 1
+            if (NF != 3 || $1 != "tm-exclusions-state-v1" ||
+                $2 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9]$/ ||
+                $3 !~ /^([0-9]+|-)$/) invalid = 1
+            ended = 0
+            if (NR == 1) { date = $2; old_total = $3 }
+            else new_total = $3
+            next
+        }
+        $0 == "end" && !ended { ended = 1; next }
+        ended || NF != 3 || $2 == "" { invalid = 1; next }
+        $1 == "P" && $3 ~ /^([0-9]+!?|-)$/ {
+            if (FILENAME == "/dev/fd/3") old_paths[$2] = 1
+            else new_paths[$2] = $3
+            next
+        }
+        $1 == "R" && $3 ~ /^[0-9]+$/ {
+            if (FILENAME == "/dev/fd/3") old_rules[$2] = $3
+            else new_rules[$2] = $3
+            next
+        }
+        { invalid = 1 }
+        END {
+            if (invalid || !ended || date == "" || new_total == "") exit
+            print "date\t" date
+            for (path in new_paths) if (!(path in old_paths)) {
+                added++
+                if (new_paths[path] !~ /^[0-9]+$/) incomplete = 1
+                else {
+                    # A new descendant contributes no extra bytes if its
+                    # enclosing path is also newly excluded.
+                    parent = path
+                    covered = 0
+                    while (sub(/\/[^\/]+$/, "", parent)) {
+                        if (parent == "") parent = "/"
+                        if ((parent in new_paths) && !(parent in old_paths)) { covered = 1; break }
+                        if (parent == "/") break
+                    }
+                    if (!covered) kb += new_paths[path]
+                }
+            }
+            for (path in old_paths) if (!(path in new_paths)) gone++
+            if (added && !incomplete) printf "added\t%d\t%.0f\n", added, kb
+            else printf "added\t%d\n", added
+            printf "gone\t%d\n", gone
+            if (old_total != "-" && new_total != "-") print "total\t" old_total "\t" new_total
+            for (rule in new_rules) if (new_rules[rule] != old_rules[rule])
+                printf "rule\t%+d\t%s\n", new_rules[rule] - old_rules[rule], rule
+            for (rule in old_rules) if (!(rule in new_rules))
+                printf "rule\t-%d\t%s\n", old_rules[rule], rule
+        }
+    ' /dev/fd/3 "$current" 3< "$previous")" || return 0
+    local changes="" extra=""
+    while IFS=$'\t' read -r kind first second; do
+        case "$kind" in
+            date) printf '=== %s (%s) ===\n' "$MSG_REPORT_SINCE_LAST_RUN" "$first" ;;
+            added)
+                if [[ -n "$second" ]]; then extra=" (+$(format_size_kb "$second"))"; fi
+                printf '%s %s%s\n' "$MSG_REPORT_NEW_PATHS" "$first" "$extra"
+                ;;
+            gone) printf '%s %s\n' "$MSG_REPORT_GONE_PATHS" "$first" ;;
+            total)
+                printf '%s %s → %s\n' "$MSG_REPORT_SIZE_ONDISK" "$(format_size_kb "$first")" "$(format_size_kb "$second")"
+                ;;
+            rule) changes+="$second ($first)"$'\n' ;;
+        esac
+    done <<< "$diff"
+    if [[ -n "$changes" ]]; then
+        printf '%s\n' "$MSG_REPORT_CHANGED_RULES"
+        printf '%s' "$changes" | LC_ALL=C sort | while IFS= read -r second; do
+            second="${second//%09/$'\t'}"
+            printf '  %s\n' "${second//%25/%}"
+        done
+    fi
+}
+
+# Publish a complete owner-only snapshot in one rename. Scope history to the
+# resolved report destination, and leave special files and symlinks alone.
+save_report_state() (
+    local dest="$1" current="$2" staged
+    [[ ! -L "$dest" && ( ! -e "$dest" || ( -f "$dest" && -O "$dest" ) ) ]] || return 1
+    umask 077
+    staged="$(mktemp "${dest}.XXXXXX")" || return 1
+    trap 'rm -f -- "$staged"' EXIT
+    cat -- "$current" > "$staged" && mv -f -- "$staged" "$dest"
+)
 # Details lines grouped under `── Category ──` subheadings, categories in order
 # of first appearance and lines in processing order (#46).
 group_report_details() {
@@ -4693,13 +4941,14 @@ group_report_details() {
 generate_report() {
     RULE_CONTEXT=""
     RULE_CATEGORY=""
+    resolve_report_matches
     local report="" console_report=""
     local dry_run_note=""
     local excluded_label="${MSG_REPORT_EXCLUDED}"
     local inv du_sec size_lines out_path archived_path path_total path_dirs p szk sh total_k desk_copy
     local space_label banner_path report_saved=0 space_line="" tip_path=""
     local ondisk_disp="" blocked_disp="" ondisk_kinds=AN ondisk_line="" blocked_line="" quiet_report=""
-    local stdout_tty=0
+    local stdout_tty=0 timestamp summary state="" state_path history ondisk_kb="-"
     # Evaluated here, in the main shell: inside $(...) stdout is a pipe and
     # [[ -t 1 ]] would always be false.
     [[ -t 1 ]] && stdout_tty=1
@@ -4784,6 +5033,7 @@ Total (sum of du -sk, KiB): ${total_k}
         if [[ "${DRY_RUN}" -eq 1 || "${MODE}" = "report-only" ]]; then ondisk_kinds=A; fi
         space_figure "$ondisk_kinds"
         ondisk_disp="$SPACE_FIG"
+        if [[ "$EXCL_UNKNOWN" -eq 0 ]]; then ondisk_kb="$EXCL_TOTAL_KB"; fi
         ondisk_line="
 ${MSG_REPORT_SIZE_ONDISK} ${ondisk_disp}"
         if [[ $((BLKD_TRACKED + BLKD_UNTRACKED)) -gt 0 ]]; then
@@ -4817,11 +5067,12 @@ ${space_label} ${SPACE_EXCL_DISP}"
         }
     fi
 
+    timestamp="$(date '+%Y-%m-%d %H:%M:%S')"
     report="${MSG_REPORT_TITLE}
 Host: $(hostname 2>/dev/null || echo unknown)
 User: $(id -un 2>/dev/null || echo unknown)
 ${PROGRAM_NAME} $(display_version)
-Date: $(date '+%Y-%m-%d %H:%M:%S')
+Date: ${timestamp}
 Mode: ${MODE}${dry_run_note}
 
 ${MSG_REPORT_CHECKED} ${TOTAL_CHECKED}
@@ -4855,28 +5106,32 @@ Details:
 $(group_report_details)"
     fi
 
-    report="${report}
+    summary="$(report_rule_summary)"
+    report+="
 
-=== ${MSG_REPORT_RULE_SUMMARY} ==="
-    if [[ -n "$RULE_SUMMARY" ]]; then
-        local summary
-        summary="$(awk '
-            NF { if (!($0 in counts)) keys[++n] = $0; counts[$0]++ }
-            END { for (i = 1; i <= n; i++) printf "%d\t%s\n", counts[keys[i]], keys[i] }
-        ' <<EOF
-${RULE_SUMMARY}
-EOF
-)"
-        report+=$'\n'"${summary}"
-    else
-        report="${report}
-${MSG_REPORT_RULE_SUMMARY_EMPTY}"
-    fi
+=== ${MSG_REPORT_RULE_SUMMARY} ===
+${summary}"
 
     # Write the report before the banner so the banner only advertises a file
     # that really exists (#44).
+    state_path="${out_path}.tm-exclusions-state"
+    if [[ "$MODE" != uninstall && $((TOTAL_ERRORS + TOTAL_BLOCKED)) -eq 0 &&
+        "$REPORT_JOURNAL_FAILED" -eq 0 && ( ! -e "$out_path" || -f "$out_path" ) ]]; then
+        if make_tmp_file state report-state 2>/dev/null && build_report_state "$timestamp" "$ondisk_kb" > "$state"; then
+            if [[ -f "$state_path" && -O "$state_path" && ! -L "$state_path" ]]; then
+                history="$(report_state_diff "$state_path" "$state")"
+                if [[ -n "$history" ]]; then report+=$'\n\n'"$history"; fi
+            fi
+        else
+            log_error "$MSG_ERROR_REPORT_STATE_WRITE $state_path"
+            state=""
+        fi
+    fi
     if write_private_report "${out_path}" "$report"; then
         report_saved=1
+        if [[ -n "$state" ]] && ! save_report_state "$state_path" "$state" 2>/dev/null; then
+            log_error "$MSG_ERROR_REPORT_STATE_WRITE $state_path"
+        fi
         if [[ -n "${archived_path}" ]]; then
             log_info "${MSG_REPORT_ARCHIVED} ${archived_path}"
         fi
