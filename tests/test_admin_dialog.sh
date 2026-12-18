@@ -349,6 +349,27 @@ STUB
     assert_eq 0 "$(grep -c . "$STATE/su_calls")" "invalid account name: su never invoked"
     assert_eq 2 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "invalid account name: both changes are Blocked"
 
+    # sudo -n passes (cached or NOPASSWD for other commands) yet refuses tmutil,
+    # in a run without terminal: one error, the other path blocked, one sudo call.
+    cp "$BIN/sudo" "$WORK/sudo.refusing"
+    cat > "$BIN/sudo" <<'STUB'
+#!/bin/sh
+case "$1" in
+    -v) exit 0 ;;
+    -n) exit 0 ;;
+esac
+printf '%s\n' "$*" >> "$TEST_STATE/sudo_calls"
+echo "Sorry, user tester is not allowed to execute '/usr/bin/tmutil $*' as root on host." >&2
+exit 1
+STUB
+    chmod +x "$BIN/sudo"
+    reset included; : > "$STATE/sudo_calls"; : > "$STATE/su_calls"
+    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_cli 1 "$OUT" --quiet </dev/null
+    assert_eq 1 "$(grep -c . "$STATE/sudo_calls")" "refusal with a passing sudo -n: sudo tried once"
+    assert_eq 1 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "refusal with a passing sudo -n: one error"
+    assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "refusal with a passing sudo -n: the other path is blocked"
+    cp "$WORK/sudo.refusing" "$BIN/sudo"
+
     # An explicit sudo route is never replaced: one error, the rest blocked.
     reset included; : > "$STATE/sudo_calls"; : > "$STATE/su_calls"
     TM_EXCLUSIONS_PRIV_ROUTE=sudo run_pty bash "$TM_EXCLUSIONS" --quiet || true

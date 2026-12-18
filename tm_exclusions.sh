@@ -96,6 +96,9 @@ SUDO_KEEPALIVE_PID=""
 INTERACTIVE_TTY=0
 # 1 after a sudo prompt failed: later paths are blocked without a new prompt.
 SUDO_PROMPT_FAILED=0
+# 1 once sudoers refused tmutil for this user: sudo is never retried (even when
+# `sudo -n true` still passes).
+SUDO_POLICY_DENIED=0
 # How privileged tmutil calls are authorized: sudo | admin-dialog | none.
 # Resolved once in main by priv_route.
 PRIV_ROUTE=sudo
@@ -1941,6 +1944,7 @@ sudo_refresh() {
 sudo_usable() {
     # The authorization window is the prompt: nothing to check before it opens.
     priv_route_queued && return 0
+    [[ "${SUDO_POLICY_DENIED}" -eq 0 ]] || return 1
     if sudo -n true 2>/dev/null; then
         return 0
     fi
@@ -1998,6 +2002,7 @@ sudo_refused_by_policy() {
 # otherwise (explicit sudo/none route included: the user's choice is kept).
 sudo_policy_fallback() {
     SUDO_PROMPT_FAILED=1
+    SUDO_POLICY_DENIED=1
     case "${TM_EXCLUSIONS_PRIV_ROUTE:-auto}" in auto) ;; *) return 1 ;; esac
     [[ "${INTERACTIVE_TTY}" -eq 1 ]] || return 1
     [[ -x /usr/bin/su ]] || return 1
