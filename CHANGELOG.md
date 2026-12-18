@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **The previous report is archived instead of overwritten.** When the saved report file already exists, it is renamed to `report_YYYYMMDD.txt` (the date it was written) in the same directory before the new report is created; a same-day collision gets a `_2`, `_3`… suffix. Covered by `tests/test_report_archive.sh`.
 - The default catalog covers NuGet global packages and generated project directories for Elixir, Haskell, Bower, CMake, Dart/Flutter, Zig, Elm, and Godot. Project markers qualify the guarded rules. Catalog tests protect every commented opt-in path and pattern. ([#186](https://github.com/qveys/tm-exclusions/issues/186), [#188](https://github.com/qveys/tm-exclusions/issues/188), [#214](https://github.com/qveys/tm-exclusions/issues/214), [#233](https://github.com/qveys/tm-exclusions/issues/233), [#238](https://github.com/qveys/tm-exclusions/issues/238), [#243](https://github.com/qveys/tm-exclusions/issues/243))
 
 ### Changes
