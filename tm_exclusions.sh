@@ -4273,7 +4273,8 @@ write_private_report() {
 # rename so no world-readable copy is kept. Prints the archive path on success;
 # returns non-zero when the rename fails (the caller warns and still writes).
 archive_previous_report() {
-    local dest="$1" dir stamp archive tmp n=1
+    local dest="$1" dir stamp archive tmp dest_base n=1
+    dest_base="$(printf '%s' "${1##*/}" | tr '[:upper:]' '[:lower:]')"
     # A symbolic link is left alone: the new report is written through it, so
     # renaming the link itself would leave the old report at its target.
     [[ -f "${dest}" && ! -L "${dest}" ]] || return 0
@@ -4311,7 +4312,9 @@ archive_previous_report() {
         n=$((n + 1))
         # The report's own name is free at this point (it was just renamed
         # away) but is where the new report goes: never archive onto it.
-        if [[ "${archive##*/}" = "${dest##*/}" ]]; then continue; fi
+        # Compared case-insensitively: the default macOS volume folds case, so
+        # REPORT_20260102.TXT and report_20260102.txt are the same file.
+        if [[ "$(printf '%s' "${archive##*/}" | tr '[:upper:]' '[:lower:]')" = "${dest_base}" ]]; then continue; fi
         if [[ -e "${archive}" || -L "${archive}" ]]; then continue; fi
         if ln -- "${tmp}" "${archive}" 2>/dev/null; then
             rm -f -- "${tmp}" 2>/dev/null || true

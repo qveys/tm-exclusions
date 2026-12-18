@@ -164,6 +164,17 @@ assert_file_contains "$TEST_DIR/selfname/report_20260102.txt" "Host:" \
     "the new report is written under the requested name"
 
 echo ""
+echo "--- A report named like its archive in another letter case keeps both reports ---"
+mkdir -p "$TEST_DIR/casename"
+printf 'CASE OLD\n' > "$TEST_DIR/casename/REPORT_20260102.TXT"
+age_file "$TEST_DIR/casename/REPORT_20260102.TXT" 202601020800
+TM_EXCLUSIONS_REPORT="$TEST_DIR/casename/REPORT_20260102.TXT" bash "$TM_EXCLUSIONS" --report-only > "$TEST_DIR/out-casename" 2>&1 || true
+assert_file_contains "$TEST_DIR/casename/report_20260102_2.txt" "CASE OLD" \
+    "the old report is kept under a distinct archive name"
+assert_file_contains "$TEST_DIR/casename/REPORT_20260102.TXT" "Host:" \
+    "the new report is written under the requested name"
+
+echo ""
 echo "--- A restore never overwrites a report published meanwhile ---"
 mkdir -p "$TEST_DIR/publish"
 printf 'PUBLISH OLD\n' > "$TEST_DIR/publish/chmod_fail_report.txt"
