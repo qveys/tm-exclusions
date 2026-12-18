@@ -4309,6 +4309,9 @@ archive_previous_report() {
         archive="${dir}/report_${stamp}.txt"
         [[ "${n}" -eq 1 ]] || archive="${dir}/report_${stamp}_${n}.txt"
         n=$((n + 1))
+        # The report's own name is free at this point (it was just renamed
+        # away) but is where the new report goes: never archive onto it.
+        if [[ "${archive##*/}" = "${dest##*/}" ]]; then continue; fi
         if [[ -e "${archive}" || -L "${archive}" ]]; then continue; fi
         if ln -- "${tmp}" "${archive}" 2>/dev/null; then
             rm -f -- "${tmp}" 2>/dev/null || true
@@ -4876,8 +4879,12 @@ ${MSG_REPORT_RULE_SUMMARY_EMPTY}"
         fi
     elif [[ -n "${archived_path}" ]]; then
         # The new report could not be written: put the previous one back so a
-        # failed run never leaves the destination empty.
-        mv -f -- "${archived_path}" "${out_path}" 2>/dev/null || true
+        # failed run never leaves the destination empty. A destination that
+        # holds content now (published by a concurrent run) is left alone; the
+        # previous report then stays in its archive.
+        if [[ ! -s "${out_path}" ]]; then
+            mv -f -- "${archived_path}" "${out_path}" 2>/dev/null || true
+        fi
     fi
 
     if [[ "${UI}" -eq 1 ]]; then

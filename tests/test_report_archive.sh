@@ -149,6 +149,39 @@ for f in "$TEST_DIR"/restore/report_*.txt; do [[ -e "$f" ]] && archives=$((archi
 assert_eq "0" "$archives" "no stray archive is left after the restore"
 
 echo ""
+echo "--- A report already named like its own archive keeps both reports ---"
+mkdir -p "$TEST_DIR/selfname"
+printf 'SELF OLD\n' > "$TEST_DIR/selfname/report_20260102.txt"
+age_file "$TEST_DIR/selfname/report_20260102.txt" 202601020800
+(cd "$TEST_DIR/selfname" && TM_EXCLUSIONS_REPORT=./report_20260102.txt bash "$TM_EXCLUSIONS" --report-only > "$TEST_DIR/out-selfname" 2>&1) || true
+assert_file_contains "$TEST_DIR/selfname/report_20260102_2.txt" "SELF OLD" \
+    "the old report goes to the next free archive name"
+assert_file_contains "$TEST_DIR/selfname/report_20260102.txt" "Host:" \
+    "the new report is written under the requested name"
+
+echo ""
+echo "--- A restore never overwrites a report published meanwhile ---"
+mkdir -p "$TEST_DIR/publish"
+printf 'PUBLISH OLD\n' > "$TEST_DIR/publish/chmod_fail_report.txt"
+age_file "$TEST_DIR/publish/chmod_fail_report.txt" 202601060800
+cat > "$TEST_DIR/chmod-bin/chmod" <<STUB
+#!/bin/bash
+# The previous report is chmodded under its own name first (still non-empty).
+# When the new empty file is chmodded, simulate a concurrent run publishing
+# its report there, then fail so the restore path runs.
+case "\$*" in *publish/chmod_fail_report.txt)
+    if [ -s "$TEST_DIR/publish/chmod_fail_report.txt" ]; then exec "$REAL_CHMOD" "\$@"; fi
+    printf 'PUBLISHED BY ANOTHER RUN\n' > "$TEST_DIR/publish/chmod_fail_report.txt"; exit 1 ;; esac
+exec "$REAL_CHMOD" "\$@"
+STUB
+PATH="$TEST_DIR/chmod-bin:$PATH" TM_EXCLUSIONS_REPORT="$TEST_DIR/publish/chmod_fail_report.txt" \
+    bash "$TM_EXCLUSIONS" --report-only > "$TEST_DIR/out-publish" 2>&1 || true
+assert_file_contains "$TEST_DIR/publish/chmod_fail_report.txt" "PUBLISHED BY ANOTHER RUN" \
+    "the report published meanwhile is kept"
+assert_file_contains "$TEST_DIR/publish/report_20260106.txt" "PUBLISH OLD" \
+    "the previous report stays safe in its archive"
+
+echo ""
 echo "--- A dangling symlink holding the archive name is never replaced ---"
 mkdir -p "$TEST_DIR/dangling"
 printf 'DANGLING OLD\n' > "$TEST_DIR/dangling/mine.txt"
