@@ -91,6 +91,40 @@ assert_true "Desktop copy replaced by the new report" \
     not grep -q "OLD DESKTOP" "$HOME/Desktop/tm-exclusions_last_report.txt"
 
 echo ""
+echo "--- Archive is owner-only even when the previous report was 0644 ---"
+printf 'WORLD READABLE\n' > "$LAST"
+chmod 644 "$LAST"
+age_file "$LAST" 202601040800
+run_cli 0 "$TEST_DIR/out-mode" --report-only
+assert_file_contains "$CONF_DIR/report_20260104.txt" "WORLD READABLE" "0644 report is archived"
+mode="$(stat -f '%Lp' "$CONF_DIR/report_20260104.txt" 2>/dev/null || stat -c '%a' "$CONF_DIR/report_20260104.txt")"
+assert_eq "600" "$mode" "archive of a 0644 report is set to 0600"
+
+echo ""
+echo "--- Symbolic link destination is written through, not archived ---"
+mkdir -p "$TEST_DIR/linkdir"
+printf 'LINK TARGET OLD\n' > "$TEST_DIR/linkdir/target.txt"
+ln -s "$TEST_DIR/linkdir/target.txt" "$TEST_DIR/linkdir/link.txt"
+TM_EXCLUSIONS_REPORT="$TEST_DIR/linkdir/link.txt" run_cli 0 "$TEST_DIR/out-link" --report-only
+assert_true "the link is still a symbolic link" test -L "$TEST_DIR/linkdir/link.txt"
+assert_true "the link target holds the new report" not grep -q "LINK TARGET OLD" "$TEST_DIR/linkdir/target.txt"
+archives=0
+for f in "$TEST_DIR"/linkdir/report_*.txt; do [[ -e "$f" ]] && archives=$((archives + 1)); done
+assert_eq "0" "$archives" "no archive is created for a symbolic link"
+
+echo ""
+echo "--- Archive failure is counted in the saved report ---"
+mkdir -p "$TEST_DIR/rodir"
+printf 'RO DIR OLD\n' > "$TEST_DIR/rodir/mine.txt"
+chmod 555 "$TEST_DIR/rodir"
+TM_EXCLUSIONS_REPORT="$TEST_DIR/rodir/mine.txt" bash "$TM_EXCLUSIONS" --report-only > "$TEST_DIR/out-rodir" 2>&1 || true
+chmod 755 "$TEST_DIR/rodir"
+assert_output_contains "Could not archive the previous report" "archive failure is warned about" \
+    cat "$TEST_DIR/out-rodir"
+assert_true "saved report no longer holds the old content" not grep -q "RO DIR OLD" "$TEST_DIR/rodir/mine.txt"
+assert_true "saved report counts the archive error" grep -Eq '^Errors:[[:space:]]*[1-9]' "$TEST_DIR/rodir/mine.txt"
+
+echo ""
 echo "--- French locale announces the archive ---"
 printf 'FR OLD\n' > "$LAST"
 age_file "$LAST" 202601030800

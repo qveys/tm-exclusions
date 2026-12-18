@@ -4268,11 +4268,15 @@ write_private_report() {
 # YYYYMMDD is the date the previous report was written (its mtime). When that
 # name is taken (several runs on one day), _2, _3, ... is appended so no
 # archive is overwritten. Nothing happens when the destination is absent or is
-# not a regular file (/dev/null, a FIFO). Prints the archive path on success;
+# not a regular file (/dev/null, a FIFO) or is a symbolic link (the new report
+# is written through the link). The previous report is set to 0600 before the
+# rename so no world-readable copy is kept. Prints the archive path on success;
 # returns non-zero when the rename fails (the caller warns and still writes).
 archive_previous_report() {
     local dest="$1" dir stamp archive n=1
-    [[ -f "${dest}" ]] || return 0
+    # A symbolic link is left alone: the new report is written through it, so
+    # renaming the link itself would leave the old report at its target.
+    [[ -f "${dest}" && ! -L "${dest}" ]] || return 0
     dir="$(dirname "${dest}")"
     # BSD stat (macOS) first, then GNU date -r FILE; GNU `stat -f` means
     # something else, so only an 8-digit answer is trusted.
@@ -4290,6 +4294,9 @@ archive_previous_report() {
         n=$((n + 1))
         archive="${dir}/report_${stamp}_${n}.txt"
     done
+    # Owner-only before the rename (#149): an older 0644 report must not stay
+    # world-readable in an archive that is never pruned. chmod keeps the mtime.
+    chmod 600 "${dest}" 2>/dev/null || return 1
     mv -- "${dest}" "${archive}" 2>/dev/null || return 1
     printf '%s' "${archive}"
 }
@@ -4765,6 +4772,17 @@ ${space_label} ${SPACE_EXCL_DISP}"
     fi
     size_lines="${ondisk_line}${space_line}${blocked_line}"
 
+    # Archive the previous report before the new text is assembled, so an
+    # archive failure counted by record_error shows in the saved report too.
+    out_path="$(resolve_report_out_path)"
+    archived_path=""
+    if [[ -f "${out_path}" ]]; then
+        archived_path="$(archive_previous_report "${out_path}")" || {
+            archived_path=""
+            record_error "${MSG_ERROR_REPORT_ARCHIVE} ${out_path}"
+        }
+    fi
+
     report="${MSG_REPORT_TITLE}
 Host: $(hostname 2>/dev/null || echo unknown)
 User: $(id -un 2>/dev/null || echo unknown)
@@ -4823,14 +4841,6 @@ ${MSG_REPORT_RULE_SUMMARY_EMPTY}"
 
     # Write the report before the banner so the banner only advertises a file
     # that really exists (#44).
-    out_path="$(resolve_report_out_path)"
-    archived_path=""
-    if [[ -f "${out_path}" ]]; then
-        archived_path="$(archive_previous_report "${out_path}")" || {
-            archived_path=""
-            record_error "${MSG_ERROR_REPORT_ARCHIVE} ${out_path}"
-        }
-    fi
     if write_private_report "${out_path}" "$report"; then
         report_saved=1
         if [[ -n "${archived_path}" ]]; then
