@@ -97,7 +97,8 @@ chmod 644 "$LAST"
 age_file "$LAST" 202601040800
 run_cli 0 "$TEST_DIR/out-mode" --report-only
 assert_file_contains "$CONF_DIR/report_20260104.txt" "WORLD READABLE" "0644 report is archived"
-mode="$(stat -f '%Lp' "$CONF_DIR/report_20260104.txt" 2>/dev/null || stat -c '%a' "$CONF_DIR/report_20260104.txt")"
+# GNU stat first: on Linux `stat -f` is a filesystem query that also succeeds.
+mode="$(stat -c '%a' "$CONF_DIR/report_20260104.txt" 2>/dev/null || stat -f '%Lp' "$CONF_DIR/report_20260104.txt")"
 assert_eq "600" "$mode" "archive of a 0644 report is set to 0600"
 
 echo ""
@@ -123,6 +124,29 @@ assert_output_contains "Could not archive the previous report" "archive failure 
     cat "$TEST_DIR/out-rodir"
 assert_true "saved report no longer holds the old content" not grep -q "RO DIR OLD" "$TEST_DIR/rodir/mine.txt"
 assert_true "saved report counts the archive error" grep -Eq '^Errors:[[:space:]]*[1-9]' "$TEST_DIR/rodir/mine.txt"
+
+echo ""
+echo "--- A failed write restores the previous report ---"
+mkdir -p "$TEST_DIR/restore"
+printf 'RESTORE ME\n' > "$TEST_DIR/restore/chmod_fail_report.txt"
+age_file "$TEST_DIR/restore/chmod_fail_report.txt" 202601050800
+mkdir -p "$TEST_DIR/chmod-bin"
+REAL_CHMOD="$(command -v chmod)"
+cat > "$TEST_DIR/chmod-bin/chmod" <<STUB
+#!/bin/bash
+# Fails only for the new (still empty) report; the previous one is chmodded
+# before the rename under its own name and must keep working.
+case "\$*" in *chmod_fail_report.txt) [ -s "$TEST_DIR/restore/chmod_fail_report.txt" ] && exec "$REAL_CHMOD" "\$@"; exit 1 ;; esac
+exec "$REAL_CHMOD" "\$@"
+STUB
+"$REAL_CHMOD" +x "$TEST_DIR/chmod-bin/chmod"
+PATH="$TEST_DIR/chmod-bin:$PATH" TM_EXCLUSIONS_REPORT="$TEST_DIR/restore/chmod_fail_report.txt" \
+    bash "$TM_EXCLUSIONS" --report-only > "$TEST_DIR/out-restore" 2>&1 || true
+assert_file_contains "$TEST_DIR/restore/chmod_fail_report.txt" "RESTORE ME" \
+    "previous report is back in place after the new write failed"
+archives=0
+for f in "$TEST_DIR"/restore/report_*.txt; do [[ -e "$f" ]] && archives=$((archives + 1)); done
+assert_eq "0" "$archives" "no stray archive is left after the restore"
 
 echo ""
 echo "--- A dangling symlink holding the archive name is never replaced ---"
