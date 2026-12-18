@@ -166,6 +166,8 @@ test: ## Run all test suites
 	@echo "Running optional tmux interface tests..."
 	@$(TEST_BASH) tests/test_tmux_ui.sh
 	@$(TEST_BASH) tests/test_status_prefetch.sh
+	@echo "Running verify-adds tests..."
+	@$(TEST_BASH) tests/test_verify_adds.sh
 	@echo "Running trace tests..."
 	@$(TEST_BASH) tests/test_trace.sh
 	@echo "Running home edge case tests..."
@@ -236,6 +238,7 @@ lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 	@shellcheck -x -s bash tests/test_tmp_signal.sh
 	@shellcheck -x -s bash tests/test_tmux_ui.sh
 	@shellcheck -x -s bash tests/test_status_prefetch.sh
+	@shellcheck -x -s bash tests/test_verify_adds.sh
 	@shellcheck -x -s bash scripts/test-shim.sh
 	@shellcheck -x -s bash tests/test_shim_security.sh
 	@shellcheck -x -s bash tests/test_trace.sh

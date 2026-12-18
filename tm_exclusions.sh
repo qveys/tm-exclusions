@@ -36,6 +36,8 @@ QUIET=0
 VERBOSE=0
 BATCH_EVENTS=""
 FORCE=0
+VERIFY_ADDS=0         # --verify-adds: re-read the status after each successful add
+VERIFY_ADDS_SEEN=0    # --verify-adds present anywhere (set by prescan_args, even after --list/--edit/--init)
 LANG_OVERRIDE=""
 CURRENT_LANG="en"
 DRY_RUN=0
@@ -2991,6 +2993,27 @@ record_error() {
     add_report_line "ERROR $*"
 }
 
+# --verify-adds: after a successful add, read the effective status again (one
+# extra tmutil call, never the prefetch cache). Returns 0 when the path reads
+# as excluded or verification is off or simulated; otherwise reports the
+# failure (distinct messages, kind B size journal) and returns 1. It never
+# retries, removes or asks for privileges.
+verify_added_exclusion() {
+    local path="$1" rc=0 msg
+    [[ "$VERIFY_ADDS" -eq 1 && "$HAS_TMUTIL" -eq 1 ]] || return 0
+    tm_read_status "$path" || rc=$?
+    [[ "$rc" -ne 0 ]] || return 0
+    if [[ "$rc" -eq 1 ]]; then
+        msg="$MSG_VERIFY_STILL_INCLUDED $path"
+    else
+        msg="$MSG_VERIFY_UNREADABLE $path"
+    fi
+    excl_track_path "$path" B
+    record_error "$msg"
+    trace_event ERROR "$msg"
+    return 1
+}
+
 record_blocked() {
     TOTAL_BLOCKED=$((TOTAL_BLOCKED + 1))
     log_error "$*"
@@ -3236,7 +3259,9 @@ RESULTS
         fi
         status="${rcs[i]:-1}"
         if [[ "${ADMIN_Q_OP[i]}" = add ]]; then
-            if [[ "$status" = 0 ]]; then
+            if [[ "$status" = 0 ]] && ! verify_added_exclusion "$path"; then
+                :   # reported as an error by verify_added_exclusion
+            elif [[ "$status" = 0 ]]; then
                 TOTAL_EXCLUDED=$((TOTAL_EXCLUDED + 1))
                 excl_track_path "$path"
                 log_path_result apply "$path" "  $MSG_APPLYING $(path_suffix "$size_col" "$path")"
@@ -3375,7 +3400,9 @@ process_path() {
         trace_event WOULD "$path"
     else
         if tm_add_exclusion "$path"; then tm_rc=0; else tm_rc=$?; fi
-        if [[ "$tm_rc" -eq 0 ]]; then
+        if [[ "$tm_rc" -eq 0 ]] && ! verify_added_exclusion "$path"; then
+            :   # reported as an error by verify_added_exclusion
+        elif [[ "$tm_rc" -eq 0 ]]; then
             TOTAL_EXCLUDED=$((TOTAL_EXCLUDED + 1))
             excl_track_path "$path"
             log_path_result apply "$path" "  $MSG_APPLYING $(path_suffix "$size_col" "$path")"
@@ -4948,6 +4975,7 @@ show_help() {
     echo "${MSG_HELP_VERBOSE}"
     echo "${MSG_HELP_TRACE}"
     echo "${MSG_HELP_FORCE}"
+    echo "${MSG_HELP_VERIFY_ADDS}"
     echo "${MSG_HELP_DESKTOP_REPORT}"
     echo "${MSG_HELP_INVENTORY}"
     echo "${MSG_HELP_EXPORT_BREWFILE}"
@@ -5070,6 +5098,9 @@ prescan_args() {
             --export-brewfile=*)
                 export_requested=1
                 ;;
+            --verify-adds)
+                VERIFY_ADDS_SEEN=1
+                ;;
         esac
         shift
     done
@@ -5106,6 +5137,9 @@ parse_args() {
                 ;;
             --force)
                 FORCE=1
+                ;;
+            --verify-adds)
+                VERIFY_ADDS=1
                 ;;
             --desktop-report)
                 DESKTOP_REPORT=1
@@ -5229,6 +5263,14 @@ main() {
     if [[ "$FORCE" -eq 1 && "$CONFIG_CMD" != help && "$CONFIG_CMD" != version ]] &&
         [[ "$MODE" != uninstall || -n "$CONFIG_CMD" ]]; then
         log_error "$MSG_ERROR_FORCE_REQUIRES_UNINSTALL"
+        exit 1
+    fi
+
+    # VERIFY_ADDS_SEEN, not VERIFY_ADDS: --list/--edit/--init stop parse_args,
+    # so a later --verify-adds must still be refused before any side effect.
+    if [[ "$VERIFY_ADDS_SEEN" -eq 1 && "$CONFIG_CMD" != help && "$CONFIG_CMD" != version ]] &&
+        [[ "$MODE" != apply || "$DRY_RUN" -eq 1 || -n "$CONFIG_CMD" || -n "${EXPORT_BREWFILE}" ]]; then
+        log_error "$MSG_ERROR_VERIFY_REQUIRES_APPLY"
         exit 1
     fi
 
