@@ -442,6 +442,8 @@ After processing all paths, a human-readable report is saved; stdout receives a 
 The report holds no `tmutil` listing: `tmutil` has no verb that lists exclusions (only `addexclusion`, `removeexclusion` and `isexcluded`), so the tool only ever calls those three. Missing configured paths are counted and retained in the
 saved detail list with their rule context; default stdout only shows their count.
 
+**Report history.** Before the primary report is written, `archive_previous_report()` renames an existing regular file to `report_YYYYMMDD.txt` in the same directory (`YYYYMMDD` = the previous file's modification date; `_2`, `_3`… is appended when that name is taken, so an archive is never overwritten). A rename failure is recorded as a warning and the new report is still written. Non-regular destinations (`/dev/null`, a FIFO) and the Desktop copy are never archived. The `mv` keeps the `0600` mode of the previous report.
+
 **Report path overrides** (precedence: CLI > environment > config `setting` > built-in default)
 
 | Source | Effect |
