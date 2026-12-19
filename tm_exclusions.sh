@@ -2044,7 +2044,8 @@ EOF
 }
 
 # After sudoers refused a privileged tmutil call: later paths must not retry it
-# (SUDO_PROMPT_FAILED blocks them in sudo_usable). Returns 0 after switching to
+# (SUDO_POLICY_DENIED blocks them in sudo_usable and sudo_refresh, even when
+# `sudo -n true` still passes). Returns 0 after switching to
 # the authorization window, which needs an auto route, an interactive run, a
 # graphical session and osascript; returns 1 otherwise (explicit sudo/none route
 # included: the user's choice is kept).
