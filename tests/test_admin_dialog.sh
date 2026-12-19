@@ -219,6 +219,68 @@ write_functions_file "$FUNCS"
 ) 2>/dev/null || true
 assert_eq 3 "$(cat "$STATE/qcount" 2>/dev/null)" "duplicate (op, target) is queued once"
 
+# Only sudo's own refusal lines count, not a tmutil message quoting such words.
+(
+    # shellcheck disable=SC1090
+    source "$FUNCS"
+    require_functions sudo_refused_by_policy
+    refused() { sudo_refused_by_policy "$1" && echo yes || echo no; }
+    {
+        refused "Sorry, user tester is not allowed to execute '/usr/bin/tmutil addexclusion -p /x' as root on host."
+        refused "Sorry, user tester may not run sudo on host."
+        refused "tester is not in the sudoers file.  This incident will be reported."
+        refused "tmutil: /var/cache/worker may not run sudo: bad path"
+        refused "tmutil: /srv/a is not allowed to execute here"
+        refused "/srv/b is not in the sudoers file"
+        refused "$(printf 'warning: slow\nSorry, user tester is not allowed to execute x as root')"
+        refused "tmutil: /Volumes/Dev/cache is not in the sudoers file today: Operation not permitted"
+        refused "tester is not allowed to run sudo on host."
+        refused "$(printf 'tester is not allowed to run sudo on host.\r')"
+        refused "tester is not in the sudoers file"
+    } > "$STATE/refused_cases"
+) 2>/dev/null || true
+assert_eq "yes yes yes no no no yes no yes yes yes" "$(tr '\n' ' ' < "$STATE/refused_cases" 2>/dev/null | sed 's/ $//')" \
+    "sudo refusal is recognised only from sudo's own lines"
+
+# The refresh loop ends by itself when `sudo -n -v` meets a sudoers refusal.
+(
+    # shellcheck disable=SC1090
+    source "$FUNCS"
+    require_functions sudo_keepalive_start sudo_refused_by_policy
+    # shellcheck disable=SC2317  # called by the sourced functions
+    sleep() { command sleep 0.05; }
+    # shellcheck disable=SC2317,SC2329
+    sudo() {
+        case "$*" in
+            "-n true") return 0 ;;
+            "-n -v") echo v >> "$STATE/keepalive_v"; echo "Sorry, user tester may not run sudo on host." >&2; return 1 ;;
+        esac
+    }
+    : > "$STATE/keepalive_v"
+    # shellcheck disable=SC2034  # read by the sourced functions
+    HAS_TMUTIL=1; SUDO_KEEPALIVE_PID=""
+    sudo_keepalive_start
+    command sleep 0.6
+    if kill -0 "$SUDO_KEEPALIVE_PID" 2>/dev/null; then echo alive; kill "$SUDO_KEEPALIVE_PID"; else echo stopped; fi > "$STATE/keepalive_loop"
+) >/dev/null 2>&1 || true
+assert_eq stopped "$(cat "$STATE/keepalive_loop" 2>/dev/null)" "refresh loop ends on a sudoers refusal"
+assert_eq 1 "$(grep -c v "$STATE/keepalive_v")" "refresh loop asked sudo -v once"
+
+# After a refusal the credential refresh loop is stopped.
+(
+    # shellcheck disable=SC1090
+    source "$FUNCS"
+    require_functions sudo_policy_fallback sudo_keepalive_stop
+    TM_EXCLUSIONS_PRIV_ROUTE=sudo
+    sleep 30 &
+    SUDO_KEEPALIVE_PID=$!
+    kpid="$SUDO_KEEPALIVE_PID"
+    sudo_policy_fallback || true
+    sleep 0.3
+    if kill -0 "$kpid" 2>/dev/null; then echo alive; kill "$kpid"; else echo stopped; fi > "$STATE/keepalive_state"
+) >/dev/null 2>&1 || true
+assert_eq stopped "$(cat "$STATE/keepalive_state" 2>/dev/null)" "sudoers refusal stops the sudo refresh loop"
+
 # The size journal gets each queued path's own size, not the last one measured.
 SA="$SYS/size a"; SB="$SYS/size b"
 mkdir -p "$SA" "$SB"
@@ -288,6 +350,137 @@ else
     printf '#!/bin/sh\nexit 0\n' > "$BIN/dseditgroup"
     TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --quiet || true
     assert_eq 0 "$(osa_count)" "auto on a terminal, admin-group member: sudo route kept"
+
+    # An admin-group member whose sudoers policy refuses tmutil: `sudo -v`
+    # works, `sudo -n true` and `sudo tmutil …` do not.
+    cat > "$BIN/sudo" <<'STUB'
+#!/bin/sh
+case "$1" in
+    -v) exit 0 ;;
+    -n) exit 1 ;;
+esac
+printf '%s\n' "$*" >> "$TEST_STATE/sudo_calls"
+echo "Sorry, user tester is not allowed to execute '/usr/bin/tmutil $*' as root on host." >&2
+exit 1
+STUB
+    chmod +x "$BIN/sudo"
+
+    # Auto route, graphical session: the window replaces sudo, no repeated error.
+    reset included; : > "$STATE/sudo_calls"
+    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    assert_eq 1 "$(grep -c . "$STATE/sudo_calls")" "sudoers refusal: sudo tried once, not once per path"
+    assert_eq 1 "$(osa_count)" "sudoers refusal on a terminal: one authorization window"
+    assert_eq 2 "$(grep -cx 'add' "$STATE/osa_args")" "sudoers refusal: both changes go through the window"
+    assert_true "sudoers refusal: no error left in the report" not grep -q '^ERROR' "$TM_EXCLUSIONS_REPORT"
+
+    # Uninstall on the auto route: the refused removal falls back to the window
+    # (the route is not forced to admin-dialog here).
+    reset excluded; : > "$STATE/sudo_calls"
+    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --uninstall --quiet || true
+    assert_eq 1 "$(grep -c . "$STATE/sudo_calls")" "uninstall refusal: sudo tried once"
+    assert_eq 1 "$(osa_count)" "uninstall refusal on a terminal: one authorization window"
+    assert_eq 2 "$(grep -cx 'remove' "$STATE/osa_args")" "uninstall refusal: both removals go through the window"
+    assert_true "uninstall refusal: no error left in the report" not grep -q '^ERROR' "$TM_EXCLUSIONS_REPORT"
+
+    # No graphical session: one error with sudo's message, the rest is blocked.
+    printf '#!/bin/sh\nprintf "System\\n"\n' > "$BIN/launchctl"
+    reset included; : > "$STATE/sudo_calls"
+    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --quiet || true
+    assert_eq 0 "$(osa_count)" "sudoers refusal without GUI: no window"
+    assert_eq 1 "$(grep -c . "$STATE/sudo_calls")" "sudoers refusal without GUI: sudo tried once"
+    assert_eq 1 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "sudoers refusal without GUI: one error"
+    assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "sudoers refusal without GUI: the other path is blocked"
+    reset excluded; : > "$STATE/sudo_calls"
+    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --uninstall --quiet || true
+    assert_eq 1 "$(grep -c . "$STATE/sudo_calls")" "uninstall refusal without GUI: sudo tried once"
+    assert_eq 1 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "uninstall refusal without GUI: one error"
+    assert_true "uninstall refusal without GUI: the error carries sudo's message" \
+        grep -q '^ERROR.*is not allowed to execute' "$TM_EXCLUSIONS_REPORT"
+    assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "uninstall refusal without GUI: the other path is blocked"
+
+    # A long warning before sudo's refusal must not hide the refusal in the
+    # (capped) error line, for additions and removals alike.
+    cp "$BIN/sudo" "$WORK/sudo.plain"
+    cat > "$BIN/sudo" <<'STUB'
+#!/bin/sh
+case "$1" in
+    -v) exit 0 ;;
+    -n) exit 1 ;;
+esac
+printf '%s\n' "$*" >> "$TEST_STATE/sudo_calls"
+printf 'warning: %0300d\n' 0 >&2
+echo "Sorry, user tester is not allowed to execute '/usr/bin/tmutil $*' as root on host." >&2
+exit 1
+STUB
+    chmod +x "$BIN/sudo"
+    for op in "" "--uninstall"; do
+        if [[ "$op" = --uninstall ]]; then reset excluded; else reset included; fi
+        : > "$STATE/sudo_calls"
+        # shellcheck disable=SC2086  # $op is empty or one flag
+        TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --quiet $op || true
+        assert_true "${op:-add}: long warning before the refusal: the error shows the refusal" \
+            grep -q '^ERROR.*is not allowed to execute' "$TM_EXCLUSIONS_REPORT"
+    done
+    cp "$WORK/sudo.plain" "$BIN/sudo"
+
+    # The refusal comes from `sudo -v` itself (an admin-group member whose
+    # sudoers rule does not cover this host): no tmutil call is ever made.
+    cat > "$BIN/sudo" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$TEST_STATE/sudo_calls"
+case "$1" in
+    -n) exit 1 ;;
+esac
+echo "Sorry, user tester may not run sudo on host." >&2
+exit 1
+STUB
+    chmod +x "$BIN/sudo"
+    for op in "" "--uninstall"; do
+        if [[ "$op" = --uninstall ]]; then reset excluded; else reset included; fi
+        word="${op:-add}"
+        # No graphical session: one error with sudo's line, the other path blocked.
+        : > "$STATE/sudo_calls"
+        # shellcheck disable=SC2086  # $op is empty or one flag
+        TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --quiet $op || true
+        assert_eq 0 "$(osa_count)" "$word, sudo -v refused, no GUI: no window"
+        assert_eq 1 "$(grep -c '^ERROR.*may not run sudo' "$TM_EXCLUSIONS_REPORT")" "$word, sudo -v refused, no GUI: one error with sudo's line"
+        assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "$word, sudo -v refused, no GUI: the other path is blocked"
+        assert_eq 1 "$(grep -c '^-v$' "$STATE/sudo_calls")" "$word, sudo -v refused, no GUI: sudo -v asked once"
+        # Graphical session: both changes go through the window, no error.
+        printf '#!/bin/sh\nprintf "Aqua\\n"\n' > "$BIN/launchctl"
+        if [[ "$op" = --uninstall ]]; then reset excluded; else reset included; fi
+        : > "$STATE/sudo_calls"
+        # shellcheck disable=SC2086
+        TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --quiet $op || true
+        assert_eq 1 "$(osa_count)" "$word, sudo -v refused, GUI: one authorization window"
+        assert_eq 2 "$(grep -cx "$([[ "$op" = --uninstall ]] && echo remove || echo add)" "$STATE/osa_args")" "$word, sudo -v refused, GUI: both changes go through the window"
+        assert_true "$word, sudo -v refused, GUI: no error in the report" not grep -q '^ERROR' "$TM_EXCLUSIONS_REPORT"
+        assert_eq 1 "$(grep -c '^-v$' "$STATE/sudo_calls")" "$word, sudo -v refused, GUI: sudo -v asked once"
+        printf '#!/bin/sh\nprintf "System\\n"\n' > "$BIN/launchctl"
+    done
+    cp "$WORK/sudo.plain" "$BIN/sudo"
+    printf '#!/bin/sh\nprintf "Aqua\\n"\n' > "$BIN/launchctl"
+
+    # sudo -n passes (cached or NOPASSWD for other commands) yet refuses tmutil,
+    # in a run without terminal: one error, the other path blocked, one sudo call.
+    cp "$BIN/sudo" "$WORK/sudo.refusing"
+    cat > "$BIN/sudo" <<'STUB'
+#!/bin/sh
+case "$1" in
+    -v) exit 0 ;;
+    -n) exit 0 ;;
+esac
+printf '%s\n' "$*" >> "$TEST_STATE/sudo_calls"
+echo "Sorry, user tester is not allowed to execute '/usr/bin/tmutil $*' as root on host." >&2
+exit 1
+STUB
+    chmod +x "$BIN/sudo"
+    reset included; : > "$STATE/sudo_calls"
+    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_cli 1 "$OUT" --quiet </dev/null
+    assert_eq 1 "$(grep -c . "$STATE/sudo_calls")" "refusal with a passing sudo -n: sudo tried once"
+    assert_eq 1 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "refusal with a passing sudo -n: one error"
+    assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "refusal with a passing sudo -n: the other path is blocked"
+    cp "$WORK/sudo.refusing" "$BIN/sudo"
 fi
 
 test_summary
