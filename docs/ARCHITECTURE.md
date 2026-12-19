@@ -61,7 +61,7 @@ After all three config files are parsed, `derive_bak_old_prunes()` runs a one-ti
 
 Strings for **en** / **fr** live in `locales/{en,fr}.sh`; see **`docs/I18N.md`**.
 
-Later **rule** entries (`path` / `pattern` / `prune` / `keep`) are appended; there is no override or deduplication. **`setting`** lines are last-wins (a later file or later line replaces the earlier value for that key). Both files use the same `type|target|reason` format.
+Later **rule** entries (`path` / `pattern` / `pattern-if` / `prune` / `keep`) are appended; there is no override or deduplication. **`setting`** lines are last-wins (a later file or later line replaces the earlier value for that key). Both files use the same `type|target|reason` format.
 
 Targets may use leading `~` (expanded to `$HOME`) or the literal substring `$HOME` (expanded at parse time). For `setting|report_path|<file>`, those expansions apply to the **value** (third field). `path` targets may also contain glob metacharacters (`*`, `?`, `[`); they are expanded with `compgen -G` at load time. Unmatched globs are dropped so a literal `*` is never passed to `tmutil`. This is how versioned folders such as `$HOME/Library/Application Support/JetBrains/IntelliJIdea2026.3/plugins` are covered without listing every IDE release.
 
@@ -72,6 +72,7 @@ Targets may use leading `~` (expanded to `$HOME`) or the literal substring `$HOM
 | `path` | Static exclusion: apply `tmutil addexclusion` to the expanded path (optional glob expansion at load time) |
 | `pattern` | Dynamic scan: a single `find $HOME -maxdepth 6 -type d \( -name <p1> -o -name <p2> … \)` over all patterns, then exclude matches |
 | `prune` | Scan skip: paths under this prefix are ignored during dynamic pattern scanning (not excluded from backup) |
+| `pattern-if` | Conditional scan match using `marker-glob/directory-glob` |
 | `keep` | Protect a literal path and descendants across all modes; also block ancestor exclusions. Existing exclusions are reported, not automatically removed — except retired catalog exclusions (`migrate_retired_exclusions()`): the migration drops those before keeps are checked, so a `keep` below a retired path gets its parent exclusion removed, unless an active static `path` rule still asks for that path. |
 | `setting` | Preference, not a Time Machine rule. Keys: `report_path` (saved report **file** path) and boolean `desktop_report` / `scan_images` / `inventory` (`true`/`1`/`yes` or `false`/`0`/`no`). Unknown keys and invalid `desktop_report` / `inventory` values warn on stderr and are ignored. |
 
@@ -81,6 +82,12 @@ Dynamic scanning walks `$HOME` with a single `find` — `-maxdepth 6` keeps exec
 
 **Phase 1: Collect**  
 The single consolidated `find` locates every directory matching any configured pattern. Each discovered directory is tagged with every configured pattern whose glob matches its basename (the same `(dir, pattern)` pairs the per-pattern `find -name <pattern>` calls produced). Each temporary record starts with a numeric pattern ID or prune marker, followed by a tab and the complete path. Pattern IDs follow C lexical order.
+
+For `pattern-if`, only the directory glob goes into `find -name`. The rule is
+guarded, so it cannot prune traversal at a candidate. The classifier checks
+for a matching regular sibling file before emitting a record in any mode,
+including uninstall. Processing then applies the existing guards for the
+candidate basename and uses the full `pattern-if` rule for report provenance.
 
 **Phase 2: Sort and process**  
 The aggregated results are sorted lexically (`LC_ALL=C sort`) by the complete path after the first tab, then numerically by pattern ID for matches on the same path. This preserves embedded tabs and guarantees parents precede their children because an ancestor path is a strict string prefix of any descendant. Each candidate is then processed in order:
@@ -435,6 +442,8 @@ After processing all paths, a human-readable report is saved; stdout receives a 
 The report holds no `tmutil` listing: `tmutil` has no verb that lists exclusions (only `addexclusion`, `removeexclusion` and `isexcluded`), so the tool only ever calls those three. Missing configured paths are counted and retained in the
 saved detail list with their rule context; default stdout only shows their count.
 
+**Report history.** Before the primary report is written, `archive_previous_report()` renames an existing regular file to `report_YYYYMMDD.txt` in the same directory (`YYYYMMDD` = the previous file's modification date; `_2`, `_3`… is appended when that name is taken, so an archive is never overwritten). The previous report is first renamed (atomically) to a private `.report_archiving.*` name, so of several runs aimed at the same report only one archives it; the archive name is then claimed with `ln`, which never replaces an existing name (including a dangling symbolic link), so concurrent runs cannot share one archive; `mv -n` is the fallback on filesystems without hard links. A rename failure is recorded as a warning and the new report is still written. Non-regular destinations (`/dev/null`, a FIFO), a destination that is a symbolic link (the new report is written through it) and the Desktop copy are never archived. The previous report is set to `0600` before the rename, so an older world-readable report does not stay readable in an archive. Known limit: two runs aimed at the same report where one of them also fails to write can still lose the previous report (the failing run restores it while the other, which found nothing to archive, overwrites it); a report file is not locked, and the restore after a failed write checks that the destination is empty just before moving the archive back, so a report published by another run in that instant can be overwritten. The archive step runs before the report text is assembled, so a failure counts in the saved report's `Errors:` line.
+
 **Report path overrides** (precedence: CLI > environment > config `setting` > built-in default)
 
 | Source | Effect |
@@ -537,6 +546,12 @@ Tests validate:
 
 Smoke and safety tests inject fake `tmutil`, `brew` and `sudo` commands and use temporary HOME directories. `tests/test_safety.sh` exercises keep conflicts, mutation/status/scan failures, image opt-in/capping, provenance and nested disk totals without modifying host exclusions.
 
+The Makefile and test helpers put a per-user `bash` shim first on `PATH`.
+`scripts/test-shim.sh` verifies that the shim directory belongs to the current
+user, has mode 700 and is a real directory. It stages a new `bash` symlink in a
+unique subdirectory and renames it over the shared link in one operation.
+Concurrent test runs can keep executing the old link until the replacement is visible.
+
 ## Future Work (v2)
 
 Possible follow-ups:
@@ -595,7 +610,7 @@ localized **Prune zones** category, independent of the source section or pattern
 
 ### Rule provenance and failures
 
-`CONF_RULES` preserves expanded path/prune targets or pattern/keep targets with config file,
+`CONF_RULES` preserves expanded path/prune targets or pattern/pattern-if/keep targets with config file,
 line, original rule and reason. `set_rule_context()` selects the first matching rule's
 provenance before processing. Identical duplicate rules therefore use the first source.
 The report adds this context to action lines; discovered paths use a discovery label.

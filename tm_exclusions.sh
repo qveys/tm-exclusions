@@ -560,7 +560,7 @@ log_info() {
                 *"${MSG_DRY_RUN_PREFIX}"*) color="$UI_CYAN"; icon="🧪" ;;
                 *"${MSG_APPLYING}"*|*"${MSG_ALREADY}"*) color="$UI_GREEN"; icon="✓" ;;
                 *"${MSG_REMOVING}"*) color="$UI_CYAN"; icon="↩" ;;
-                *"${MSG_REPORT_SAVED}"*|*"${MSG_REPORT_DESKTOP_COPY}"*) color="$UI_CYAN"; icon="📄" ;;
+                *"${MSG_REPORT_SAVED}"*|*"${MSG_REPORT_DESKTOP_COPY}"*|*"${MSG_REPORT_ARCHIVED}"*) color="$UI_CYAN"; icon="📄" ;;
             esac
             printf '  %s%s %s%s\n\n' "$color" "$icon" "$*" "$UI_RESET"
             # The --tmux log pane mirrors the top pane's spacing and colours.
@@ -2594,6 +2594,16 @@ parse_category_marker() {
     printf '%s' "$name"
 }
 
+# Keep the target syntax in sync with scripts/check-conf.sh.
+valid_pattern_if_rule() {
+    [[ -n "$2" && "$2" != *$'\r'* ]] || return 1
+    case "$1" in
+        */*/*|./*|../*|*/.|*/..|*$'\t'*|*$'\r'*) return 1 ;;
+        ?*/?*) return 0 ;;
+    esac
+    return 1
+}
+
 parse_config_file() {
     local file="$1"
     if [[ ! -f "$file" ]]; then
@@ -2639,14 +2649,14 @@ parse_config_file() {
                 ;;
         esac
 
-        # Expand ~ to $HOME
-        case "$entry_target" in
-            "~"*) entry_target="${HOME}${entry_target#\~}" ;;
-        esac
-        # Expand $HOME in targets (legacy default.conf style; one global replace)
-        local home_token
-        home_token="\$HOME"
-        entry_target="${entry_target//${home_token}/$HOME}"
+        local home_token="\$HOME"
+        # Both halves of a pattern-if target are literal basename globs.
+        if [[ "$entry_type" != pattern-if ]]; then
+            case "$entry_target" in
+                "~"*) entry_target="${HOME}${entry_target#\~}" ;;
+            esac
+            entry_target="${entry_target//${home_token}/$HOME}"
+        fi
 
         RULE_CONTEXT="${file}:${line_num} | ${entry_type}|${entry_target} | ${entry_reason}"
         case "$entry_type" in
@@ -2668,15 +2678,18 @@ parse_config_file() {
             path)
                 append_conf_path_target "$entry_target"
                 ;;
-            pattern)
-                CONF_RULES="${CONF_RULES}pattern|${entry_target}|${RULE_CATEGORY}|${RULE_CONTEXT}
-"
-                if [[ -z "${CONF_PATTERNS}" ]]; then
-                    CONF_PATTERNS="${entry_target}"
-                else
-                    CONF_PATTERNS="${CONF_PATTERNS}
-${entry_target}"
+            pattern|pattern-if)
+                local scan_pattern="$entry_target"
+                if [[ "$entry_type" = pattern-if ]]; then
+                    if ! valid_pattern_if_rule "$entry_target" "$entry_reason"; then
+                        record_error "$MSG_INVALID_PATTERN_IF ${file}:${line_num}"
+                        continue
+                    fi
+                    scan_pattern="pattern-if|${entry_target}"
                 fi
+                CONF_RULES="${CONF_RULES}${entry_type}|${entry_target}|${RULE_CATEGORY}|${RULE_CONTEXT}
+"
+                CONF_PATTERNS="${CONF_PATTERNS}${CONF_PATTERNS:+$'\n'}${scan_pattern}"
                 ;;
             prune)
                 # Keep literal names for find -path; directory separators at
@@ -2831,6 +2844,7 @@ write_custom_config_if_absent() {
 # tm-exclusions custom configuration
 # Format: type|target|reason
 # Types: path (static path), pattern (directory name for scan), prune (skip during scan)
+#        pattern-if (sibling file glob/directory name glob)
 #        keep (protect a path and descendants from exclusion)
 #        setting (preferences: report_path, desktop_report, scan_images, inventory)
 #
@@ -2842,6 +2856,7 @@ write_custom_config_if_absent() {
 # Examples:
 # path|~/MyLargeDataset|Large dataset not needed in backup
 # pattern|.myframework_cache|Framework cache directories
+# pattern-if|meson.build/meson-out-*|Meson build output
 # prune|~/Archive|Skip dynamic matches in archive directory
 # keep|~/VMs|Keep VM data in backups
 # setting|scan_images|false
@@ -2890,7 +2905,7 @@ cmd_config_add() {
     local entry_reason="$3"
 
     case "${entry_type}" in
-        path|pattern|prune|keep) ;;
+        path|pattern|pattern-if|prune|keep) ;;
         *)
             log_error "${MSG_ERROR_INVALID_TYPE}"
             exit 1
@@ -2912,6 +2927,10 @@ cmd_config_add() {
     fi
     if [[ "$entry_type" = pattern && "$entry_path" == */* ]]; then
         log_error "$MSG_ERROR_PATTERN_SLASH"
+        exit 1
+    fi
+    if [[ "$entry_type" = pattern-if ]] && ! valid_pattern_if_rule "$entry_path" "$entry_reason"; then
+        log_error "$MSG_INVALID_PATTERN_IF"
         exit 1
     fi
     # Literal config placeholders are expanded when loading.
@@ -3543,10 +3562,25 @@ scan_root_reachable() {
 # subtree must keep being traversed (layer 3 never prunes below it).
 # Keep in sync with the case labels of pattern_match_allowed() — a test checks.
 pattern_is_guarded() {
+    [[ "$1" == 'pattern-if|'* ]] && return 0
     case "$1" in
         target|worktrees|site-packages|.gradle|venv|virtualenv|Pods|.output) return 0 ;;
         _build|deps|CMakeFiles|.dart_tool|.zig-cache|zig-out|elm-stuff|.godot) return 0 ;;
     esac
+    return 1
+}
+
+# The classifier has extglob disabled, as for the directory basename match.
+pattern_marker_matches() {
+    local marker_glob="$1" parent="${2%/*}" sibling
+    for sibling in "$parent"/* "$parent"/.[!.]* "$parent"/..?*; do
+        # shellcheck disable=SC2254
+        case "${sibling##*/}" in
+            $marker_glob)
+                if [[ -f "$sibling" && ! -L "$sibling" ]]; then return 0; fi
+                ;;
+        esac
+    done
     return 1
 }
 
@@ -3695,8 +3729,8 @@ EOF
     # Everything else is still found, so nested matches needed in --uninstall
     # mode (node_modules/.pnpm/*/node_modules) keep being discovered there.
     set --
-    local pattern_name pattern_index=0 uncond_names="" cond_names="" prune_marker=-1
-    local -a scan_patterns
+    local pattern_name name scan_rule marker_target pattern_index=0 uncond_names="" cond_names="" prune_marker=-1
+    local -a scan_patterns scan_names
     scan_patterns=()
     # Assign IDs in C lexical order to preserve rule order when several
     # patterns match the same path.
@@ -3705,12 +3739,15 @@ EOF
     while IFS= read -r pattern_name; do
         [[ -z "$pattern_name" ]] && continue
         scan_patterns[pattern_index]="$pattern_name"
+        name="$pattern_name"
+        if [[ "$pattern_name" == 'pattern-if|'* ]]; then name="${pattern_name##*/}"; fi
+        scan_names[pattern_index]="$name"
         pattern_index=$((pattern_index + 1))
         if [[ "$prune_enabled" -eq 1 && "${MODE}" != "uninstall" && -z "${CONF_KEEPS}" ]] \
             && ! pattern_is_guarded "$pattern_name"; then
             uncond_names="${uncond_names}${pattern_name}"$'\n'
         else
-            cond_names="${cond_names}${pattern_name}"$'\n'
+            cond_names="${cond_names}${name}"$'\n'
         fi
     done <<EOF
 ${sorted_patterns}
@@ -3837,10 +3874,15 @@ EOF
         base_name="${found_dir##*/}"
         local found_match=0
         for pattern_index in "${!scan_patterns[@]}"; do
-            pattern_name="${scan_patterns[pattern_index]}"
+            pattern_name="${scan_names[pattern_index]}"
             # shellcheck disable=SC2254
             case "$base_name" in
                 $pattern_name)
+                    scan_rule="${scan_patterns[pattern_index]}"
+                    if [[ "$scan_rule" == 'pattern-if|'* ]]; then
+                        marker_target="${scan_rule#*|}"
+                        pattern_marker_matches "${marker_target%/*}" "$found_dir" || continue
+                    fi
                     printf '%s\t%s\n' "$pattern_index" "$found_dir" >> "$all_results"
                     found_match=1
                     ;;
@@ -3875,7 +3917,7 @@ EOF
     fi
 
     clear_progress
-    local candidate_count=0 candidate_index=0
+    local candidate_count=0 candidate_index=0 rule_type rule_target
     if [[ "$UI" -eq 1 ]]; then
         candidate_count="$(wc -l < "$sorted_results")"
         candidate_count=$((candidate_count))
@@ -3897,11 +3939,18 @@ EOF
             continue
         fi
 
-        matched_pattern="${scan_patterns[pattern_index]}"
+        rule_type=pattern
+        rule_target="${scan_patterns[pattern_index]}"
+        matched_pattern="$rule_target"
+        if [[ "$rule_target" == 'pattern-if|'* ]]; then
+            rule_type=pattern-if
+            rule_target="${rule_target#*|}"
+            matched_pattern="${found_dir##*/}"
+        fi
         if pattern_match_allowed "$matched_pattern" "$found_dir"; then
-            set_rule_context pattern "$matched_pattern"
+            set_rule_context "$rule_type" "$rule_target"
         elif [[ "$?" -eq 2 ]]; then
-            set_rule_context pattern "$matched_pattern"
+            set_rule_context "$rule_type" "$rule_target"
             TOTAL_CHECKED=$((TOTAL_CHECKED + 1))
             TOTAL_SKIPPED=$((TOTAL_SKIPPED + 1))
             # Detail line for --verbose only: the grouped summary has no label
@@ -4266,6 +4315,78 @@ write_private_report() {
     printf '%s\n' "${content}" > "${dest}" 2>/dev/null
 }
 
+# Archive the previous report before a new one replaces it: an existing
+# regular file is renamed to report_YYYYMMDD.txt in the same directory, where
+# YYYYMMDD is the date the previous report was written (its mtime). When that
+# name is taken (several runs on one day), _2, _3, ... is appended so no
+# archive is overwritten. Nothing happens when the destination is absent or is
+# not a regular file (/dev/null, a FIFO) or is a symbolic link (the new report
+# is written through the link). The previous report is set to 0600 before the
+# rename so no world-readable copy is kept. Prints the archive path on success;
+# returns non-zero when the rename fails (the caller warns and still writes).
+archive_previous_report() {
+    local dest="$1" dir stamp archive tmp dest_base n=1
+    dest_base="$(printf '%s' "${1##*/}" | tr '[:upper:]' '[:lower:]')"
+    # A symbolic link is left alone: the new report is written through it, so
+    # renaming the link itself would leave the old report at its target.
+    [[ -f "${dest}" && ! -L "${dest}" ]] || return 0
+    dir="$(dirname "${dest}")"
+    # BSD stat (macOS) first, then GNU date -r FILE; GNU `stat -f` means
+    # something else, so only an 8-digit answer is trusted.
+    stamp="$(stat -f '%Sm' -t '%Y%m%d' "${dest}" 2>/dev/null)" || stamp=""
+    case "${stamp}" in
+        [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+        *) stamp="$(date -r "${dest}" '+%Y%m%d' 2>/dev/null)" || stamp=""
+           case "${stamp}" in
+               [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;;
+               *) stamp="$(date '+%Y%m%d')" ;;
+           esac ;;
+    esac
+    # Owner-only before the rename (#149): an older 0644 report must not stay
+    # world-readable in an archive that is never pruned. chmod keeps the mtime.
+    chmod 600 "${dest}" 2>/dev/null || return 1
+    # Step 1: take the previous report out of the way under a private name.
+    # The rename is atomic, so of several runs aimed at the same report only
+    # one gets it; the others find it gone and have nothing to archive.
+    tmp="${dir}/.report_archiving.$$.${RANDOM}"
+    while [[ -e "${tmp}" || -L "${tmp}" ]]; do tmp="${tmp}x"; done
+    if ! mv -- "${dest}" "${tmp}" 2>/dev/null; then
+        [[ -e "${dest}" ]] || return 0
+        return 1
+    fi
+    # Step 2: claim a free archive name. `ln` never replaces an existing name
+    # (a regular file, or a dangling symbolic link that -e would miss), so
+    # concurrent runs in one directory cannot choose the same archive. A
+    # filesystem without hard links falls back to `mv -n` (no clobber).
+    while [[ "${n}" -le 1000 ]]; do
+        archive="${dir}/report_${stamp}.txt"
+        [[ "${n}" -eq 1 ]] || archive="${dir}/report_${stamp}_${n}.txt"
+        n=$((n + 1))
+        # The report's own name is free at this point (it was just renamed
+        # away) but is where the new report goes: never archive onto it.
+        # Compared case-insensitively: the default macOS volume folds case, so
+        # REPORT_20260102.TXT and report_20260102.txt are the same file.
+        if [[ "$(printf '%s' "${archive##*/}" | tr '[:upper:]' '[:lower:]')" = "${dest_base}" ]]; then continue; fi
+        if [[ -e "${archive}" || -L "${archive}" ]]; then continue; fi
+        if ln -- "${tmp}" "${archive}" 2>/dev/null; then
+            rm -f -- "${tmp}" 2>/dev/null || true
+            printf '%s' "${archive}"
+            return 0
+        fi
+        # The name was taken meanwhile: try the next one.
+        if [[ -e "${archive}" || -L "${archive}" ]]; then continue; fi
+        # No hard links here: rename without clobbering.
+        mv -n -- "${tmp}" "${archive}" 2>/dev/null || true
+        if [[ ! -e "${tmp}" ]]; then
+            printf '%s' "${archive}"
+            return 0
+        fi
+    done
+    # No archive name could be claimed: put the previous report back.
+    mv -n -- "${tmp}" "${dest}" 2>/dev/null || true
+    return 1
+}
+
 desktop_report_enabled() {
     # CLI flag always enables (there is no --no-desktop-report).
     if [[ "${DESKTOP_REPORT}" -eq 1 ]]; then
@@ -4627,7 +4748,7 @@ generate_report() {
     local report="" console_report=""
     local dry_run_note=""
     local excluded_label="${MSG_REPORT_EXCLUDED}"
-    local inv du_sec size_lines out_path path_total path_dirs p szk sh total_k desk_copy
+    local inv du_sec size_lines out_path archived_path path_total path_dirs p szk sh total_k desk_copy
     local space_label banner_path report_saved=0 space_line="" tip_path=""
     local ondisk_disp="" blocked_disp="" ondisk_kinds=AN ondisk_line="" blocked_line="" quiet_report=""
     local stdout_tty=0
@@ -4737,6 +4858,17 @@ ${space_label} ${SPACE_EXCL_DISP}"
     fi
     size_lines="${ondisk_line}${space_line}${blocked_line}"
 
+    # Archive the previous report before the new text is assembled, so an
+    # archive failure counted by record_error shows in the saved report too.
+    out_path="$(resolve_report_out_path)"
+    archived_path=""
+    if [[ -f "${out_path}" ]]; then
+        archived_path="$(archive_previous_report "${out_path}")" || {
+            archived_path=""
+            record_error "${MSG_ERROR_REPORT_ARCHIVE} ${out_path}"
+        }
+    fi
+
     report="${MSG_REPORT_TITLE}
 Host: $(hostname 2>/dev/null || echo unknown)
 User: $(id -un 2>/dev/null || echo unknown)
@@ -4795,9 +4927,21 @@ ${MSG_REPORT_RULE_SUMMARY_EMPTY}"
 
     # Write the report before the banner so the banner only advertises a file
     # that really exists (#44).
-    out_path="$(resolve_report_out_path)"
     if write_private_report "${out_path}" "$report"; then
         report_saved=1
+        if [[ -n "${archived_path}" ]]; then
+            log_info "${MSG_REPORT_ARCHIVED} ${archived_path}"
+        fi
+    elif [[ -n "${archived_path}" ]]; then
+        # The new report could not be written: put the previous one back so a
+        # failed run never leaves the destination empty. A destination that
+        # holds content now (published by a concurrent run) is left alone; the
+        # previous report then stays in its archive.
+        # When it is not put back (content there already, or the move fails),
+        # say where the previous report went instead of leaving it unannounced.
+        if [[ -s "${out_path}" ]] || ! mv -f -- "${archived_path}" "${out_path}" 2>/dev/null; then
+            log_info "${MSG_REPORT_ARCHIVED} ${archived_path}"
+        fi
     fi
 
     if [[ "${UI}" -eq 1 ]]; then

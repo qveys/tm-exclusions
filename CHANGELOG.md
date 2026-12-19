@@ -6,11 +6,14 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
+- **Custom scan rules can require a project marker** ([#237](https://github.com/qveys/tm-exclusions/issues/237)). Use `pattern-if|marker-glob/directory-glob|reason` in config or add the rule with `--add pattern-if`. Apply and uninstall check for a matching regular sibling file.
+
 - **`--export-brewfile <file>` exports a restore manifest for Homebrew packages** ([#220](https://github.com/qveys/tm-exclusions/issues/220)): a standalone `brew bundle dump` of the installed formulae, casks and taps to an explicitly chosen path, for reinstalling with `brew bundle --file <file>` after a restore. It runs without scanning, modifying exclusions, sudo or a report, and no other mode writes a Brewfile; combining it with a run mode, config command, `--inventory` or `--tmux` exits 1. The dump goes to a temporary file beside the destination and replaces it only after success, so a failed refresh keeps the previous export. Missing Homebrew, a failed dump or an unwritable destination exits nonzero with a localized (en/fr) diagnostic. Covered by `tests/test_export_brewfile.sh` (stubbed `brew`, temporary HOME, destinations with spaces).
 - **Administrator authorization window for non-sudoers.** When the logged-in user cannot use sudo, the run is interactive and a graphical session exists, privileged Time Machine changes (for example `/private/var/folders`) are queued and applied in a single macOS authorization window where an administrator account is typed, instead of staying `Blocked (privileges)`. Sudoers and non-interactive runs are unchanged; cancelling the window blocks the queued changes. Dry-run marks them `(admin)`. Force a route with `TM_EXCLUSIONS_PRIV_ROUTE=auto|sudo|admin-dialog|none`.
 
 ### Added
 
+- **The previous report is archived instead of overwritten.** When the saved report file already exists, it is renamed to `report_YYYYMMDD.txt` (the date it was written) in the same directory before the new report is created; a same-day collision gets a `_2`, `_3`… suffix. Covered by `tests/test_report_archive.sh`.
 - The default catalog covers NuGet global packages and generated project directories for Elixir, Haskell, Bower, CMake, Dart/Flutter, Zig, Elm, and Godot. Project markers qualify the guarded rules. Catalog tests protect every commented opt-in path and pattern. ([#186](https://github.com/qveys/tm-exclusions/issues/186), [#188](https://github.com/qveys/tm-exclusions/issues/188), [#214](https://github.com/qveys/tm-exclusions/issues/214), [#233](https://github.com/qveys/tm-exclusions/issues/233), [#238](https://github.com/qveys/tm-exclusions/issues/238), [#243](https://github.com/qveys/tm-exclusions/issues/243))
 
 ### Changes
@@ -20,6 +23,11 @@ All notable changes to this project will be documented in this file.
 - Apply and uninstall share a per-user mutation lock. Overlapping mutation runs
   exit before checking Time Machine status or writing a report. Dry runs and
   report-only runs can proceed independently. ([#218](https://github.com/qveys/tm-exclusions/issues/218))
+
+### Fixes
+
+- Parallel test runs can replace the shared Bash shim link without interrupting Bash launches ([#264](https://github.com/qveys/tm-exclusions/issues/264)).
+- `scripts/test-shim.sh` can run again over an existing shim on macOS instead of failing with `mv: … are identical`, so `make test` and the suites that call it per run work again ([#274](https://github.com/qveys/tm-exclusions/issues/274)).
 
 ### Documentation
 
