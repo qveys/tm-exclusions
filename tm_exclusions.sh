@@ -1984,16 +1984,28 @@ priv_route() {
 
 # True when sudo's own message says the sudoers policy refuses the command for
 # this user (not a sudoer, or a rule that does not cover tmutil), as opposed to
-# a tmutil failure. $1 = the captured stderr.
+# a tmutil failure. $1 = the captured stderr. On a match, SUDO_REFUSAL_LINE
+# holds sudo's refusal line (the part worth reporting, whatever warnings precede it).
+SUDO_REFUSAL_LINE=""
 sudo_refused_by_policy() {
     # Only sudo's own lines count: "Sorry, user X is not allowed to execute …",
-    # "Sorry, user X may not run sudo …", "X is not in the sudoers file". A
+    # "Sorry, user X may not run sudo …", "X is not allowed to run sudo on H.",
+    # "X is not in the sudoers file[.]" with X a single word without "/". A
     # tmutil message that merely quotes a path with such words is no refusal.
-    local line
+    local line tok rest
+    SUDO_REFUSAL_LINE=""
     while IFS= read -r line; do
+        line="${line%$'\r'}"
         case "$line" in
-            "Sorry, user "*" is not allowed to execute "*|"Sorry, user "*" may not run sudo "*) return 0 ;;
-            [!\ /]*" is not in the sudoers file"*) return 0 ;;
+            "Sorry, user "*" is not allowed to execute "*|"Sorry, user "*" may not run sudo "*)
+                SUDO_REFUSAL_LINE="$line"; return 0 ;;
+        esac
+        tok="${line%% *}"
+        case "$tok" in ''|*/*) continue ;; esac
+        rest="${line#"$tok "}"
+        case "$rest" in
+            "is not allowed to run sudo on "*|"is not in the sudoers file"|"is not in the sudoers file."*)
+                SUDO_REFUSAL_LINE="$line"; return 0 ;;
         esac
     done <<EOF
 $1
@@ -2467,8 +2479,10 @@ tm_add_exclusion() {
                 admin_queue_push add "$path"
                 return 4
             fi
-            # No window: this path reports sudo's own message as an error, the
-            # following ones are blocked without another attempt.
+            # No window: this path reports sudo's own refusal line (not the
+            # warnings before it) as an error, the following ones are blocked
+            # without another attempt.
+            add_stderr="$SUDO_REFUSAL_LINE"
         fi
         return "$add_rc"
     else
@@ -2552,6 +2566,7 @@ tm_remove_exclusion() {
                 admin_queue_push remove "$path"
                 return 4
             fi
+            rm_err="$SUDO_REFUSAL_LINE"
         fi
         REMOVE_STDERR="$rm_err"
         return 1

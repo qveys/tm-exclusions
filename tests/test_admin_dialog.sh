@@ -233,9 +233,13 @@ assert_eq 3 "$(cat "$STATE/qcount" 2>/dev/null)" "duplicate (op, target) is queu
         refused "tmutil: /srv/a is not allowed to execute here"
         refused "/srv/b is not in the sudoers file"
         refused "$(printf 'warning: slow\nSorry, user tester is not allowed to execute x as root')"
+        refused "tmutil: /Volumes/Dev/cache is not in the sudoers file today: Operation not permitted"
+        refused "tester is not allowed to run sudo on host."
+        refused "$(printf 'tester is not allowed to run sudo on host.\r')"
+        refused "tester is not in the sudoers file"
     } > "$STATE/refused_cases"
 ) 2>/dev/null || true
-assert_eq "yes yes yes no no no yes" "$(tr '\n' ' ' < "$STATE/refused_cases" 2>/dev/null | sed 's/ $//')" \
+assert_eq "yes yes yes no no no yes no yes yes yes" "$(tr '\n' ' ' < "$STATE/refused_cases" 2>/dev/null | sed 's/ $//')" \
     "sudo refusal is recognised only from sudo's own lines"
 
 # After a refusal the credential refresh loop is stopped.
@@ -369,6 +373,31 @@ STUB
     assert_true "uninstall refusal without GUI: the error carries sudo's message" \
         grep -q '^ERROR.*is not allowed to execute' "$TM_EXCLUSIONS_REPORT"
     assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "uninstall refusal without GUI: the other path is blocked"
+
+    # A long warning before sudo's refusal must not hide the refusal in the
+    # (capped) error line, for additions and removals alike.
+    cp "$BIN/sudo" "$WORK/sudo.plain"
+    cat > "$BIN/sudo" <<'STUB'
+#!/bin/sh
+case "$1" in
+    -v) exit 0 ;;
+    -n) exit 1 ;;
+esac
+printf '%s\n' "$*" >> "$TEST_STATE/sudo_calls"
+printf 'warning: %0300d\n' 0 >&2
+echo "Sorry, user tester is not allowed to execute '/usr/bin/tmutil $*' as root on host." >&2
+exit 1
+STUB
+    chmod +x "$BIN/sudo"
+    for op in "" "--uninstall"; do
+        if [[ "$op" = --uninstall ]]; then reset excluded; else reset included; fi
+        : > "$STATE/sudo_calls"
+        # shellcheck disable=SC2086  # $op is empty or one flag
+        TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --quiet $op || true
+        assert_true "${op:-add}: long warning before the refusal: the error shows the refusal" \
+            grep -q '^ERROR.*is not allowed to execute' "$TM_EXCLUSIONS_REPORT"
+    done
+    cp "$WORK/sudo.plain" "$BIN/sudo"
     printf '#!/bin/sh\nprintf "Aqua\\n"\n' > "$BIN/launchctl"
 
     # sudo -n passes (cached or NOPASSWD for other commands) yet refuses tmutil,
