@@ -548,7 +548,10 @@ run_scan "$M_HOME" "$M_DEFAULT" marker_keep "$BASH32" 0
 assert_file_lacks_regex "$TEST_DIR/calls.marker_keep" '/kept/out-7$' "keep blocks an eligible custom match"
 
 rm "$M_HOME/b/.meson.debug"
-TEST_STUB_EXCLUDED=1 TEST_STUB_INCLUDED_PATH="$M_HOME/kept/out-7" \
+# The CLI hands tmutil the physical path of the protected directory (on macOS
+# $TMPDIR lives behind /var -> /private/var), and the stub compares it verbatim.
+M_KEPT="$(cd -P -- "$M_HOME/kept/out-7" && pwd -P)"
+TEST_STUB_EXCLUDED=1 TEST_STUB_INCLUDED_PATH="$M_KEPT" \
     run_scan "$M_HOME" "$M_DEFAULT" marker_uninstall "$BASH32" 0 --uninstall
 printf 'removeexclusion %s\n' "$M_HOME/a [project]/out-1" \
     "$M_HOME/c/out-0/sub/out-3" "$M_HOME/plain" > "$TEST_DIR/marker-expected"
