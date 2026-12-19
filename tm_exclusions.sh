@@ -102,6 +102,8 @@ SUDO_POLICY_DENIED=0
 # sudo's message after a privileged removal failed (set by tm_remove_exclusion,
 # shown in the error line of process_path).
 REMOVE_STDERR=""
+# 1 when the last `sudo -v` was refused by sudoers (read once by sudo_refresh_failed).
+SUDO_REFRESH_REFUSED=0
 # How privileged tmutil calls are authorized: sudo | admin-dialog | none.
 # Resolved once in main by priv_route.
 PRIV_ROUTE=sudo
@@ -1932,9 +1934,33 @@ sudo_prepare_for_path() {
 # the password from the terminal, not from the loop's stdin). Returns 1 when the
 # refresh fails; later paths then stop prompting (see sudo_usable).
 sudo_refresh() {
+    local err=""
+    # After a policy refusal sudo is not asked again (see sudo_usable).
+    [[ "${SUDO_POLICY_DENIED}" -eq 0 ]] || return 1
     sudo_keepalive_start
-    sudo -v 2>/dev/null && return 0
+    if err="$(sudo -v 2>&1)"; then return 0; fi
     SUDO_PROMPT_FAILED=1
+    if sudo_refused_by_policy "$err"; then
+        # sudoers refuses this user before any tmutil call: same handling as a
+        # refused tmutil (window fallback, or sudo's line as the error).
+        sudo_policy_fallback || true
+        SUDO_REFRESH_REFUSED=1
+    fi
+    return 1
+}
+
+# After sudo_refresh failed for a change ($1 = add|remove, $2 = path): returns 4
+# when the refusal switched the run to the authorization window and the change
+# was queued, 1 with sudo's refusal line in add_stderr / REMOVE_STDERR when no
+# window can open (the first refused path only), 3 (Blocked) otherwise.
+sudo_refresh_failed() {
+    [[ "${SUDO_REFRESH_REFUSED}" -eq 1 ]] || return 3
+    SUDO_REFRESH_REFUSED=0
+    if [[ "${PRIV_ROUTE}" = admin-dialog ]]; then
+        admin_queue_push "$1" "$2"
+        return 4
+    fi
+    if [[ "$1" = add ]]; then add_stderr="$SUDO_REFUSAL_LINE"; else REMOVE_STDERR="$SUDO_REFUSAL_LINE"; fi
     return 1
 }
 
@@ -2444,7 +2470,7 @@ tm_link_target() {
 # stderr in process_path's add_stderr (stdout and status are preserved); when
 # the fixed-path fallback runs, its message replaces the first call's.
 tm_add_exclusion() {
-    local path="$1"
+    local path="$1" refresh_rc=0
     add_stderr=""
     if [[ "${HAS_TMUTIL}" -eq 1 ]]; then
         if ! path_needs_privilege "$path"; then
@@ -2458,7 +2484,7 @@ tm_add_exclusion() {
                 return 4
             fi
             sudo_usable || return 3
-            sudo_refresh || return 3
+            sudo_refresh || { refresh_rc=0; sudo_refresh_failed add "$path" || refresh_rc=$?; return "$refresh_rc"; }
         else
             if ! privileged_tmutil_ok "$path"; then
                 return 3
@@ -2467,7 +2493,7 @@ tm_add_exclusion() {
                 admin_queue_push add "$path"
                 return 4
             fi
-            sudo_prepare_for_path "$path" || return 3
+            sudo_prepare_for_path "$path" || { refresh_rc=0; sudo_refresh_failed add "$path" || refresh_rc=$?; return "$refresh_rc"; }
         fi
         trace_event TMUTIL "sudo addexclusion -p $path"
         local add_rc=0
@@ -2512,7 +2538,7 @@ tm_verify_fixed_removal() {
 # Returns 0 when the exclusion is removed, 1 on failure, 3 when sudo is
 # unavailable, 4 when it was queued for the admin authorization window.
 tm_remove_exclusion() {
-    local path="$1" target rc=0 plain=0 target_status=1
+    local path="$1" refresh_rc=0 target rc=0 plain=0 target_status=1
     REMOVE_STDERR=""
     if [[ "${HAS_TMUTIL}" -ne 1 ]]; then
         trace_event TMUTIL "removeexclusion $path (simulated)"
@@ -2556,7 +2582,7 @@ tm_remove_exclusion() {
         return 4
     fi
     sudo_usable || return 3
-    sudo_refresh || return 3
+    sudo_refresh || { refresh_rc=0; sudo_refresh_failed remove "$path" || refresh_rc=$?; return "$refresh_rc"; }
     trace_event TMUTIL "sudo removeexclusion -p $path"
     local rm_err="" rm_rc=0
     rm_err="$(sudo tmutil removeexclusion -p "$path" 2>&1 >/dev/null)" || rm_rc=$?

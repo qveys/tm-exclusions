@@ -398,6 +398,43 @@ STUB
             grep -q '^ERROR.*is not allowed to execute' "$TM_EXCLUSIONS_REPORT"
     done
     cp "$WORK/sudo.plain" "$BIN/sudo"
+
+    # The refusal comes from `sudo -v` itself (an admin-group member whose
+    # sudoers rule does not cover this host): no tmutil call is ever made.
+    cat > "$BIN/sudo" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$TEST_STATE/sudo_calls"
+case "$1" in
+    -n) exit 1 ;;
+esac
+echo "Sorry, user tester may not run sudo on host." >&2
+exit 1
+STUB
+    chmod +x "$BIN/sudo"
+    for op in "" "--uninstall"; do
+        if [[ "$op" = --uninstall ]]; then reset excluded; else reset included; fi
+        word="${op:-add}"
+        # No graphical session: one error with sudo's line, the other path blocked.
+        : > "$STATE/sudo_calls"
+        # shellcheck disable=SC2086  # $op is empty or one flag
+        TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --quiet $op || true
+        assert_eq 0 "$(osa_count)" "$word, sudo -v refused, no GUI: no window"
+        assert_eq 1 "$(grep -c '^ERROR.*may not run sudo' "$TM_EXCLUSIONS_REPORT")" "$word, sudo -v refused, no GUI: one error with sudo's line"
+        assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "$word, sudo -v refused, no GUI: the other path is blocked"
+        assert_eq 1 "$(grep -c '^-v$' "$STATE/sudo_calls")" "$word, sudo -v refused, no GUI: sudo -v asked once"
+        # Graphical session: both changes go through the window, no error.
+        printf '#!/bin/sh\nprintf "Aqua\\n"\n' > "$BIN/launchctl"
+        if [[ "$op" = --uninstall ]]; then reset excluded; else reset included; fi
+        : > "$STATE/sudo_calls"
+        # shellcheck disable=SC2086
+        TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --quiet $op || true
+        assert_eq 1 "$(osa_count)" "$word, sudo -v refused, GUI: one authorization window"
+        assert_eq 2 "$(grep -cx "$([[ "$op" = --uninstall ]] && echo remove || echo add)" "$STATE/osa_args")" "$word, sudo -v refused, GUI: both changes go through the window"
+        assert_true "$word, sudo -v refused, GUI: no error in the report" not grep -q '^ERROR' "$TM_EXCLUSIONS_REPORT"
+        assert_eq 1 "$(grep -c '^-v$' "$STATE/sudo_calls")" "$word, sudo -v refused, GUI: sudo -v asked once"
+        printf '#!/bin/sh\nprintf "System\\n"\n' > "$BIN/launchctl"
+    done
+    cp "$WORK/sudo.plain" "$BIN/sudo"
     printf '#!/bin/sh\nprintf "Aqua\\n"\n' > "$BIN/launchctl"
 
     # sudo -n passes (cached or NOPASSWD for other commands) yet refuses tmutil,
