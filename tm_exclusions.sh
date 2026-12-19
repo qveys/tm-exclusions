@@ -99,6 +99,9 @@ SUDO_PROMPT_FAILED=0
 # 1 once sudoers refused tmutil for this user: sudo is never retried (even when
 # `sudo -n true` still passes).
 SUDO_POLICY_DENIED=0
+# sudo's message after a privileged removal failed (set by tm_remove_exclusion,
+# shown in the error line of process_path).
+REMOVE_STDERR=""
 # How privileged tmutil calls are authorized: sudo | admin-dialog | none.
 # Resolved once in main by priv_route.
 PRIV_ROUTE=sudo
@@ -1983,9 +1986,18 @@ priv_route() {
 # this user (not a sudoer, or a rule that does not cover tmutil), as opposed to
 # a tmutil failure. $1 = the captured stderr.
 sudo_refused_by_policy() {
-    case "$1" in
-        *"is not allowed to execute"*|*"may not run sudo"*|*"is not in the sudoers file"*) return 0 ;;
-    esac
+    # Only sudo's own lines count: "Sorry, user X is not allowed to execute …",
+    # "Sorry, user X may not run sudo …", "X is not in the sudoers file". A
+    # tmutil message that merely quotes a path with such words is no refusal.
+    local line
+    while IFS= read -r line; do
+        case "$line" in
+            "Sorry, user "*" is not allowed to execute "*|"Sorry, user "*" may not run sudo "*) return 0 ;;
+            [!\ /]*" is not in the sudoers file"*) return 0 ;;
+        esac
+    done <<EOF
+$1
+EOF
     return 1
 }
 
@@ -1997,6 +2009,8 @@ sudo_refused_by_policy() {
 sudo_policy_fallback() {
     SUDO_PROMPT_FAILED=1
     SUDO_POLICY_DENIED=1
+    # The credential refresh loop has nothing left to keep alive.
+    sudo_keepalive_stop
     case "${TM_EXCLUSIONS_PRIV_ROUTE:-auto}" in auto) ;; *) return 1 ;; esac
     [[ "${INTERACTIVE_TTY}" -eq 1 ]] || return 1
     command -v osascript >/dev/null 2>&1 || return 1
@@ -2485,6 +2499,7 @@ tm_verify_fixed_removal() {
 # unavailable, 4 when it was queued for the admin authorization window.
 tm_remove_exclusion() {
     local path="$1" target rc=0 plain=0 target_status=1
+    REMOVE_STDERR=""
     if [[ "${HAS_TMUTIL}" -ne 1 ]]; then
         trace_event TMUTIL "removeexclusion $path (simulated)"
         return 0
@@ -2538,6 +2553,7 @@ tm_remove_exclusion() {
                 return 4
             fi
         fi
+        REMOVE_STDERR="$rm_err"
         return 1
     fi
     tm_verify_fixed_removal "$path"
@@ -3396,7 +3412,14 @@ process_path() {
                 record_blocked "$MSG_SKIP_PRIVILEGED $path"
                 trace_event BLOCKED "$path ($MSG_SKIP_PRIVILEGED)"
             else
-                record_error "$MSG_REMOVE_FAILED $path"
+                # sudo's refusal (if any) explains the failure: one printable,
+                # capped line, like the add path.
+                add_stderr="$(printf '%s' "$REMOVE_STDERR" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C tr -s ' ')"
+                add_stderr="${add_stderr# }"
+                add_stderr="${add_stderr% }"
+                cap_text "$add_stderr" 200
+                add_stderr="$CAP_TEXT"
+                record_error "$MSG_REMOVE_FAILED $path${add_stderr:+ ($add_stderr)}"
                 trace_event ERROR "$path ($MSG_REMOVE_FAILED)"
             fi
         fi

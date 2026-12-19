@@ -219,6 +219,40 @@ write_functions_file "$FUNCS"
 ) 2>/dev/null || true
 assert_eq 3 "$(cat "$STATE/qcount" 2>/dev/null)" "duplicate (op, target) is queued once"
 
+# Only sudo's own refusal lines count, not a tmutil message quoting such words.
+(
+    # shellcheck disable=SC1090
+    source "$FUNCS"
+    require_functions sudo_refused_by_policy
+    refused() { sudo_refused_by_policy "$1" && echo yes || echo no; }
+    {
+        refused "Sorry, user tester is not allowed to execute '/usr/bin/tmutil addexclusion -p /x' as root on host."
+        refused "Sorry, user tester may not run sudo on host."
+        refused "tester is not in the sudoers file.  This incident will be reported."
+        refused "tmutil: /var/cache/worker may not run sudo: bad path"
+        refused "tmutil: /srv/a is not allowed to execute here"
+        refused "/srv/b is not in the sudoers file"
+        refused "$(printf 'warning: slow\nSorry, user tester is not allowed to execute x as root')"
+    } > "$STATE/refused_cases"
+) 2>/dev/null || true
+assert_eq "yes yes yes no no no yes" "$(tr '\n' ' ' < "$STATE/refused_cases" 2>/dev/null | sed 's/ $//')" \
+    "sudo refusal is recognised only from sudo's own lines"
+
+# After a refusal the credential refresh loop is stopped.
+(
+    # shellcheck disable=SC1090
+    source "$FUNCS"
+    require_functions sudo_policy_fallback sudo_keepalive_stop
+    TM_EXCLUSIONS_PRIV_ROUTE=sudo
+    sleep 30 &
+    SUDO_KEEPALIVE_PID=$!
+    kpid="$SUDO_KEEPALIVE_PID"
+    sudo_policy_fallback || true
+    sleep 0.3
+    if kill -0 "$kpid" 2>/dev/null; then echo alive; kill "$kpid"; else echo stopped; fi > "$STATE/keepalive_state"
+) >/dev/null 2>&1 || true
+assert_eq stopped "$(cat "$STATE/keepalive_state" 2>/dev/null)" "sudoers refusal stops the sudo refresh loop"
+
 # The size journal gets each queued path's own size, not the last one measured.
 SA="$SYS/size a"; SB="$SYS/size b"
 mkdir -p "$SA" "$SB"
@@ -311,6 +345,15 @@ STUB
     assert_eq 2 "$(grep -cx 'add' "$STATE/osa_args")" "sudoers refusal: both changes go through the window"
     assert_true "sudoers refusal: no error left in the report" not grep -q '^ERROR' "$TM_EXCLUSIONS_REPORT"
 
+    # Uninstall on the auto route: the refused removal falls back to the window
+    # (the route is not forced to admin-dialog here).
+    reset excluded; : > "$STATE/sudo_calls"
+    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --uninstall --quiet || true
+    assert_eq 1 "$(grep -c . "$STATE/sudo_calls")" "uninstall refusal: sudo tried once"
+    assert_eq 1 "$(osa_count)" "uninstall refusal on a terminal: one authorization window"
+    assert_eq 2 "$(grep -cx 'remove' "$STATE/osa_args")" "uninstall refusal: both removals go through the window"
+    assert_true "uninstall refusal: no error left in the report" not grep -q '^ERROR' "$TM_EXCLUSIONS_REPORT"
+
     # No graphical session: one error with sudo's message, the rest is blocked.
     printf '#!/bin/sh\nprintf "System\\n"\n' > "$BIN/launchctl"
     reset included; : > "$STATE/sudo_calls"
@@ -319,6 +362,13 @@ STUB
     assert_eq 1 "$(grep -c . "$STATE/sudo_calls")" "sudoers refusal without GUI: sudo tried once"
     assert_eq 1 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "sudoers refusal without GUI: one error"
     assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "sudoers refusal without GUI: the other path is blocked"
+    reset excluded; : > "$STATE/sudo_calls"
+    TM_EXCLUSIONS_PRIV_ROUTE=auto TEST_OSA_MODE=ok run_pty bash "$TM_EXCLUSIONS" --uninstall --quiet || true
+    assert_eq 1 "$(grep -c . "$STATE/sudo_calls")" "uninstall refusal without GUI: sudo tried once"
+    assert_eq 1 "$(grep -c '^ERROR' "$TM_EXCLUSIONS_REPORT")" "uninstall refusal without GUI: one error"
+    assert_true "uninstall refusal without GUI: the error carries sudo's message" \
+        grep -q '^ERROR.*is not allowed to execute' "$TM_EXCLUSIONS_REPORT"
+    assert_eq 1 "$(grep -c '^BLOCKED' "$TM_EXCLUSIONS_REPORT")" "uninstall refusal without GUI: the other path is blocked"
     printf '#!/bin/sh\nprintf "Aqua\\n"\n' > "$BIN/launchctl"
 
     # sudo -n passes (cached or NOPASSWD for other commands) yet refuses tmutil,
