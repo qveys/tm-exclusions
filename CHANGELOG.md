@@ -26,6 +26,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixes
 
+- **Sudoers refusals stop repeated sudo attempts** ([#273](https://github.com/qveys/tm-exclusions/pull/273)). In automatic mode, an interactive graphical session switches to the administrator authorization window. Without that fallback, the first affected path shows the sudoers refusal and later privileged paths are marked as blocked.
 - **Full Disk Access denials are explained** ([#228](https://github.com/qveys/tm-exclusions/issues/228)): `tmutil` can reject an exclusion change because its caller lacks Full Disk Access. Removals discarded that diagnostic; both additions and removals now keep the raw error on each failed path in the report, and repeated denials print one localized hint per run pointing at System Settings > Privacy & Security > Full Disk Access (terminal app for interactive runs, scheduler for cron/launchd runs). Generic errors and missing sudo credentials keep their existing paths; dry runs and report-only runs still issue no mutation calls.
 - Parallel test runs can replace the shared Bash shim link without interrupting Bash launches ([#264](https://github.com/qveys/tm-exclusions/issues/264)).
 - `scripts/test-shim.sh` can run again over an existing shim on macOS instead of failing with `mv: … are identical`, so `make test` and the suites that call it per run work again ([#274](https://github.com/qveys/tm-exclusions/issues/274)).
