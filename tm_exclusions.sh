@@ -1354,6 +1354,8 @@ sudo_keepalive_start() {
             sleep 55
             if sudo -n true 2>/dev/null; then
                 # A sudoers refusal ends the loop: nothing is left to keep alive.
+                # (This subshell cannot set the run's flags: the next privileged
+                # path meets the refusal in sudo_refresh and is handled there.)
                 keep_err=""
                 keep_err="$(sudo -n -v 2>&1)" || { sudo_refused_by_policy "$keep_err" && exit 0; true; }
             fi
