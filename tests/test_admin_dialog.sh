@@ -242,6 +242,30 @@ assert_eq 3 "$(cat "$STATE/qcount" 2>/dev/null)" "duplicate (op, target) is queu
 assert_eq "yes yes yes no no no yes no yes yes yes" "$(tr '\n' ' ' < "$STATE/refused_cases" 2>/dev/null | sed 's/ $//')" \
     "sudo refusal is recognised only from sudo's own lines"
 
+# The refresh loop ends by itself when `sudo -n -v` meets a sudoers refusal.
+(
+    # shellcheck disable=SC1090
+    source "$FUNCS"
+    require_functions sudo_keepalive_start sudo_refused_by_policy
+    # shellcheck disable=SC2317  # called by the sourced functions
+    sleep() { command sleep 0.05; }
+    # shellcheck disable=SC2317,SC2329
+    sudo() {
+        case "$*" in
+            "-n true") return 0 ;;
+            "-n -v") echo v >> "$STATE/keepalive_v"; echo "Sorry, user tester may not run sudo on host." >&2; return 1 ;;
+        esac
+    }
+    : > "$STATE/keepalive_v"
+    # shellcheck disable=SC2034  # read by the sourced functions
+    HAS_TMUTIL=1; SUDO_KEEPALIVE_PID=""
+    sudo_keepalive_start
+    command sleep 0.6
+    if kill -0 "$SUDO_KEEPALIVE_PID" 2>/dev/null; then echo alive; kill "$SUDO_KEEPALIVE_PID"; else echo stopped; fi > "$STATE/keepalive_loop"
+) >/dev/null 2>&1 || true
+assert_eq stopped "$(cat "$STATE/keepalive_loop" 2>/dev/null)" "refresh loop ends on a sudoers refusal"
+assert_eq 1 "$(grep -c v "$STATE/keepalive_v")" "refresh loop asked sudo -v once"
+
 # After a refusal the credential refresh loop is stopped.
 (
     # shellcheck disable=SC1090

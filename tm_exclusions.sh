@@ -1353,7 +1353,9 @@ sudo_keepalive_start() {
         while true; do
             sleep 55
             if sudo -n true 2>/dev/null; then
-                sudo -n -v 2>/dev/null || true
+                # A sudoers refusal ends the loop: nothing is left to keep alive.
+                keep_err=""
+                keep_err="$(sudo -n -v 2>&1)" || { sudo_refused_by_policy "$keep_err" && exit 0; true; }
             fi
         done
     ) &
