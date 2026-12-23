@@ -511,6 +511,129 @@ for path in mix/_build mix/deps cmake/cmake-build-debug/CMakeFiles dart/.dart_to
 done
 
 # ---------------------------------------------------------------------------
+# prune-pattern: scan-only prune by directory name (issue #235)
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- prune-pattern (scan-only prune by directory name) ---"
+
+NH="$TEST_DIR/namehome"
+NCONF="$TEST_DIR/name.conf"
+mkdir -p "$NH/.config/tm_exclusions"
+mkdir -p "$NH/one/ArchivedWork-a/node_modules/deep" "$NH/two/deeper/ArchivedWork/x/node_modules" \
+    "$NH/three/NotArchivedWork/node_modules" "$NH/three/proj/node_modules"
+cat > "$NCONF" <<'CONF'
+pattern|node_modules|Node modules
+prune-pattern|ArchivedWork*|Skip archived project trees
+CONF
+for no_prune in 0 1; do
+    for mode_args in "" "--dry-run" "--report-only"; do
+        label="name${no_prune}${mode_args//-/}"
+        # shellcheck disable=SC2086
+        run_scan "$NH" "$NCONF" "$label" "$BASH32" "$no_prune" $mode_args
+        assert_file_lacks_regex "$TEST_DIR/calls.$label" '/ArchivedWork' \
+            "prune-pattern: no mutation below either root (no_prune=$no_prune ${mode_args:-apply})"
+        assert_file_lacks_regex "$TEST_DIR/report.$label" '^(ADD|WOULD|NEED) .*/ArchivedWork[^/]*/' \
+            "prune-pattern: no exclusion candidate below a root (no_prune=$no_prune ${mode_args:-apply})"
+    done
+done
+assert_file_contains "$TEST_DIR/calls.name0" "addexclusion $NH/three/NotArchivedWork/node_modules" \
+    "prune-pattern: a similarly named non-match is still scanned"
+assert_file_contains "$TEST_DIR/calls.name0" "addexclusion $NH/three/proj/node_modules" \
+    "prune-pattern: other matches are unaffected"
+assert_files_equal "$TEST_DIR/calls.name1" "$TEST_DIR/calls.name0" \
+    "prune-pattern: pruned and full traversals issue the same tmutil calls"
+for root in "$NH/one/ArchivedWork-a" "$NH/two/deeper/ArchivedWork"; do
+    assert_file_contains "$TEST_DIR/report.name0" "PRUNE  $root (scan skipped, not an exclusion)" \
+        "prune-pattern: a prune decision is emitted for $root"
+    assert_file_lacks_regex "$TEST_DIR/visited.name0" "^$root/" \
+        "prune-pattern: the traversal stops at $root"
+done
+assert_file_contains "$TEST_DIR/report.name0" "prune-pattern|ArchivedWork*" \
+    "prune-pattern: the decision carries its rule provenance"
+assert_file_contains "$TEST_DIR/visited.name1" "$NH/one/ArchivedWork-a/node_modules" \
+    "prune-pattern: the reference traversal still walks the roots"
+export TEST_STUB_EXCLUDED=1
+run_scan "$NH" "$NCONF" name_un_full "$BASH32" 1 --uninstall
+run_scan "$NH" "$NCONF" name_un_pruned "$BASH32" 0 --uninstall
+unset TEST_STUB_EXCLUDED
+assert_files_equal "$TEST_DIR/calls.name_un_full" "$TEST_DIR/calls.name_un_pruned" \
+    "prune-pattern: uninstall uses the same scope with and without scan pruning"
+assert_file_lacks_regex "$TEST_DIR/calls.name_un_pruned" '/ArchivedWork[^/]*/' \
+    "prune-pattern: uninstall does not discover exclusions below a root"
+assert_file_lacks_regex "$TEST_DIR/visited.name_un_pruned" "^$NH/one/ArchivedWork-a/" \
+    "prune-pattern: uninstall traversal stops at the root"
+
+run_scan "$NH" "$NCONF" name_trace "$BASH32" 0 --trace --dry-run
+assert_file_lacks_regex "$TEST_DIR/out.name_trace" 'WALK +.*/ArchivedWork[^ /]*/' \
+    "prune-pattern: the trace stops at the matching roots"
+assert_file_contains "$TEST_DIR/out.name_trace" "$NH/two/deeper/ArchivedWork" \
+    "prune-pattern: the trace lists each reached root"
+
+# Both traversals must recognize a prune root even when HOME ends in '/'.
+for no_prune in 0 1; do
+    label="name_slash$no_prune"
+    run_scan "$NH/" "$NCONF" "$label" "$BASH32" "$no_prune" --dry-run
+    expected_prune="$NH/one/ArchivedWork-a"
+    if [[ "$no_prune" -eq 1 ]]; then expected_prune="$expected_prune/node_modules"; fi
+    assert_file_contains "$TEST_DIR/report.$label" "PRUNE  $expected_prune (scan skipped, not an exclusion)" \
+        "prune-pattern: records a prune with a trailing slash in HOME (no_prune=$no_prune)"
+    assert_file_lacks_regex "$TEST_DIR/report.$label" '^WOULD .*/ArchivedWork[^/]*/' \
+        "prune-pattern: skips descendants with a trailing slash in HOME (no_prune=$no_prune)"
+    assert_file_contains "$TEST_DIR/report.$label" "WOULD $NH/three/proj/node_modules" \
+        "prune-pattern: a match outside the prune tree is still discovered (no_prune=$no_prune)"
+done
+
+# Validation rejects empty targets, path separators and dot entries.
+printf 'prune-pattern|a/b|nested\nprune-pattern||empty\nprune-pattern|.|dot\nprune-pattern|..|parent\nprune-pattern|ok*|fine\n' > "$TEST_DIR/bad.conf"
+# shellcheck disable=SC2016
+assert_true "prune-pattern: check-conf fails on invalid lines" \
+    bash -c '! bash "$1" "$2" >"$3" 2>&1' _ "$SCAN_DIR/../scripts/check-conf.sh" "$TEST_DIR/bad.conf" "$TEST_DIR/bad.out"
+assert_file_contains "$TEST_DIR/bad.out" "bad.conf:1: error: prune-pattern must be a directory name" \
+    "prune-pattern: check-conf rejects a path separator"
+assert_file_contains "$TEST_DIR/bad.out" "bad.conf:2: error: empty target field for 'prune-pattern'" \
+    "prune-pattern: check-conf rejects an empty target"
+for line in 3 4; do
+    assert_file_contains "$TEST_DIR/bad.out" "bad.conf:$line: error: prune-pattern " \
+        "prune-pattern: check-conf rejects the dot entry on line $line"
+done
+mkdir -p "$TEST_DIR/addhome/.config/tm_exclusions"
+: > "$TEST_DIR/addhome/.config/tm_exclusions/custom.conf"
+for bad in "a/b" "" . ..; do
+    # shellcheck disable=SC2016
+    assert_true "prune-pattern: --add rejects '$bad'" \
+        bash -c '! HOME="$1" bash "$2" -q --add prune-pattern "$3" reason >/dev/null 2>&1' _ \
+            "$TEST_DIR/addhome" "$TM_EXCLUSIONS" "$bad"
+done
+assert_true "prune-pattern: --add accepts a basename glob" \
+    env HOME="$TEST_DIR/addhome" bash "$TM_EXCLUSIONS" -q --add prune-pattern 'Old*' reason
+assert_file_contains "$TEST_DIR/addhome/.config/tm_exclusions/custom.conf" "prune-pattern|Old*|reason" \
+    "prune-pattern: --add writes the rule"
+
+# shellcheck disable=SC2016
+assert_true "prune-pattern: loader rejects invalid targets" \
+    bash -c '! HOME="$1" TM_EXCLUSIONS_DEFAULT_CONF="$2" bash "$3" -q --dry-run >/dev/null 2>&1' _ \
+        "$TEST_DIR/addhome" "$TEST_DIR/bad.conf" "$TM_EXCLUSIONS"
+for line in 3 4; do
+    assert_file_contains "$TM_EXCLUSIONS_REPORT" "bad.conf:$line" \
+        "prune-pattern: loader rejects the dot entry on line $line"
+done
+
+mkdir -p "$TEST_DIR/addhome/~Archive/node_modules" "$TEST_DIR/addhome/\$HOMEArchive/node_modules"
+# shellcheck disable=SC2016
+for glob in '~Arch*' '$HOMEArch*'; do
+    assert_true "prune-pattern: --add accepts the literal glob '$glob'" \
+        env HOME="$TEST_DIR/addhome" bash "$TM_EXCLUSIONS" -q --add prune-pattern "$glob" reason
+done
+assert_true "prune-pattern: check-conf accepts literal globs" \
+    bash "$SCAN_DIR/../scripts/check-conf.sh" "$TEST_DIR/addhome/.config/tm_exclusions/custom.conf"
+run_scan "$TEST_DIR/addhome" "$NCONF" name_literal "$BASH32" 0 --dry-run
+# shellcheck disable=SC2016
+for root in '~Archive' '$HOMEArchive'; do
+    assert_file_contains "$TEST_DIR/report.name_literal" "PRUNE  $TEST_DIR/addhome/$root (scan skipped, not an exclusion)" \
+        "prune-pattern: the loader preserves the literal glob for '$root'"
+done
+
+# ---------------------------------------------------------------------------
 # Custom markers: verify traversal, mutations and original rule provenance.
 echo ""
 echo "--- Custom project markers ---"
