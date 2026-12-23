@@ -321,6 +321,13 @@ Run modes:
   --dry-run        Preview without modifying anything
   --report-only    Generate report only
 
+Inspection and cleanup (standalone commands, no scan, no saved report):
+  --audit          List the exclusions that exist on this Mac (read-only)
+  --status <path>  Show whether one file or directory is excluded (read-only)
+    --children     With --status, also check the entries one level down
+  --clean-stale <root>  Remove stale fixed-path exclusions under <root> (asks first)
+  --clean-stale <root> --dry-run  Preview the candidates only
+
 Persistent config file management:
   --add <type> <path> <reason>     Add an entry
   --list                           Show current config
@@ -339,6 +346,7 @@ Other:
   --desktop-report Write a report copy to ~/Desktop (default: off; avoids clutter on cron/launchd runs)
   --inventory      Add the installed apps, Homebrew and PATH tools inventory to the report (default: off)
   --export-brewfile <file>  Dump installed Homebrew packages and taps to a Brewfile (standalone, default: off)
+  --export-fixed-paths <file>  Export fixed-path exclusions as commented config rules (standalone)
   --no-size        Skip disk size measurements for exclusion paths
   --lang <fr|en>, --lang=<fr|en>  Force language
   --tmux           Two-pane tmux interface (progress/status + debug log stream; requires tmux)
@@ -353,7 +361,112 @@ clone, the commit is marked `untagged`: `tm-exclusions 1.4.1 (9171049, untagged)
 An installed copy prints the plain version.
 
 `--report-only` and `--uninstall` are mutually exclusive. `--force` requires
-`--uninstall`. Invalid combinations exit with status 1 before scanning.
+`--uninstall`. `--audit`, `--status` and `--clean-stale` are standalone commands:
+they must be used separately from each other, run modes and configuration
+subcommands. `--children` requires `--status`. Invalid combinations exit with
+status 1 before scanning or changing the configuration.
+
+### Inspect what is excluded
+
+These commands answer questions the rule-driven modes cannot. None of them runs
+the scan, rewrites the saved report or touches your configuration.
+
+**`--status <path> [--children]`** reports `included`, `excluded` or `unknown`
+for one explicit file or directory, using the effective Time Machine status (an
+exclusion inherited from a parent counts). With `--children`, the immediate
+entries of a directory are listed too, hidden ones included, in a stable byte
+order; an empty directory gives an explicit message, and nothing deeper is
+visited. A trailing slash is part of the path. The path may be anywhere, inside
+or outside your home directory. A missing target, `--children` on a file, a
+directory that cannot be listed, or a status that cannot be read exits non-zero;
+an unreadable status is shown as `unknown`, never as `included`.
+
+**`--audit`** answers "what is excluded on this Mac right now, and which of it
+does tm-exclusions manage?" It reads two sources, never adds or removes anything
+and never calls `sudo`:
+
+- **Sticky (attribute) exclusions** are found through the Spotlight metadata
+  index (`mdfind`), confirmed one by one with the status reader, so a stale index
+  entry is not listed.
+- **Fixed-path exclusions** (`tmutil addexclusion -p`, used for system paths)
+  are read from the `SkipPaths` array of
+  `/Library/Preferences/com.apple.TimeMachine.plist`, without elevation.
+
+Each confirmed path is classified with the loaded rules: **managed** (a `path`
+rule target, including an expanded glob, or a sticky exclusion matching a
+`pattern` outside `prune` zones), **unmanaged** (excluded with no applicable rule), **conflict** (excluded although a `keep` rule protects it) and
+**stale** (a fixed-path entry whose target no longer exists). Every line carries
+its kind (`attribute`, `fixed-path`, or both). Unmanaged, conflict and stale
+entries come with the exact, shell-quoted command to remove them by hand
+(`tmutil removeexclusion '<path>'`, or `sudo tmutil removeexclusion -p '<path>'`
+for a fixed-path entry).
+
+Limits, also printed in the output:
+
+- The result is a **lower bound**. The index does not cover volumes or folders
+  where Spotlight is disabled or listed under Spotlight privacy, may lag behind
+  recent changes, and only shows what your user can read. A path containing a
+  newline cannot be listed and is counted in a warning.
+- On recent macOS the preferences file is readable only with **Full Disk
+  Access**. A denied read is reported as "fixed-path exclusions could not be
+  listed" with a hint, and the audit says it is incomplete; a key that is simply
+  absent means zero fixed-path exclusions and is reported as such.
+- When the index is unavailable (no `mdfind`, indexing disabled, not macOS), the
+  audit says so and exits non-zero rather than printing an empty list.
+- A fixed-path target on a volume that is not mounted, or below a directory you
+  cannot search, is flagged "state unknown", never "stale".
+
+`--quiet` keeps the entries that need attention and drops the title and notices.
+
+**`--clean-stale <root>`** is a separate, opt-in cleanup of **stale fixed-path
+exclusions** under an existing directory you choose. Relative roots, including
+`.`, resolve from the current directory and follow symbolic links to the
+physical directory. A fixed-path exclusion is
+bound to a path string, so it survives the deletion of its target and would
+silently exclude new content created there later. The command lists the exact
+candidates, then asks for an affirmative answer on a foreground terminal
+**before** it asks for `sudo`. Only entries whose target is confirmed missing
+(on an available volume, with a searchable ancestor), that lie inside `<root>`
+and that no current rule names are candidates. Before each removal it checks
+that the exact entry is still listed, the root is the same directory, and the
+target is still missing on a mounted filesystem and resolves inside the root.
+Each removal uses `sudo tmutil removeexclusion -p` and is verified against the
+fixed-path list. The summary lists removed, skipped (with
+the reason) and failed entries; a refused or unverified removal exits non-zero.
+`--dry-run` previews without prompting and without `sudo`. A declined prompt,
+end of input, or no terminal removes nothing. Sticky exclusions and the
+filesystem are never touched, and `--audit` stays read-only. Run `--audit` first
+to see what exists.
+
+### Migrate fixed-path exclusions
+
+On the source Mac, save a template for an extra config file:
+
+```bash
+tm-exclusions --export-fixed-paths ~/Documents/time-machine-migration.conf
+```
+
+The option also accepts `--export-fixed-paths=<file>`.
+The command reads fixed-path exclusions from the Time Machine preferences
+using the same reader as `--audit`. It creates a private file (mode `0600`)
+and refuses an existing destination. It strips trailing slashes before
+deduplicating paths and removes an incomplete export if writing fails.
+It reports paths that no longer exist,
+cannot be verified, conflict with a `keep` rule, or cannot be represented in
+the config format. If the preferences are unreadable or malformed, the
+command exits with an error and creates no template.
+
+On the destination Mac, review the original absolute paths and edit them to
+match that Mac. Remove the leading `#` only from the `#path|…` rules you want
+to use. Then preview the selected rules:
+
+```bash
+TM_EXCLUSIONS_EXTRA_CONF=~/Documents/time-machine-migration.conf tm-exclusions --dry-run
+```
+
+To apply them after reviewing the preview, rerun with the same extra config file
+and omit `--dry-run`. The selected rules follow the destination Mac's normal
+`path` behavior and `keep` protections.
 
 ### Brewfile export
 
@@ -721,6 +834,7 @@ launchctl load ~/Library/LaunchAgents/com.tm-exclusions.weekly.plist
 - Dynamic scanning preserves tabs in paths and skips paths containing newlines.
 - Default stdout shows grouped results and counters. `--verbose` adds per-path status lines; in plain output it also prints the full report. `--quiet` continues to print the full report without status lines and takes precedence over `--verbose`. The full report is always saved.
 - On non-macOS or without `tmutil`, behavior is simulated (useful for tests).
+- `--audit`, `--status` and `--clean-stale` run before the config and scan phases and never write the saved run report. They need `tmutil` (and, for `--audit`, the Spotlight index and the system Time Machine preferences); see [Inspect what is excluded](#inspect-what-is-excluded) for the limits. `--audit` reads the system preferences file with the tools shipped with macOS (`plutil`), never with `sudo`, and cannot see fixed-path exclusions when your terminal lacks Full Disk Access.
 
 ---
 

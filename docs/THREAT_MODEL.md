@@ -84,6 +84,7 @@ A rule or a bug could cause the tool to run `sudo tmutil` more broadly than inte
 
 **Mitigations that exist today:**
 
+- `--audit` and `--status` are read-only and never call `sudo`. `--audit` reads the system Time Machine preferences file with `plutil` (no elevation, so macOS may deny it without Full Disk Access) and the Spotlight index with `mdfind`; the paths it prints are shell-quoted as removal commands the user copies, never executed. `--clean-stale <root>` is the only inspection-family command that mutates: it requires an affirmative answer on a foreground terminal before any `sudo`, limits itself to entries whose target is confirmed missing inside the chosen root, rechecks right before each `sudo tmutil removeexclusion -p`, and verifies the result.
 - Privileged `sudo tmutil … -p` is used only when the path is outside `$HOME` and the user cannot write it (or when setting a non-privileged attribute fails, for example because of an ACL or SIP). User-writable paths, including some locations outside `$HOME` such as `/opt/homebrew/Cellar`, use unprivileged `tmutil addexclusion`.
 - `--dry-run` only calls `sudo -n` and never prompts. Non-interactive runs without a cached sudo credential record the path as privilege-blocked and do not prompt.
 - In an interactive apply, the sudo password is requested at most once; a failed prompt blocks later privileged paths without asking again.

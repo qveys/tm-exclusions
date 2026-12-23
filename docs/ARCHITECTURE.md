@@ -13,6 +13,7 @@ main()
   ├── parse_args() and validate mode and force combinations
   ├── cmd_export_brewfile()       ← standalone --export-brewfile (exits before config/scan; no tmutil, no sudo)
   ├── Handle config commands (--init, --add, --list, --edit, --help, --version)
+  ├── Handle standalone commands (--audit, --status, --clean-stale, --export-fixed-paths): own flow, exit before the scan
   ├── tmux_launch()               ← optional --tmux (interactive TTY only; exits with the inner run's status)
   ├── acquire_mutation_lock()     ← apply and uninstall, except --dry-run
   ├── check_environment()
@@ -176,6 +177,68 @@ When stdin is not a TTY at startup and there is no **passwordless sudo** cache (
 After either privileged route, the tool reads the status of the path passed to `sudo` again. An unreadable status reports `ERROR`. If the path is still excluded, its parent must be confirmed excluded and the child's sticky exclusion attribute must be confirmed absent. In this case the tool uses the successful command's exit status as evidence of fixed-path removal, because `tmutil isexcluded` cannot distinguish a fixed-path entry from inheritance.
 
 After a successful `sudo tmutil removeexclusion -p`, `tm_verify_fixed_removal()` invokes `xattr` without an additional `sudo` to check for a sticky exclusion when both the item and its parent still report `Excluded`. If `xattr` cannot read the item (for example, `Permission denied` on a mode `000` item), `--uninstall` reports `ERROR` even though the removal command succeeded. The error repeats whenever a run again succeeds at the privileged removal and reaches this check while the item remains unreadable and the parent remains excluded; a run without usable sudo reports `BLOCKED` for the privileged step instead.
+
+### Inspection, cleanup, and fixed-path migration
+
+`main()` dispatches these right after the config commands, before the tmux
+hand-off, the mutation lock, `load_config()` of the run, the scan and
+`generate_report()`; so they accept any path, never write the saved report or the
+custom config (`ensure_custom_conf_exists` is skipped) and exit with their own
+status. The argument pre-scan rejects combinations with configuration subcommands
+in either order. They share the `tmutil` wrappers and the pure readers below, which tests
+stub the same way `tmutil` is stubbed:
+
+| Reader | Source | Test seam |
+| --- | --- | --- |
+| `tm_read_status` / `tm_is_excluded` (+ `status_prefetch_file`) | `tmutil isexcluded` | fake `tmutil` |
+| `tm_index_excluded_paths` | Spotlight index: `mdfind -0 'com_apple_backup_excludeItem = "com.apple.backupd"'` | `TM_EXCLUSIONS_MDFIND` (command name) |
+| `tm_read_fixed_paths` | `SkipPaths` in `/Library/Preferences/com.apple.TimeMachine.plist`, read element by element with `plutil -extract … raw -n` | `TM_EXCLUSIONS_TM_PLIST` (file) and a fake `plutil` |
+
+This is the dual `tmutil` strategy seen from the read side: `tmutil` can only
+*probe* a path, so listing exclusions needs the index for attribute exclusions
+and the preferences for fixed-path ones.
+
+- **`--status`** (`cmd_status`): reads the status of the target through the
+  existing reader. With `--children` it lists one level with a glob (names with
+  spaces, tabs and leading dots, `LC_ALL=C` order, regular names then dot names),
+  prefetches the statuses in parallel and prints `<status>  <path>`. An unreadable or
+  unrecognized answer is `unknown` and makes the exit status non-zero.
+- **`--audit`** (`cmd_audit`): paths from both sources are validated as complete
+  records before building the line-based status lists. Index paths are confirmed
+  with the status reader (a stale entry is dropped and counted), then
+  `audit_classify` decides the class with the same functions the run uses:
+  `keep_blocks` (conflict), the loaded `path` targets, and for attribute
+  exclusions, `pattern_match_allowed` plus `is_pruned` within the scan depth
+  below `$HOME`. `path_state` supplies positive evidence for "stale": the
+  nearest existing ancestor must be a searchable, listable directory. A
+  `/Volumes` path or alias also needs a device boundary at the physical mount
+  point. An index failure, or no index at all, exits non-zero
+  before any list is printed; an unreadable fixed-path source is reported and
+  marks the audit incomplete (never an empty list). It performs no mutation and no
+  `sudo` call.
+- **`--clean-stale`** (`cmd_clean_stale`): can remove fixed-path exclusions
+  after confirmation. It resolves the root physically from the working directory. Candidates
+  are fixed-path entries with a missing target whose nearest existing ancestor
+  places it inside that physical root and with no matching current rule. The
+  preview is printed; `--dry-run` stops there. The prompt needs a foreground
+  terminal. An affirmative answer acquires the mutation lock and reaches
+  `sudo_usable`/`sudo_refresh`. Before each `sudo tmutil removeexclusion -p` the
+  list is re-read, the root's device and inode are re-checked, and the target's
+  absence, volume and physical location are checked again. Afterwards the list is
+  read to verify the removals. It never runs inside the apply or uninstall flows.
+- **`--export-fixed-paths`** (`cmd_export_fixed_paths`): reuses
+  `tm_read_fixed_paths`, which uses structured `plutil` reads for the
+  `SkipPaths` array and its string elements. The export loads the current
+  configuration for `keep_blocks`, strips trailing slashes while preserving
+  the root path, and checks each distinct path in byte order.
+  It reports missing or unverifiable paths and skips targets containing
+  config delimiters, control characters, the literal `$HOME` token or glob
+  metacharacters. After validation it creates the destination with noclobber
+  and sets mode `0600` before writing each eligible absolute path as a commented
+  rule. It removes the new file if setting permissions or writing fails.
+  The command reads the source preferences and config as the current user.
+  The export is its only durable write. Uncommented rules use the normal loader
+  through `TM_EXCLUSIONS_EXTRA_CONF`.
 
 ### tmutil Wrappers
 
@@ -454,6 +517,7 @@ saved detail list with their rule context; default stdout only shows their count
 | `--desktop-report` | CLI flag: always enables the Desktop copy (no `--no-desktop-report`) |
 | `--inventory` / `setting\|inventory\|true` | Include the informational inventory in the report (off by default; the flag always enables it, `TM_EXCLUSIONS_SKIP_INVENTORY=1` still wins) |
 | `--export-brewfile <file>` | Standalone `brew bundle dump` to an explicit path (opt-in; nothing is written unless the flag is given) |
+| `--export-fixed-paths <file>` | Standalone export of commented path rules to a new private template |
 | `TM_EXCLUSIONS_REPORT_DESKTOP` | When **set**, overrides config: `1` enables the Desktop copy, any other value (including `0`) disables it |
 | `TM_EXCLUSIONS_DEBUG_FIFO` | If set to a path, append the same `log_info` lines to **FD 5**. For a **named FIFO**, the script opens **read+write** (`exec 5<>`) so `open` does not block waiting for another process; regular files use append-only open. |
 
@@ -513,7 +577,7 @@ analytics are disabled for the dump.
 
 ## Language Detection / Override
 
-1. Use the last language specified with `--lang <en|fr>` or `--lang=<en|fr>`. The pre-scan skips the three literal `--add` operands and the `--export-brewfile` path operand, and accepts a language flag after them.
+1. Use the last language specified with `--lang <en|fr>` or `--lang=<en|fr>`. The pre-scan skips the three literal `--add` operands and the path operand for standalone exports, and accepts a language flag after them.
 2. Otherwise, check locale env vars (`LC_ALL`, `LC_MESSAGES`, `LC_CTYPE`, then `LANG`).
 3. Default to English.
 
@@ -542,6 +606,7 @@ Tests validate:
 - Config init, add, list commands
 - Uninstall dry-run
 - Language selection
+- `tests/test_audit.sh`, `tests/test_status_path.sh` and `tests/test_clean_stale.sh`: stubbed `tmutil`, `mdfind`, `plutil` and `sudo` (call logs prove no mutation and no sudo outside the confirmed cleanup)
 - Config parsing with custom entries
 
 Smoke and safety tests inject fake `tmutil`, `brew` and `sudo` commands and use temporary HOME directories. `tests/test_safety.sh` exercises keep conflicts, mutation/status/scan failures, image opt-in/capping, provenance and nested disk totals without modifying host exclusions.
