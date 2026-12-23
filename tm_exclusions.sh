@@ -2139,7 +2139,11 @@ pattern_match_allowed() {
             if [[ -f "${parent}/Cargo.toml" \
                 || -f "${parent}/pom.xml" \
                 || -f "${parent}/build.gradle" \
-                || -f "${parent}/build.gradle.kts" ]]; then
+                || -f "${parent}/build.gradle.kts" \
+                || -f "${parent}/build.sbt" \
+                || -f "${parent}/plugins.sbt" \
+                || -f "${parent}/deps.edn" \
+                || -f "${parent}/project.clj" ]]; then
                 return 0
             fi
             return 1
@@ -2253,6 +2257,75 @@ pattern_match_allowed() {
         .godot)
             [[ "${MODE}" = "uninstall" ]] && return 0
             [[ -f "${parent}/project.godot" ]]
+            ;;
+        unplugged|cache)
+            [[ "${parent##*/}" = ".yarn" ]] || return 1
+            local project="${parent%/*}"
+            [[ -f "$project/.yarnrc.yml" || -f "$project/.pnp.cjs" || -f "$project/yarn.lock" ]] || return 1
+            [[ "$pat" = "unplugged" ]] && return 0
+            command -v git >/dev/null 2>&1 || return 1
+            local tracked cache_pathspec=':(icase,literal).yarn/cache'
+            # Require the Yarn project to be a Git worktree root. Any Git
+            # error leaves the cache eligible for backup. Ignore Git hook
+            # environment overrides so the check reads the project index.
+            tracked="$(
+                unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
+                unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+                worktree="$(git -C "$project" rev-parse --is-inside-work-tree --show-prefix)" || exit 1
+                [[ "$worktree" = "true" ]] || exit 1
+                git -C "$project" ls-files --cached -- "$cache_pathspec"
+            )" 2>/dev/null || return 1
+            [[ -z "$tracked" ]]
+            ;;
+        .build)
+            [[ -f "$parent/Package.swift" ]]
+            ;;
+        Carthage)
+            [[ -f "$parent/Cartfile" || -f "$parent/Cartfile.resolved" ]]
+            ;;
+        vendor)
+            [[ ( -f "$parent/composer.json" && -f "$dir/autoload.php" && -f "$dir/composer/installed.json" ) \
+                || ( -f "$parent/go.mod" && -f "$dir/modules.txt" ) ]]
+            ;;
+        bundle)
+            [[ "${parent##*/}" = "vendor" && -f "${parent%/*}/Gemfile" && -d "$dir/ruby" ]]
+            ;;
+        bin|obj)
+            local marker has_project=0
+            for marker in "$parent/"*.{csproj,fsproj,vbproj}; do
+                if [[ -f "$marker" ]]; then
+                    has_project=1
+                    break
+                fi
+            done
+            [[ "$has_project" = 1 ]] || return 1
+            if [[ "$pat" = "bin" ]]; then
+                [[ "$dir" != "$HOME/bin" && "$dir" != "$HOME/.local/bin" \
+                    && -d "$parent/obj" && ( -d "$dir/Debug" || -d "$dir/Release" ) ]]
+                return $?
+            fi
+            [[ -f "$dir/project.assets.json" || -d "$dir/Debug" || -d "$dir/Release" ]] && return 0
+            for marker in "$dir/"*.nuget.g.props; do
+                [[ -f "$marker" ]] && return 0
+            done
+            return 1
+            ;;
+        .angular)
+            [[ -f "$parent/angular.json" ]]
+            ;;
+        .terraform)
+            [[ -f "$parent/.terraform.lock.hcl" ]] && return 0
+            local marker
+            for marker in "$parent/"*.tf; do
+                [[ -f "$marker" ]] && return 0
+            done
+            return 1
+            ;;
+        .terragrunt-cache)
+            [[ -f "$parent/terragrunt.hcl" ]]
+            ;;
+        cdk.out)
+            [[ -f "$parent/cdk.json" ]]
             ;;
         *)
             return 0
@@ -3635,6 +3708,8 @@ pattern_is_guarded() {
     case "$1" in
         target|worktrees|site-packages|.gradle|venv|virtualenv|Pods|.output) return 0 ;;
         _build|deps|CMakeFiles|.dart_tool|.zig-cache|zig-out|elm-stuff|.godot) return 0 ;;
+        unplugged|cache|.build|Carthage|vendor|bundle|bin|obj) return 0 ;;
+        .angular|.terraform|.terragrunt-cache|cdk.out) return 0 ;;
     esac
     return 1
 }

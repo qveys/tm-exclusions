@@ -125,6 +125,14 @@ Paths containing newlines are pruned before discovery output reaches the line-ba
 
 Elixir, CMake, Dart/Flutter, Zig, Elm, and Godot guards check for the regular marker files listed in the built-in catalog table in the [README](../README.md). CMake checks the candidate's immediate parent for `CMakeCache.txt` and selects only `CMakeFiles`. Dart and Flutter check the parent for `pubspec.yaml` and the candidate `.dart_tool` directory for `package_config.json`. Traversal continues below a rejected `.dart_tool`, where other pattern rules can still match. Uninstall can remove an exclusion from these directories after their project markers disappear.
 
+The `target` guard accepts Cargo, Maven, Gradle, sbt and Clojure markers. The
+`unplugged`, `cache` (opt-in), `.build`, `Carthage`, `vendor`, `bundle`,
+`bin`, `obj`, `.angular`, `.terraform`, `.terragrunt-cache` and `cdk.out`
+guards apply in all modes. The built-in catalog table in the [README](../README.md)
+lists their markers. Only a `.yarn/cache` match from a Yarn project triggers
+the optional Git check. Git must identify the project root as a worktree root
+and return an empty index listing for that path.
+
 `TM_EXCLUSIONS_NO_SCAN_PRUNE=1` disables all three layers (old full traversal, per-match prune entries). It exists to measure and to roll back.
 
 Reproducible before/after numbers: `scripts/measure-scan.sh` builds a fake tree under a temporary `HOME` (stub `tmutil`, `--dry-run`), counts the directories `find` evaluates and the wall time with and without pruning, and checks that the processed paths are identical (`--baseline PATH` compares against another checkout's script). `tests/test_scan_pruning.sh` proves parity (same `tmutil` calls, same order, apply / `--uninstall` / `keep`) and that pruned subtrees are never visited.

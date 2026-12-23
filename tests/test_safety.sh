@@ -53,7 +53,7 @@ run() {
     run_cli "$1" "$TEST_DIR/out" "${@:2}"
 }
 
-mkdir -p "$HOME/project/cache/saved" "$HOME/project/other/cache" "$HOME/brew-cache" \
+mkdir -p "$HOME/project/cache/saved" "$HOME/project/other/tool-cache" "$HOME/brew-cache" \
     "$HOME/disks/private.sparsebundle" "$HOME/disks/public.sparsebundle"
 ln -s "$HOME/project/cache" "$HOME/cache-alias"
 cat > "$TM_EXCLUSIONS_DEFAULT_CONF" <<'CONF'
@@ -61,7 +61,7 @@ path|$HOME/project|broad parent
 path|$HOME/cache-alias|alias parent
 path|$HOME/project/cache/../cache|dot parent
 path|$HOME/project/cache/saved|saved state
-pattern|cache|regenerable cache
+pattern|tool-cache|regenerable cache
 setting|scan_images|true
 CONF
 cat > "$HOME/.config/tm_exclusions/custom.conf" <<'CONF'
@@ -70,10 +70,10 @@ keep|~/brew-cache|retain brew cache
 keep|~/disks/private.sparsebundle|VM data
 CONF
 photo="$HOME/Pictures/Family Archive.photoslibrary"
-mkdir -p "$photo/resources/cache" "$photo/resources/private.sparsebundle"
+mkdir -p "$photo/resources/tool-cache" "$photo/resources/private.sparsebundle"
 run 0
 assert_true "neither discovery scan processes Photos library contents" not grep -Fq "$photo/" "$TEST_CALLS"
-assert_file_contains "$TEST_CALLS" "addexclusion $HOME/project/other/cache" \
+assert_file_contains "$TEST_CALLS" "addexclusion $HOME/project/other/tool-cache" \
     "regenerable cache outside keep is excluded"
 assert_file_contains "$TEST_CALLS" "addexclusion $HOME/disks/public.sparsebundle" \
     "opted-in sparsebundle is excluded"
@@ -81,7 +81,7 @@ assert_eq 2 "$(grep -c '^addexclusion ' "$TEST_CALLS")" "only two mutations are 
 assert_file_contains "$TM_EXCLUSIONS_REPORT" 'precious state' "report keeps the rule reason"
 assert_file_contains "$TM_EXCLUSIONS_REPORT" 'Summary by rule' "report includes the rule summary"
 assert_file_contains "$TM_EXCLUSIONS_REPORT" \
-    "$(printf '\t%s:5 | pattern|cache | regenerable cache' "$TM_EXCLUSIONS_DEFAULT_CONF")" \
+    "$(printf '\t%s:5 | pattern|tool-cache | regenerable cache' "$TM_EXCLUSIONS_DEFAULT_CONF")" \
     "rule summary attributes the dynamic match to its config line"
 assert_file_lacks_regex "$TM_EXCLUSIONS_REPORT" 'tmutil listexclusions|status: (ok|empty|failed|unavailable)' \
     "report has no tmutil listing section (that verb does not exist)"
@@ -92,12 +92,12 @@ assert_file_contains "$TM_EXCLUSIONS_REPORT" "KEEP  $HOME/project (protected by 
 run 0 --report-only
 assert_file_lacks_regex "$TEST_CALLS" '^(addexclusion|removeexclusion) ' \
     "report-only performs no mutation"
-assert_file_contains "$TM_EXCLUSIONS_REPORT" "NEED  $HOME/project/other/cache" \
+assert_file_contains "$TM_EXCLUSIONS_REPORT" "NEED  $HOME/project/other/tool-cache" \
     "report-only still records the needed exclusion"
 run 0 --uninstall --force --dry-run
 assert_file_lacks_regex "$TEST_CALLS" '^(addexclusion|removeexclusion) ' \
     "forced uninstall dry-run performs no mutation"
-assert_file_contains "$TM_EXCLUSIONS_REPORT" "WOULD_REMOVE $HOME/project/other/cache" \
+assert_file_contains "$TM_EXCLUSIONS_REPORT" "WOULD_REMOVE $HOME/project/other/tool-cache" \
     "forced uninstall dry-run plans the removable path"
 assert_true "forced uninstall dry-run leaves kept paths alone" \
     not grep -Fq "WOULD_REMOVE $HOME/project/cache/saved" "$TM_EXCLUSIONS_REPORT"
@@ -387,12 +387,12 @@ cat > "$TEST_DIR/bin/find" <<'STUB'
 printf 'find: unreadable fixture: Permission denied\n' >&2
 case "$*" in
     *-print0*) printf '%s\000' "$HOME/disks/private.sparsebundle" ;;
-    *) printf '%s\n' "$HOME/project/other/cache" ;;
+    *) printf '%s\n' "$HOME/project/other/tool-cache" ;;
 esac
 exit 1
 STUB
 chmod +x "$TEST_DIR/bin/find"
-for config in $'pattern|cache|cache reason\npattern|other|other reason' 'setting|scan_images|true'; do
+for config in $'pattern|tool-cache|cache reason\npattern|other|other reason' 'setting|scan_images|true'; do
     printf '%s\n' "$config" > "$TM_EXCLUSIONS_DEFAULT_CONF"
     run 1 --dry-run
     assert_eq 1 "$(grep -c '^ERROR Incomplete scan:' "$TM_EXCLUSIONS_REPORT")" "one error per traversal"
@@ -473,15 +473,15 @@ PHYSICAL_PROJECT="$(normalize_path "$HOME/project")"
 DU_PATHS=""
 du_track_path "$HOME/project/cache/saved"
 du_track_path "$HOME/project"
-du_track_path "$HOME/project/other/cache"
+du_track_path "$HOME/project/other/tool-cache"
 finalize_du_paths
 assert_eq "$PHYSICAL_PROJECT" "$DU_PATHS" "nested du entries collapse into their parent"
 DU_PATHS=""
-du_track_path "$HOME/project/other/cache"
+du_track_path "$HOME/project/other/tool-cache"
 du_track_path "$HOME/cache-alias/saved"
 finalize_du_paths
 assert_eq "$(printf '%s\n%s' \
-    "$(normalize_path "$HOME/project/other/cache")" \
+    "$(normalize_path "$HOME/project/other/tool-cache")" \
     "$(normalize_path "$HOME/project/cache/saved")")" "$DU_PATHS" \
     "symlinked and dot spellings dedupe against their physical parent"
 DU_PATHS=""
@@ -515,7 +515,7 @@ DU_PATHS=""
 
 CONF_KEEPS="$(normalize_path "$HOME/cache-alias/../cache/saved")"
 assert_true "keep blocks its parent" keep_blocks "$HOME/project/cache"
-assert_true "keep ignores unrelated siblings" not keep_blocks "$HOME/project/other/cache"
+assert_true "keep ignores unrelated siblings" not keep_blocks "$HOME/project/other/tool-cache"
 CONF_KEEPS=/
 assert_true "root keep blocks everything" keep_blocks "$HOME/project"
 
@@ -540,6 +540,7 @@ for target in "$jb/Toolbox/plugins" /Applications "$HOME/Applications" /opt/home
     "$HOME/Library/Application Support/Docker Desktop" \
     "$HOME/.sbt" "$HOME/.android/avd" "$HOME/.rvm" "$HOME/.gem" "$HOME/.cocoapods" \
     "$HOME/Library/Developer/Xcode/Archives" "$HOME/Library/Developer/CoreSimulator/Devices" \
+    /Library/Developer/CommandLineTools \
     "$HOME/Library/Logs" "$HOME/.pulumi" "$HOME/.helm" "$HOME/.ollama/models" "$HOME/.nuget" \
     "$HOME/Library/Application Support/Claude/local-agent-mode-sessions" \
     "$HOME/Library/Application Support/Code" \
@@ -573,14 +574,37 @@ assert_eq "$(printf '%s\n' "$hf/hub" "$hf/xet")" "$(grep -F "$hf" <<<"$CONF_PATH
     "Hugging Face rules cover only downloaded caches"
 assert_eq "$vm/claudevm.bundle/rootfs.img" "$(grep -F "$vm" <<<"$CONF_PATHS")" \
     "Claude VM rule covers only the base image"
-for pattern in .codex .auto-claude worktrees build dist .cache; do
+for pattern in .codex .auto-claude worktrees build dist .cache cache; do
     assert_true "catalog does not ship the $pattern pattern" \
         not grep -Fxq "$pattern" <<<"$CONF_PATTERNS"
 done
 for pattern in node_modules bower_components _build deps .stack-work dist-newstyle \
-    CMakeFiles .dart_tool .zig-cache zig-out elm-stuff .godot; do
+    CMakeFiles .dart_tool .zig-cache zig-out elm-stuff .godot \
+    unplugged .angular .build Carthage vendor bundle bin obj .terraform .terragrunt-cache cdk.out; do
     assert_true "catalog ships the $pattern pattern" \
         grep -Fxq "$pattern" <<<"$CONF_PATTERNS"
 done
+
+mkdir -p "$TEST_DIR/no-git" "$HOME/yarn-project/.yarn/cache"
+ln -s "$(command -v dirname)" "$TEST_DIR/no-git/dirname"
+touch "$HOME/yarn-project/yarn.lock"
+PATH="$TEST_DIR/no-git" assert_true "Yarn cache guard fails closed without Git" \
+    not pattern_match_allowed cache "$HOME/yarn-project/.yarn/cache"
+cat > "$TEST_DIR/no-git/git" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$TEST_CALLS"
+case "$3" in
+    rev-parse) printf 'true\n' ;;
+    *) exit 1 ;;
+esac
+STUB
+chmod +x "$TEST_DIR/no-git/git"
+: > "$TEST_CALLS"
+PATH="$TEST_DIR/no-git" assert_true "Yarn cache guard rejects an unrelated cache" \
+    not pattern_match_allowed cache "$HOME/other/cache"
+assert_true "Yarn cache guard never invokes Git for unrelated matches" not test -s "$TEST_CALLS"
+PATH="$TEST_DIR/no-git" assert_true "Yarn cache guard fails closed if the index cannot be read" \
+    not pattern_match_allowed cache "$HOME/yarn-project/.yarn/cache"
+
 printf 'Safety checks passed.\n'
 test_summary

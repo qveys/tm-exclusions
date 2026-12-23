@@ -488,6 +488,116 @@ for category in Elixir Haskell; do
     assert_file_contains "$TM_EXCLUSIONS_REPORT" "── $category ──" "$category has a report header"
 done
 
+# Exercise the later catalog additions separately so exact selections also
+# cover source trees and lookalikes.
+PROJECT_HOME="$TEST_DIR/projects"
+mkdir -p "$PROJECT_HOME/yarn/.yarn/"{unplugged,cache,releases,plugins,patches,sdks,versions} \
+    "$PROJECT_HOME/yarn-without-marker/.yarn/unplugged" "$PROJECT_HOME/lookalikes/"{unplugged,cache,vendor,bundle} \
+    "$PROJECT_HOME/swift/.build" "$PROJECT_HOME/no-swift/.build/node_modules" \
+    "$PROJECT_HOME/carthage/Carthage" "$PROJECT_HOME/carthage-resolved/Carthage" "$PROJECT_HOME/lookalikes/Carthage" \
+    "$PROJECT_HOME/composer/vendor/composer" "$PROJECT_HOME/partial-composer/vendor/composer" \
+    "$PROJECT_HOME/go/vendor" "$PROJECT_HOME/partial-go/vendor" "$PROJECT_HOME/ruby/vendor/bundle/ruby" \
+    "$PROJECT_HOME/dotnet/"{bin/Debug,obj} "$PROJECT_HOME/fsharp/obj" "$PROJECT_HOME/vb/obj/Release" \
+    "$PROJECT_HOME/dotnet-no-debug/"{bin,obj} "$PROJECT_HOME/dotnet-no-obj/bin/Release" \
+    "$PROJECT_HOME/scripts/bin/Debug" "$PROJECT_HOME/"{bin/Debug,obj,.local/bin/Release,.local/obj} \
+    "$PROJECT_HOME/angular/.angular" "$PROJECT_HOME/lookalikes/"{.angular,.terraform,.terragrunt-cache,cdk.out} \
+    "$PROJECT_HOME/tf/.terraform" "$PROJECT_HOME/tf-lock/.terraform" \
+    "$PROJECT_HOME/terragrunt/.terragrunt-cache" "$PROJECT_HOME/cdk/cdk.out" \
+    "$PROJECT_HOME/"{sbt,sbt-plugins,clj,lein,maven,gradle,lookalikes}/target
+touch "$PROJECT_HOME/yarn/.yarnrc.yml" "$PROJECT_HOME/swift/Package.swift" \
+    "$PROJECT_HOME/carthage/Cartfile" "$PROJECT_HOME/carthage-resolved/Cartfile.resolved" \
+    "$PROJECT_HOME/composer/"{composer.json,vendor/autoload.php,vendor/composer/installed.json} \
+    "$PROJECT_HOME/partial-composer/"{composer.json,vendor/composer/installed.json} \
+    "$PROJECT_HOME/go/"{go.mod,vendor/modules.txt} "$PROJECT_HOME/partial-go/go.mod" "$PROJECT_HOME/ruby/Gemfile" \
+    "$PROJECT_HOME/dotnet/App With Spaces.csproj" "$PROJECT_HOME/dotnet/obj/project.assets.json" \
+    "$PROJECT_HOME/fsharp/"{App.fsproj,obj/App.fsproj.nuget.g.props} "$PROJECT_HOME/vb/App.vbproj" \
+    "$PROJECT_HOME/dotnet-no-debug/App.csproj" "$PROJECT_HOME/dotnet-no-obj/App.csproj" \
+    "$PROJECT_HOME/App.csproj" "$PROJECT_HOME/.local/App.csproj" "$PROJECT_HOME/angular/angular.json" \
+    "$PROJECT_HOME/tf/main.tf" "$PROJECT_HOME/tf-lock/.terraform.lock.hcl" \
+    "$PROJECT_HOME/terragrunt/terragrunt.hcl" "$PROJECT_HOME/cdk/cdk.json" \
+    "$PROJECT_HOME/sbt/build.sbt" "$PROJECT_HOME/sbt-plugins/plugins.sbt" \
+    "$PROJECT_HOME/clj/deps.edn" "$PROJECT_HOME/lein/project.clj" "$PROJECT_HOME/maven/pom.xml" \
+    "$PROJECT_HOME/gradle/build.gradle.kts"
+mkdir -p "$PROJECT_HOME/lookalikes/"{angular.json,fake.tf,terragrunt.hcl,cdk.json}
+
+run_scan "$PROJECT_HOME" "$CATALOG_CONF" projects "$BASH32" 0 --dry-run --trace
+awk -v prefix="WOULD $PROJECT_HOME/" '
+    index($0, prefix) == 1 {sub(/ \[.*/, ""); print substr($0, length(prefix) + 1)}
+' "$TEST_DIR/report.projects" | LC_ALL=C sort > "$TEST_DIR/projects_actual"
+cat > "$TEST_DIR/projects_expected" <<'EOF'
+angular/.angular
+carthage-resolved/Carthage
+carthage/Carthage
+cdk/cdk.out
+clj/target
+composer/vendor
+dotnet/bin
+dotnet/obj
+fsharp/obj
+go/vendor
+gradle/target
+lein/target
+maven/target
+no-swift/.build/node_modules
+ruby/vendor/bundle
+sbt-plugins/target
+sbt/target
+swift/.build
+terragrunt/.terragrunt-cache
+tf-lock/.terraform
+tf/.terraform
+vb/obj
+yarn/.yarn/unplugged
+EOF
+assert_files_equal "$TEST_DIR/projects_expected" "$TEST_DIR/projects_actual" \
+    "default dry run selects only marked project output"
+for path in no-swift/.build lookalikes/Carthage partial-composer/vendor partial-go/vendor lookalikes/.angular; do
+    assert_file_contains "$TEST_DIR/out.projects" "$path (guard: ${path##*/})" \
+        "trace reports a guard skip for $path"
+done
+
+run_scan "$PROJECT_HOME" "$CATALOG_CONF" projects_apply "$BASH32" 0
+assert_true "apply adds Yarn unplugged with its marker" \
+    grep -Fxq "addexclusion $PROJECT_HOME/yarn/.yarn/unplugged" "$TEST_DIR/calls.projects_apply"
+
+mkdir -p "$PROJECT_HOME/.config/tm_exclusions"
+cat > "$PROJECT_HOME/.config/tm_exclusions/custom.conf" <<'CONF'
+keep|$HOME/swift/.build|Preserve Swift build directory
+keep|$HOME/composer/vendor|Preserve vendored dependencies
+keep|$HOME/tf/.terraform|Preserve Terraform cache
+CONF
+run_scan "$PROJECT_HOME" "$CATALOG_CONF" projects_keep "$BASH32" 0 --dry-run
+for path in swift/.build composer/vendor tf/.terraform; do
+    assert_file_contains "$TEST_DIR/report.projects_keep" "KEEP  $PROJECT_HOME/$path (protected by keep," \
+        "keep protects the eligible $path"
+done
+
+rm "$PROJECT_HOME/.config/tm_exclusions/custom.conf"
+TEST_STUB_EXCLUDED=1 run_scan "$PROJECT_HOME" "$CATALOG_CONF" projects_uninstall "$BASH32" 0 --uninstall
+assert_true "uninstall removes Carthage exclusions when the marker exists" \
+    grep -Fxq "removeexclusion $PROJECT_HOME/carthage/Carthage" "$TEST_DIR/calls.projects_uninstall"
+assert_true "uninstall applies the Swift guard" \
+    not grep -Fxq "removeexclusion $PROJECT_HOME/no-swift/.build" "$TEST_DIR/calls.projects_uninstall"
+assert_true "uninstall applies the Carthage guard" \
+    not grep -Fxq "removeexclusion $PROJECT_HOME/lookalikes/Carthage" "$TEST_DIR/calls.projects_uninstall"
+
+# Real Git indexes exercise both an empty result and a tracked cache file.
+cat > "$PROJECT_HOME/.config/tm_exclusions/custom.conf" <<'CONF'
+pattern|cache|Opt-in Yarn cache
+CONF
+mkdir -p "$PROJECT_HOME/"{offline,no-git}/.yarn/cache
+touch "$PROJECT_HOME/"{offline,no-git}/yarn.lock "$PROJECT_HOME/offline/.yarn/cache/pkg.zip"
+git -C "$PROJECT_HOME/yarn" init -q
+git -C "$PROJECT_HOME/offline" init -q
+git -C "$PROJECT_HOME/offline" add -f -- .yarn/cache/pkg.zip
+run_scan "$PROJECT_HOME" "$CATALOG_CONF" yarn_cache "$BASH32" 0 --dry-run
+assert_file_contains "$TEST_DIR/report.yarn_cache" "WOULD $PROJECT_HOME/yarn/.yarn/cache " \
+    "opt-in selects the untracked Yarn cache"
+for path in offline/.yarn/cache no-git/.yarn/cache lookalikes/cache; do
+    assert_true "opt-in preserves $path" \
+        not grep -Fq "WOULD $PROJECT_HOME/$path " "$TEST_DIR/report.yarn_cache"
+done
+
 mkdir -p "$CATALOG_HOME/.config/tm_exclusions"
 cat > "$CATALOG_HOME/.config/tm_exclusions/custom.conf" <<'CONF'
 keep|$HOME/cmake/cmake-build-debug/CMakeFiles|Preserve CMake files
@@ -596,7 +706,7 @@ GUARD_LABELS="$(awk '
     infn && /^}/ {exit}
     infn && /\) return 0 ;;/ {sub(/\) return 0 ;;.*/, ""); gsub(/^ +/, ""); gsub(/\|/, "\n"); print}
 ' "$TM_EXCLUSIONS" | LC_ALL=C sort | tr '\n' ' ')"
-assert_eq ".dart_tool .godot .gradle .output .zig-cache CMakeFiles Pods _build deps elm-stuff site-packages target venv virtualenv worktrees zig-out " "$FN_LABELS" \
+assert_eq ".angular .build .dart_tool .godot .gradle .output .terraform .terragrunt-cache .zig-cache CMakeFiles Carthage Pods _build bin bundle cache cdk.out deps elm-stuff obj site-packages target unplugged vendor venv virtualenv worktrees zig-out " "$FN_LABELS" \
     "pattern_match_allowed() guards the patterns this test expects"
 assert_eq "$FN_LABELS" "$GUARD_LABELS" \
     "pattern_is_guarded() lists exactly the patterns guarded in pattern_match_allowed()"

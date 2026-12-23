@@ -281,16 +281,18 @@ Config files are loaded, merged, then applied via a dual `tmutil` strategy (attr
 | Category | Examples |
 |---|---|
 | 🍎 **Applications** | Opt-in: `/Applications`, `$HOME/Applications` |
-| 📗 **Node.js / JavaScript** | npm/yarn/pnpm caches (incl. `~/Library/pnpm/store`), Bun package cache, nvm per-version `lib`/`bin` (not `etc/npmrc`), Puppeteer downloads; opt-in whole `.bun` and `.nvm` roots; dynamic `node_modules`, `bower_components`, `.next`, `.turbo`, `.parcel-cache`, `.output` (only with the Nitro `nitro.json` marker) |
+| 📗 **Node.js / JavaScript** | npm/yarn/pnpm caches (incl. `~/Library/pnpm/store`), Bun package cache, nvm per-version `lib`/`bin` (not `etc/npmrc`), Puppeteer downloads; opt-in whole `.bun` and `.nvm` roots; dynamic `node_modules`, `bower_components`, `.next`, `.turbo`, `.parcel-cache`, `.output` (with the Nitro `nitro.json` marker), `.angular` (next to `angular.json`), and `.yarn/unplugged` (with `.yarnrc.yml`, `.pnp.cjs` or `yarn.lock` at the project root). Untracked `.yarn/cache` is opt-in. |
 | 🐍 **Python** | pip/pipx/uv caches, uv Python builds and tools, Python environments; opt-in mixed uv/conda roots; dynamic `.venv`, `venv` (real environments only), `__pycache__`, `.pytest_cache`, `.ruff_cache` |
 | 🐳 **Docker** | Opt-in Docker Desktop data (may contain databases and persistent volumes) |
 | 🍺 **Homebrew** | `Cellar` and `Caskroom` under `/opt/homebrew` and `/usr/local`, and discovered `brew --cache`; the whole `/opt/homebrew` is opt-in (includes `etc` and `var`) |
-| 🦀 **Rust / Cargo** | Cargo registry/git, rustup toolchains; dynamic `target` |
-| ☕ **Java / JVM** | Maven, Gradle, Ivy and Coursier caches; opt-in SBT root; dynamic `.gradle` (project caches only, never `~/.gradle`) |
+| 🦀 **Rust / Cargo** | Cargo registry/git, rustup toolchains; dynamic `target` next to `Cargo.toml`, `pom.xml`, `build.gradle`, `build.gradle.kts`, `build.sbt`, `plugins.sbt`, `deps.edn` or `project.clj` |
+| ☕ **Java / JVM** | Maven, Gradle, Ivy and Coursier caches; opt-in sbt root; dynamic `.gradle` (project caches only, never `~/.gradle`). For Maven, Gradle, sbt and Clojure build output, see `target` above. |
 | 📦 **.NET / NuGet** | Global-packages cache at `~/.nuget/packages` |
+| 📦 **.NET** | `obj` with `project.assets.json`, `*.nuget.g.props` or a `Debug`/`Release` directory. `bin` with a `Debug`/`Release` directory and a sibling `obj`. Both require a sibling `*.csproj`, `*.fsproj` or `*.vbproj`. |
 | 🤖 **Android** | Android SDK, tooling cache; emulator images (`~/.android/avd`) are opt-in |
 | 🐹 **Go** | Go module cache, build cache |
-| 💎 **Ruby / iOS** | rbenv; opt-in mixed RVM/gems/CocoaPods roots; dynamic `Pods` (next to a `Podfile` or `Podfile.lock`) |
+| 💎 **Ruby / iOS** | rbenv; opt-in mixed RVM/gems/CocoaPods roots; dynamic `Pods` (next to a `Podfile` or `Podfile.lock`) and `vendor/bundle` (containing `ruby/` in a project with a `Gemfile`) |
+| 📦 **Composer / Go** | Composer `vendor` next to `composer.json` and containing `autoload.php` and `composer/installed.json`; Go `vendor` next to `go.mod` and containing `modules.txt` |
 | 💧 **Elixir** | Mix `_build` next to `mix.exs`; `deps` next to both `mix.exs` and `mix.lock` |
 | 🧮 **Haskell** | Stack `.stack-work` and Cabal `dist-newstyle` |
 | ⚙️ **C/C++** | CMake `CMakeFiles` next to `CMakeCache.txt` |
@@ -298,9 +300,9 @@ Config files are loaded, merged, then applied via a dual `tmutil` strategy (attr
 | ⚡ **Zig** | `.zig-cache` and `zig-out` next to `build.zig` |
 | 🌳 **Elm** | `elm-stuff` next to `elm.json` |
 | 🎮 **Godot** | Godot 4 `.godot` next to `project.godot` |
-| 🔨 **Xcode / Apple Dev Tools** | DerivedData, DeviceSupport, CoreSimulator Caches/Temp/Volumes; Archives and Devices are opt-in |
+| 🔨 **Xcode / Apple Dev Tools** | DerivedData, DeviceSupport, CoreSimulator Caches/Temp/Volumes; dynamic `.build` next to `Package.swift` and `Carthage` next to `Cartfile` or `Cartfile.resolved`. Archives, Devices and Command Line Tools are opt-in. |
 | 🗄️ **macOS Caches** | `~/Library/Caches`, `/private/var/folders`; Logs are opt-in |
-| 🛠️ **Dev Tools** | IDE caches (JetBrains, VS Code), Terraform and kubectl caches; mixed Pulumi/Helm roots are opt-in |
+| 🛠️ **Dev Tools** | IDE caches (JetBrains, VS Code), Terraform and kubectl caches; mixed Pulumi/Helm roots are opt-in. Dynamic `.terraform` next to `.terraform.lock.hcl` or a `*.tf` file, `.terragrunt-cache` next to `terragrunt.hcl`, and `cdk.out` next to `cdk.json`. |
 | 🤖 **AI / LLM** | Hugging Face Hub and Xet caches, LM Studio, Claude VM base image (`rootfs.img`), SuperWhisper; Ollama models and agent sessions are opt-in |
 | 🧰 **IDE and Dev Tool Caches** | Selective Application Support caches: Cursor and VS Code Chromium caches, versioned JetBrains IDE plugins, Zed languages, Discord Cache, … |
 | 🤝 **Claude Code / Codex** | Opt-in `.auto-claude`, `.codex`, `worktrees` (may contain uncommitted work and settings) |
@@ -458,6 +460,21 @@ patterns now ship commented out. Copy individual rules from `config/default.conf
 to `custom.conf` if needed. An upgrade does not remove previously applied exclusions
 for these paths or old discovered images: review them explicitly before relying on backups.
 
+To opt in to excluding Xcode Command Line Tools, copy the uncommented
+`path|/Library/Developer/CommandLineTools|…` example to
+`~/.config/tm_exclusions/custom.conf` and run `tm-exclusions --dry-run` to review
+the system-path exclusion and its privilege requirements. After restoring, reinstall
+using Apple's Command Line Tools installer (`xcode-select --install` or the
+package for your release from Apple Developer Downloads). Keep the installer
+available before opting in if your work depends on a specific toolchain or SDK.
+
+To opt in to excluding Yarn's project-local archives, copy the uncommented
+`pattern|cache|…` example to `custom.conf`. This guard also applies to existing
+`pattern|cache` rules. The match must be `.yarn/cache` in a project with a Yarn
+marker from the table. Git must confirm that the project
+is a worktree root and its index has no tracked entries in that cache. If Git
+is unavailable or the check fails, the cache stays eligible for backup.
+
 The built-in rules also cover npm's `_cacache` and `_npx` under `~/.cache/npm`,
 the pnpm store under `~/.local/share/pnpm`, and Gradle's `caches` and `wrapper`
 under `~/.local/share/gradle`. JetBrains Toolbox plugin settings stay eligible
@@ -559,7 +576,7 @@ Pass `--lang fr` or `--lang=fr` before or after the three `--add` operands.
 tm-exclusions --add path ~/.deno "Deno cache — reinstallable"
 
 # 🔍 Add a pattern for dynamic scan
-tm-exclusions --add pattern .angular "Angular CLI cache"
+tm-exclusions --add pattern .cache-tool "Local tooling cache"
 
 # Exclude Meson output beside a project marker
 tm-exclusions --add pattern-if 'meson.build/meson-out-*' "Local Meson build output"
@@ -717,6 +734,7 @@ launchctl load ~/Library/LaunchAgents/com.tm-exclusions.weekly.plist
 - Apply and `--dry-run` drop those same retired exclusions when `tmutil` still has them, then add the granular rules (CoreSimulator subdirs, `~/.gradle/caches` and `~/.gradle/wrapper`); `--dry-run` only reports the removal. A retired path you still exclude with your own `path` rule is not migrated (`--uninstall` still removes it, like any static rule), and a `keep` rule below a retired path never blocks its removal. Manual equivalent: `tmutil removeexclusion "$HOME/Library/Developer/CoreSimulator"` and `tmutil removeexclusion "$HOME/.gradle"`.
 - Dynamic scan depth is intentionally capped to `find -maxdepth 6`.
 - Project patterns with markers in the catalog table require regular files at the listed locations. For CMake, only the `CMakeFiles` directory is selected. Its neighbouring `CMakeCache.txt` and other contents of the build tree remain eligible for backup. A source `CMakeLists.txt` alone leaves `CMakeFiles` eligible for backup.
+- Generated Composer and Go `vendor` trees qualify even if their contents are committed. Add a `keep|<path>|…` rule to preserve a project's vendor tree or committed Carthage checkouts. Yarn source and configuration directories such as `.yarn/patches` and `.yarn/plugins` stay eligible for backup.
 - Apply, dry-run, and report-only show discovered pattern matches inside real `.app` bundles as `SKIP`. The guard matches the `.app` suffix and the `Contents` directory name without regard to case and checks for `Info.plist` inside that directory. A `keep` rule can let the scan discover both a parent match and nested matches, so each appears in the report. An Electron build inside a repository (for example `dist/mac/My.app/Contents/Resources/node_modules`) also qualifies as a bundle when the scan reaches it: the dynamic scan stops at `-maxdepth 6`, so in a deep checkout (depth 8 under `$HOME` for a checkout at `~/Git/proj`) that path is never discovered and no `SKIP` appears. The guard protects bundle contents for both build output and installed apps. Use an explicit `path|` rule to exclude build output; static rules work at any depth. Uninstall still finds bundle matches to remove exclusions added by earlier versions.
 - Dynamic scanning preserves tabs in paths and skips paths containing newlines.
 - Default stdout shows grouped results and counters. `--verbose` adds per-path status lines; in plain output it also prints the full report. `--quiet` continues to print the full report without status lines and takes precedence over `--verbose`. The full report is always saved.
