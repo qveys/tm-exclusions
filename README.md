@@ -323,7 +323,8 @@ Run modes:
 
 Persistent config file management:
   --add <type> <path> <reason>     Add an entry
-  --list                           Show current config
+  --list                           Show entries in custom.conf
+  --list-effective                 Show merged rules and effective settings
   --edit                           Open in $EDITOR
   --init                           Create user config
 
@@ -345,6 +346,15 @@ Other:
   --version        Show version
   --help           Show help
 ```
+
+Use `--list` to see the entries in `~/.config/tm_exclusions/custom.conf`.
+Use `--list-effective` to diagnose a run. It lists the default catalog, custom
+config, and optional `TM_EXCLUSIONS_EXTRA_CONF` in load order. Rules show
+their source file and line, static globs show their current matches, and
+generated `.bak` and `.old` prune entries are labeled as derived. Settings
+show the winning value and its source, including environment overrides.
+The command reads configuration without creating a custom config, scanning
+for dynamic matches, calling Time Machine, or writing a report.
 
 From a git checkout of this repository, `--version` and the report header also
 show the build: `tm-exclusions 1.4.1+5 (9171049, dirty)` (commits since the

@@ -2608,10 +2608,25 @@ tm_remove_exclusion() {
 # ---------------------------------------------------------------------------
 # Config loading
 # ---------------------------------------------------------------------------
+# Emit the resolved target next to the original file and line.
+show_effective_rule() {
+    if [[ "$CONFIG_CMD" = list-effective ]]; then
+        printf '  %s|%s (%s)\n' "$1" "$2" "$3"
+    fi
+}
+
+show_effective_file() {
+    if [[ "$CONFIG_CMD" = list-effective ]]; then
+        local label="$2"
+        printf '%s (%s)\n' "$1" "${!label}"
+    fi
+}
+
 # Append one path to CONF_PATHS (newline-delimited).
 append_conf_path() {
     local p="$1"
     [[ -z "$p" ]] && return 0
+    show_effective_rule path "$p" "$2"
     CONF_RULES+="path|${p}|${RULE_CATEGORY}|${RULE_CONTEXT}
 "
     if [[ -z "${CONF_PATHS}" ]]; then
@@ -2626,7 +2641,7 @@ append_conf_path() {
 # JetBrains/*/plugins resolve to concrete directories. Unmatched globs are
 # dropped — a literal '*' must never be passed to tmutil.
 append_conf_path_target() {
-    local target="$1"
+    local target="$1" source="$2"
     case "$target" in
         *'*'*|*'?'*|*'['*)
             local glob_out glob_match
@@ -2634,13 +2649,13 @@ append_conf_path_target() {
             [[ -z "$glob_out" ]] && return 0
             while IFS= read -r glob_match; do
                 [[ -z "$glob_match" ]] && continue
-                append_conf_path "$glob_match"
+                append_conf_path "$glob_match" "$source"
             done <<EOF
 ${glob_out}
 EOF
             ;;
         *)
-            append_conf_path "$target"
+            append_conf_path "$target" "$source"
             ;;
     esac
 }
@@ -2669,8 +2684,11 @@ valid_pattern_if_rule() {
 parse_config_file() {
     local file="$1"
     if [[ ! -f "$file" ]]; then
+        show_effective_file "$file" MSG_EFFECTIVE_MISSING
         return 0
     fi
+
+    show_effective_file "$file" MSG_EFFECTIVE_LOADED
 
     # Each file starts in the default category: a `#@` section never leaks from
     # default.conf into custom.conf, so rules there are never mislabeled (#46).
@@ -2720,7 +2738,8 @@ parse_config_file() {
             entry_target="${entry_target//${home_token}/$HOME}"
         fi
 
-        RULE_CONTEXT="${file}:${line_num} | ${entry_type}|${entry_target} | ${entry_reason}"
+        local source="${file}:${line_num}"
+        RULE_CONTEXT="${source} | ${entry_type}|${entry_target} | ${entry_reason}"
         case "$entry_type" in
             keep)
                 if [[ "$entry_target" != /* || "$entry_target" == *$'\t'* ]]; then
@@ -2732,13 +2751,14 @@ parse_config_file() {
                     record_error "$MSG_INVALID_KEEP ${file}:${line_num}"
                     continue
                 fi
+                show_effective_rule keep "$keep_path" "$source"
                 CONF_KEEPS="${CONF_KEEPS}${keep_path}
 "
                 CONF_RULES="${CONF_RULES}keep|${keep_path}|${RULE_CATEGORY}|${RULE_CONTEXT}
 "
                 ;;
             path)
-                append_conf_path_target "$entry_target"
+                append_conf_path_target "$entry_target" "$source"
                 ;;
             pattern|pattern-if)
                 local scan_pattern="$entry_target"
@@ -2749,6 +2769,7 @@ parse_config_file() {
                     fi
                     scan_pattern="pattern-if|${entry_target}"
                 fi
+                show_effective_rule "$entry_type" "$entry_target" "$source"
                 CONF_RULES="${CONF_RULES}${entry_type}|${entry_target}|${RULE_CATEGORY}|${RULE_CONTEXT}
 "
                 CONF_PATTERNS="${CONF_PATTERNS}${CONF_PATTERNS:+$'\n'}${scan_pattern}"
@@ -2757,6 +2778,7 @@ parse_config_file() {
                 # Keep literal names for find -path; directory separators at
                 # the end do not change the zone, including the root itself.
                 while [[ "$entry_target" == ?*/ ]]; do entry_target="${entry_target%/}"; done
+                show_effective_rule prune "$entry_target" "$source"
                 local prune_rule="prune|${entry_target}|${RULE_CATEGORY}|${RULE_CONTEXT}
 "
                 CONF_RULES="${CONF_RULES}${prune_rule}"
@@ -2781,14 +2803,16 @@ ${entry_target}"
                             esac
                             entry_reason="${entry_reason//${home_token}/$HOME}"
                             CONF_REPORT_PATH="$entry_reason"
+                            CONF_REPORT_PATH_SOURCE="$source"
                         fi
                         ;;
                     scan_images)
                         case "$entry_reason" in
                             true|1|yes) CONF_SCAN_IMAGES=1 ;;
                             false|0|no) CONF_SCAN_IMAGES=0 ;;
-                            *) record_error "$MSG_INVALID_IMAGES ${file}:${line_num}" ;;
+                            *) record_error "$MSG_INVALID_IMAGES $source"; continue ;;
                         esac
+                        CONF_SCAN_IMAGES_SOURCE="$source"
                         ;;
                     inventory)
                         case "$entry_reason" in
@@ -2796,8 +2820,10 @@ ${entry_target}"
                             false|0|no) CONF_INVENTORY=0 ;;
                             *)
                                 log_error "${MSG_ERROR_INVALID_INVENTORY} '${entry_reason}' at ${file}:${line_num} ${MSG_ERROR_INVALID_DESKTOP_REPORT_HINT}"
+                                continue
                                 ;;
                         esac
+                        CONF_INVENTORY_SOURCE="$source"
                         ;;
                     desktop_report)
                         case "$entry_reason" in
@@ -2809,8 +2835,10 @@ ${entry_target}"
                                 ;;
                             *)
                                 log_error "${MSG_ERROR_INVALID_DESKTOP_REPORT} '${entry_reason}' at ${file}:${line_num} ${MSG_ERROR_INVALID_DESKTOP_REPORT_HINT}"
+                                continue
                                 ;;
                         esac
+                        CONF_DESKTOP_REPORT_SOURCE="$source"
                         ;;
                     *)
                         log_error "${MSG_ERROR_UNKNOWN_SETTING} '${entry_target}' at ${file}:${line_num}"
@@ -2853,6 +2881,7 @@ load_config() {
         if [[ -f "${TM_EXCLUSIONS_EXTRA_CONF}" && -r "${TM_EXCLUSIONS_EXTRA_CONF}" ]]; then
             parse_config_file "${TM_EXCLUSIONS_EXTRA_CONF}"
         else
+            show_effective_file "$TM_EXCLUSIONS_EXTRA_CONF" MSG_EFFECTIVE_UNREADABLE
             log_error "Warning: TM_EXCLUSIONS_EXTRA_CONF is set but file is missing or unreadable: ${TM_EXCLUSIONS_EXTRA_CONF}"
         fi
     fi
@@ -2888,8 +2917,17 @@ derive_bak_old_prunes() {
 $(printf '%s\n' "${CONF_PATHS}")
 EOF
 
+    local explicit_prunes="$CONF_PRUNES"
     # Append and deduplicate once using awk (Bash 3.2 compatible)
     CONF_PRUNES=$(printf '%s\n%s' "${CONF_PRUNES}" "${new_entries}" | awk 'NF && !seen[$0]++')
+    if [[ "$CONFIG_CMD" = list-effective ]]; then
+        while IFS= read -r p; do
+            case $'\n'"${explicit_prunes}"$'\n' in
+                *$'\n'"$p"$'\n'*) ;;
+                *) show_effective_rule prune "$p" "$MSG_EFFECTIVE_DERIVED" ;;
+            esac
+        done <<< "$CONF_PRUNES"
+    fi
 }
 
 # ---------------------------------------------------------------------------
@@ -3043,6 +3081,39 @@ cmd_config_list() {
     if [[ "${found}" -eq 0 ]]; then
         log_info "${MSG_CONFIG_EMPTY}"
     fi
+}
+
+cmd_config_list_effective() {
+    local MODE=apply DESKTOP_REPORT=0 INVENTORY=0
+    local CONF_REPORT_PATH_SOURCE="$MSG_EFFECTIVE_BUILTIN"
+    local CONF_DESKTOP_REPORT_SOURCE="$MSG_EFFECTIVE_BUILTIN"
+    local CONF_INVENTORY_SOURCE="$MSG_EFFECTIVE_BUILTIN"
+    local CONF_SCAN_IMAGES_SOURCE="$MSG_EFFECTIVE_BUILTIN"
+    local desktop_report=0 inventory=0
+
+    printf '%s\n' "$MSG_EFFECTIVE_FILES"
+    load_config
+    [[ "$TOTAL_ERRORS" -eq 0 ]] || return 1
+
+    if report_path_overridden; then
+        CONF_REPORT_PATH_SOURCE="$MSG_EFFECTIVE_ENV TM_EXCLUSIONS_REPORT"
+    fi
+    if desktop_report_overridden; then
+        CONF_DESKTOP_REPORT_SOURCE="$MSG_EFFECTIVE_ENV TM_EXCLUSIONS_REPORT_DESKTOP"
+    fi
+    if desktop_report_enabled; then desktop_report=1; fi
+    if inventory_enabled; then inventory=1; fi
+    if inventory_skipped; then
+        inventory=0
+        CONF_INVENTORY_SOURCE="$MSG_EFFECTIVE_ENV TM_EXCLUSIONS_SKIP_INVENTORY"
+    fi
+
+    printf '\n%s\n' "$MSG_EFFECTIVE_SETTINGS"
+    printf '  %s=%s (%s)\n' \
+        report_path "$(resolve_report_out_path)" "$CONF_REPORT_PATH_SOURCE" \
+        desktop_report "$desktop_report" "$CONF_DESKTOP_REPORT_SOURCE" \
+        inventory "$inventory" "$CONF_INVENTORY_SOURCE" \
+        scan_images "$CONF_SCAN_IMAGES" "$CONF_SCAN_IMAGES_SOURCE"
 }
 
 cmd_config_edit() {
@@ -4354,8 +4425,12 @@ EOF
 # ---------------------------------------------------------------------------
 # There is no CLI flag for the primary report file path; TM_EXCLUSIONS_REPORT
 # is the env-level override. --desktop-report is the CLI flag for the Desktop copy.
+report_path_overridden() {
+    [[ -n "${TM_EXCLUSIONS_REPORT:-}" ]]
+}
+
 resolve_report_out_path() {
-    if [[ -n "${TM_EXCLUSIONS_REPORT:-}" ]]; then
+    if report_path_overridden; then
         printf '%s' "${TM_EXCLUSIONS_REPORT}"
         return
     fi
@@ -4382,6 +4457,10 @@ write_private_report() {
         chmod 600 "${dest}" 2>/dev/null || return 1
     fi
     printf '%s\n' "${content}" > "${dest}" 2>/dev/null
+}
+
+desktop_report_overridden() {
+    [[ -n "${TM_EXCLUSIONS_REPORT_DESKTOP+x}" ]]
 }
 
 # Archive the previous report before a new one replaces it: an existing
@@ -4462,7 +4541,7 @@ desktop_report_enabled() {
         return 0
     fi
     # When the env var is set (even to 0), it overrides config.
-    if [[ -n "${TM_EXCLUSIONS_REPORT_DESKTOP+x}" ]]; then
+    if desktop_report_overridden; then
         if [[ "${TM_EXCLUSIONS_REPORT_DESKTOP}" = "1" ]]; then
             return 0
         fi
@@ -4479,6 +4558,10 @@ desktop_report_enabled() {
 # ---------------------------------------------------------------------------
 # The inventory is opt-in (#152): --inventory or setting|inventory|true.
 # TM_EXCLUSIONS_SKIP_INVENTORY=1 still wins over both (build_inventory_section).
+inventory_skipped() {
+    [[ "${TM_EXCLUSIONS_SKIP_INVENTORY:-}" = "1" ]]
+}
+
 inventory_enabled() {
     [[ "${INVENTORY}" -eq 1 || "${CONF_INVENTORY}" -eq 1 ]]
 }
@@ -4744,7 +4827,7 @@ build_path_tools_inventory() {
 build_inventory_section() {
     local stdout_tty="${1:-0}" width path_total path_dirs p oifs
     printf '=== Inventory (informational) ===\n'
-    if [[ "${TM_EXCLUSIONS_SKIP_INVENTORY:-}" = "1" ]]; then
+    if inventory_skipped; then
         printf '(skipped: TM_EXCLUSIONS_SKIP_INVENTORY=1)\n'
         return 0
     fi
@@ -5082,6 +5165,7 @@ show_help() {
     echo "${MSG_HELP_CONFIG}"
     echo "${MSG_HELP_ADD}"
     echo "${MSG_HELP_LIST}"
+    echo "${MSG_HELP_LIST_EFFECTIVE}"
     echo "${MSG_HELP_EDIT}"
     echo "${MSG_HELP_INIT}"
     echo ""
@@ -5294,8 +5378,8 @@ parse_args() {
                 CONFIG_ADD_REASON="$4"
                 shift 3
                 ;;
-            --list)
-                CONFIG_CMD="list"
+            --list|--list-effective)
+                CONFIG_CMD="${1#--}"
                 return 0
                 ;;
             --edit)
@@ -5393,6 +5477,10 @@ main() {
             ;;
         list)
             cmd_config_list
+            exit 0
+            ;;
+        list-effective)
+            cmd_config_list_effective
             exit 0
             ;;
         edit)

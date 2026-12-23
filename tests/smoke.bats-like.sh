@@ -3251,5 +3251,90 @@ wide_diag="x$(printf 'é%.0s' $(seq 99))..."
 assert_file_contains "$ADD_HOME/report-wide" "ERROR Error excluding: $ADD_HOME/wide ($wide_diag)" \
     "the byte-locale cut stops before a partial UTF-8 character"
 
+# ---- Effective configuration ----
+echo ""
+echo "--- Effective configuration ---"
+test_effective_config() {
+    local -x HOME="$TEST_HOME/effective config"
+    local -x TM_EXCLUSIONS_DEFAULT_CONF="$HOME/default.conf" TM_EXCLUSIONS_EXTRA_CONF="$HOME/extra.conf"
+    local -x EFFECTIVE_CALLS="$HOME/unexpected-calls" PATH="$HOME/bin:$PATH"
+    local -x TM_EXCLUSIONS_REPORT="" TM_EXCLUSIONS_SKIP_INVENTORY=0
+    local custom_conf="$HOME/.config/tm_exclusions/custom.conf" out cmd rc=0 report
+    mkdir -p "${custom_conf%/*}" "$HOME/bin" "$HOME/cache/v1" "$HOME/cache/v2" "$HOME/Desktop"
+    for cmd in find tmutil sudo uname; do
+        cat > "$HOME/bin/$cmd" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$0" >> "$EFFECTIVE_CALLS"
+exit 1
+STUB
+        chmod +x "$HOME/bin/$cmd"
+    done
+    cat > "$TM_EXCLUSIONS_DEFAULT_CONF" <<'CONF'
+# pattern|inactive-cache|Comment
+path|~/cache/v*|Versioned cache
+setting|report_path|~/default-report
+setting|inventory|yes
+CONF
+    cat > "$custom_conf" <<'CONF'
+pattern|custom-cache|User rule
+prune|~/cache/v1.bak/|Explicit prune overlaps a derived prune
+setting|report_path|~/custom-report
+setting|desktop_report|true
+CONF
+    cat > "$TM_EXCLUSIONS_EXTRA_CONF" <<'CONF'
+keep|$HOME/cache/../keep-me|Extra rule
+setting|report_path|~/extra-report
+setting|scan_images|yes
+CONF
+
+    out="$HOME/effective"
+    assert_success_output "$out" "--list-effective exits 0" \
+        bash "$TM_EXCLUSIONS" --lang en --list-effective
+    assert_file_contains "$out" "path|$HOME/cache/v1 ($TM_EXCLUSIONS_DEFAULT_CONF:2)" "first glob match has its source"
+    assert_file_contains "$out" "path|$HOME/cache/v2 ($TM_EXCLUSIONS_DEFAULT_CONF:2)" "second glob match has its source"
+    assert_file_contains "$out" "pattern|custom-cache ($custom_conf:1)" "custom pattern has its source"
+    assert_file_contains "$out" "prune|$HOME/cache/v1.bak ($custom_conf:2)" "explicit prune has its source"
+    assert_file_contains "$out" "prune|$HOME/cache/v2.old (derived)" "generated prune is labeled derived"
+    assert_file_lacks_regex "$out" 'inactive-cache|/cache/v\*|v1\.bak \(derived\)' "inactive comments, raw globs and duplicate derived entries are omitted"
+    assert_file_contains "$out" "keep|$HOME/keep-me ($TM_EXCLUSIONS_EXTRA_CONF:1)" "extra keep has its source"
+    assert_eq "$TM_EXCLUSIONS_DEFAULT_CONF (loaded)
+$custom_conf (loaded)
+$TM_EXCLUSIONS_EXTRA_CONF (loaded)" "$(grep -F '(loaded)' "$out" || true)" "config files appear in precedence order"
+    assert_file_contains "$out" "report_path=$HOME/extra-report ($TM_EXCLUSIONS_EXTRA_CONF:2)" "last report path wins"
+    assert_file_contains "$out" "scan_images=1 ($TM_EXCLUSIONS_EXTRA_CONF:3)" "extra setting value is normalized"
+
+    assert_success_output "$out" "--list-effective accepts report and inventory overrides" \
+        env TM_EXCLUSIONS_REPORT="$HOME/env-report" TM_EXCLUSIONS_REPORT_DESKTOP=0 \
+        TM_EXCLUSIONS_SKIP_INVENTORY=1 bash "$TM_EXCLUSIONS" --lang en --list-effective
+    assert_file_contains "$out" "report_path=$HOME/env-report (environment override: TM_EXCLUSIONS_REPORT)" "report env override is identified"
+    assert_file_contains "$out" "desktop_report=0 (environment override: TM_EXCLUSIONS_REPORT_DESKTOP)" "desktop env override is identified"
+    assert_file_contains "$out" "inventory=0 (environment override: TM_EXCLUSIONS_SKIP_INVENTORY)" "inventory env override is identified"
+
+    assert_success_output "$out" "--list exits 0 with a custom config" bash "$TM_EXCLUSIONS" --list
+    assert_eq "$(cat "$custom_conf")" "$(cat "$out")" "--list still displays only the raw custom entries"
+
+    rm "$custom_conf"
+    assert_success_output "$out" "--list-effective accepts absent custom config" \
+        bash "$TM_EXCLUSIONS" --lang en --list-effective
+    assert_file_contains "$out" "$custom_conf (optional file absent)" "missing custom config is shown"
+    assert_true "custom config was not created" test ! -e "$custom_conf"
+
+    assert_success_output "$out" "--list-effective supports French" bash "$TM_EXCLUSIONS" --lang fr --list-effective
+    assert_file_contains "$out" "Réglages effectifs" "effective settings heading is localized"
+    assert_success_output "$out" "French help exits 0" bash "$TM_EXCLUSIONS" --lang fr --help
+    assert_file_contains "$out" "--list-effective" "French help includes the command"
+    assert_file_contains "$TEST_HOME/help" "--list-effective" "English help includes the command"
+
+    TM_EXCLUSIONS_DEFAULT_CONF="$HOME/missing.conf" bash "$TM_EXCLUSIONS" --lang en --list-effective > "$out" 2>&1 || rc=$?
+    assert_eq 1 "$rc" "missing required catalog fails"
+    assert_file_contains "$out" "Default catalog missing or unreadable: $HOME/missing.conf" "required catalog uses the standard diagnostic"
+    assert_true "no discovery, Time Machine, privilege or platform checks" test ! -e "$EFFECTIVE_CALLS"
+    for report in "$HOME"/{default,custom,extra,env}-report "${custom_conf%/*}/last_report.txt"; do
+        assert_true "effective listing leaves ${report##*/} absent" test ! -e "$report"
+    done
+    assert_eq "" "$(ls -A "$HOME/Desktop")" "effective listing writes no Desktop copy"
+}
+test_effective_config
+
 # ---- Summary ----
 test_summary
