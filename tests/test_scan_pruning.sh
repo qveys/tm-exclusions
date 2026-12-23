@@ -284,6 +284,77 @@ assert_true "keep: the protected path itself is never excluded" \
     bash -c '! grep -qF "'"$KH"'/proj/node_modules/.pnpm" "$1"' _ "$TEST_DIR/calls.keep_pruned"
 
 # ---------------------------------------------------------------------------
+# Depth override: default cutoff, inclusive boundary, and deeper prune zones.
+D_HOME="$TEST_DIR/depth"
+D_PARENT="$D_HOME/a/b/c/d/e/f"
+D_MATCH="$D_PARENT/seen/node_modules"
+D_TOO_DEEP="$D_PARENT/late/child/node_modules"
+D_ZONE="$D_PARENT/zone"
+D_CONF="$TEST_DIR/depth.conf"
+mkdir -p "$D_MATCH" "$D_TOO_DEEP" "$D_ZONE/node_modules"
+cat > "$D_CONF" <<'CONF'
+pattern|node_modules|Node modules
+prune|$HOME/a/b/c/d/e/f/zone|deep prune zone
+CONF
+
+run_scan "$D_HOME" "$D_CONF" depth_default "$BASH32" 0 --dry-run
+assert_file_lacks_regex "$TEST_DIR/report.depth_default" '/seen/node_modules' \
+    "default depth does not reach level 8"
+run_scan "$D_HOME" "$D_CONF" depth_zero "$BASH32" 0 --dry-run --scan-depth 0
+assert_eq "$D_HOME" "$(cat "$TEST_DIR/visited.depth_zero")" \
+    "depth 0 visits only the scan root"
+
+for mode in apply dry-run report-only uninstall; do
+    mode_args=()
+    if [[ "$mode" != apply ]]; then mode_args=("--$mode"); fi
+    excluded=0
+    if [[ "$mode" = uninstall ]]; then excluded=1; fi
+    TEST_STUB_EXCLUDED="$excluded" TM_EXCLUSIONS_DEBUG_FIFO="$TEST_DIR/depth.$mode.trace" \
+        run_scan "$D_HOME" "$D_CONF" "depth_$mode" "$BASH32" 0 \
+        --scan-depth 008 --trace "${mode_args[@]+"${mode_args[@]}"}"
+    assert_file_contains "$TEST_DIR/report.depth_$mode" "$D_MATCH" \
+        "$mode: depth 8 match is processed"
+    assert_file_lacks_regex "$TEST_DIR/visited.depth_$mode" '/late/child/node_modules$|/zone/node_modules$' \
+        "$mode: traversal stops at depth 8 and at the depth 7 prune zone"
+    assert_file_contains "$TEST_DIR/report.depth_$mode" "PRUNE  $D_ZONE" \
+        "$mode: deep prune zone is reported"
+    sed -n 's/^.* WALK    //p' "$TEST_DIR/depth.$mode.trace" | sort -u > "$TEST_DIR/walk.$mode"
+    assert_files_equal "$TEST_DIR/visited.depth_$mode" "$TEST_DIR/walk.$mode" \
+        "$mode: trace and work traversal visit the same directories"
+done
+
+run_scan "$D_HOME" "$D_CONF" depth_equals "$BASH32" 0 --dry-run --scan-depth=008
+assert_files_equal "$TEST_DIR/visited.depth_dry-run" "$TEST_DIR/visited.depth_equals" \
+    "equals form visits the same directories as the separate value"
+assert_file_contains "$TEST_DIR/report.depth_equals" "$D_MATCH" \
+    "equals form processes the match at depth 8"
+
+for lang in en fr; do
+    for invalid in missing '' --scan-depth= -1 1.5 2147483648 18446744073709551616; do
+        reset_logs
+        depth_args=(--scan-depth)
+        case "$invalid" in
+            missing) ;;
+            --scan-depth=) depth_args=("$invalid") ;;
+            *) depth_args+=("$invalid") ;;
+        esac
+        rc=0
+        env HOME="$D_HOME" TM_EXCLUSIONS_DEFAULT_CONF="$D_CONF" \
+            "$BASH32" "$TM_EXCLUSIONS" --lang "$lang" "${depth_args[@]}" \
+            > "$TEST_DIR/invalid_depth" 2>&1 || rc=$?
+        assert_eq 1 "$rc" "$lang: reject invalid scan depth ($invalid)"
+        case "$lang" in
+            en) diagnostic='requires a decimal integer' ;;
+            fr) diagnostic='exige un entier décimal' ;;
+        esac
+        assert_file_contains "$TEST_DIR/invalid_depth" "$diagnostic" \
+            "$lang: localized usage for invalid scan depth ($invalid)"
+        assert_true "$lang: invalid depth does not scan or call tmutil ($invalid)" \
+            test ! -s "$VISITED" -a ! -s "$TEST_CALLS"
+    done
+done
+
+# ---------------------------------------------------------------------------
 # Bash 5 (when available): same parity
 # ---------------------------------------------------------------------------
 if [[ -x /opt/homebrew/bin/bash ]]; then

@@ -69,7 +69,7 @@ architecture.step_sub.3=protected paths, conflicts flagged
 architecture.step_title.4=4. Static rules
 architecture.step_sub.4=known paths, expanded name patterns
 architecture.step_title.5=5. Dynamic scan
-architecture.step_sub.5=name search, depth 6, filters
+architecture.step_sub.5=name search, default depth 6, filters
 architecture.step_title.6=6. Time Machine access
 architecture.step_sub.6=check, then add or remove
 architecture.step_title.7=7. Report
@@ -115,7 +115,7 @@ resultats.note.1=Sources: last continuous-integration run on the main branch (co
 # --- limites ---
 limites.h2.1=Known limits
 limites.item.1=macOS only: elsewhere, operations are only simulated.
-limites.item.2=The dynamic scan is deliberately limited to a depth of 6 directories; ignored zones filter the results but do not shorten the walk.
+limites.item.2=The dynamic scan defaults to 6 directory levels. Use --scan-depth <N> to change the limit. The scan stops descending at configured prune zones.
 limites.item.3=Displayed sizes are estimates of disk usage, not a guarantee of backup savings (hard links, APFS clones).
 limites.item.4=A keep rule added after the fact does not remove an existing exclusion: the conflict is reported and has to be cleared by hand.
 limites.item.5=System paths the user cannot write require administrator rights; without them, they are counted as blocked and the run exits with an error.

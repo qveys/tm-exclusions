@@ -33,7 +33,7 @@ The CLI's behaviour is described in [`ARCHITECTURE.md`](ARCHITECTURE.md). How to
 ## Trust boundaries
 
 - The built-in catalog and locale files shipped with the install versus user-supplied config and environment variables.
-- The dynamic scan, which only walks `$HOME` (depth 6), versus static `path` rules, which may target locations outside `$HOME` (for example `/private/var/folders` or `/Library/Developer/CoreSimulator`).
+- The dynamic scan, which only walks `$HOME` (default depth 6, adjustable with `--scan-depth <N>`), versus static `path` rules, which may target locations outside `$HOME` (for example `/private/var/folders` or `/Library/Developer/CoreSimulator`).
 - Untrusted pull request content versus workflows that can write to the repository, create releases, or update the Homebrew tap.
 - This repository versus the separate tap repository that Homebrew users actually install from.
 - The tool versus `tmutil` and macOS, which ultimately apply exclusions.
@@ -58,7 +58,7 @@ There is no network daemon. The useful attack surface is the CLI on the user's M
 - `resolve_default_conf()` and `resolve_locales_dir()` — which catalog and locale files are loaded or sourced, including environment overrides (the locales override is ignored when running as root).
 - `normalize_path()`, `keep_blocks()`, `check_keeps()`, and `scripts/check-conf.sh` — path canonicalisation, `keep` protection, and catalog syntax checks (including rejection of `..` in shipped files).
 - `process_path()`, `path_needs_privilege()`, `tm_add_exclusion()`, `tm_remove_exclusion()`, and the `sudo_*` helpers — the only paths that mutate Time Machine state, and the only paths that may invoke `sudo`.
-- `scan_dynamic_patterns()` — the `find "$HOME" -maxdepth 6` scan that discovers pattern matches.
+- `scan_dynamic_patterns()` — the depth-limited `find` scan under `$HOME` that discovers pattern matches.
 - [`.github/workflows/release.yml`](../.github/workflows/release.yml) and [`.github/workflows/auto-patch.yml`](../.github/workflows/auto-patch.yml) (the latter is disabled) — the only workflows that mint the Housekeeper token or write to the tap.
 
 The threats below are organised around these entry points and paths.
@@ -97,7 +97,7 @@ A `..` segment, a symlink, or a typo could exclude (or protect) a different tree
 
 - `scripts/check-conf.sh` requires path, prune, and keep targets to start with `/`, `~`, or `$HOME`, and rejects `..` components. Shipped catalog files are checked in CI.
 - `keep` rules are compared on physical paths so a symlink or a `..` spelling cannot slip an exclusion past a protected target. A `keep` also blocks exclusion of an ancestor (excluding the parent would defeat the keep).
-- The dynamic `pattern` scan is `find "$HOME" -maxdepth 6`. Patterns in the catalog are directory names; `check-conf.sh` rejects a `/` in a pattern.
+- The dynamic `pattern` scan uses `find "$HOME" -maxdepth <N>`. The depth defaults to 6. Raising it with `--scan-depth <N>` can expose more directories to traversal and matching. Patterns in the catalog are directory names. `check-conf.sh` rejects a `/` in a pattern.
 - `normalize_path()` resolves `.` and `..` and, when the prefix exists, the physical directory.
 
 Static `path` rules **may** target locations outside `$HOME`. That is intentional (system caches). It is not a sandbox that confines every exclusion to `$HOME`.

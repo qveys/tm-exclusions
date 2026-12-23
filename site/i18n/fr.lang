@@ -69,7 +69,7 @@ architecture.step_sub.3=chemins protégés, conflits signalés
 architecture.step_title.4=4. Règles statiques
 architecture.step_sub.4=chemins connus, motifs génériques étendus
 architecture.step_title.5=5. Scan dynamique
-architecture.step_sub.5=recherche par nom, profondeur 6, filtres
+architecture.step_sub.5=motifs et filtres, profondeur 6 par défaut
 architecture.step_title.6=6. Accès à Time Machine
 architecture.step_sub.6=vérifier, puis ajouter ou retirer
 architecture.step_title.7=7. Rapport
@@ -115,7 +115,7 @@ resultats.note.1=Sources\u00a0: dernière exécution de l’intégration continu
 # --- limites ---
 limites.h2.1=Limites connues
 limites.item.1=Réservé à macOS\u00a0: ailleurs, les opérations sont seulement simulées.
-limites.item.2=Le scan dynamique est volontairement limité à une profondeur de 6 dossiers\u00a0; les zones ignorées filtrent les résultats mais ne raccourcissent pas le parcours.
+limites.item.2=Le scan dynamique descend par défaut à 6 niveaux. Utilisez --scan-depth <N> pour modifier cette limite. Le parcours s’arrête aux zones ignorées configurées.
 limites.item.3=Les tailles affichées sont des estimations d’occupation disque, pas une garantie d’économie de sauvegarde (liens physiques, clones APFS).
 limites.item.4=Une protection ajoutée après coup ne supprime pas une exclusion existante\u00a0: le conflit est signalé et doit être levé manuellement.
 limites.item.5=Les chemins système non inscriptibles par l’utilisateur exigent des droits administrateur\u00a0; sans eux, ils sont comptés comme bloqués et l’exécution se termine en erreur.
