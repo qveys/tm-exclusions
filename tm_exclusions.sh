@@ -72,6 +72,12 @@ CONF_PRUNES=""
 CONF_KEEPS=""
 CONF_RULES=""
 CONF_PRUNE_RULES=""
+# disable| entries ("id|type|target|context") and the built-in rules they removed
+# ("id|type|target|category|context"), both newline-delimited.
+CONF_DISABLES=""
+CONF_DISABLED_RULES=""
+CONF_DISABLE_HITS=""
+CONF_DISABLE_SEQ=0
 RULE_CONTEXT=""
 # Category (#@<Name> section marker) of the rule being parsed or processed; empty
 # means the default category (rules before any marker, or `#@` with no name).
@@ -586,7 +592,7 @@ log_info() {
 # log_info it never writes to stdout, so a trace line cannot disturb the
 # progress line. Each line is "[ <elapsed>s] <TOKEN> <detail>"; the tokens are
 # the saved report vocabulary (ADD, SKIP, OK, NEED, WOULD, WOULD_REMOVE,
-# REMOVE, KEEP, BLOCKED, ERROR) plus the scan events (SCAN, STAGE, MATCH,
+# REMOVE, KEEP, DISABLED, BLOCKED, ERROR) plus the scan events (SCAN, STAGE, MATCH,
 # PRUNE, WALK, TMUTIL). Plain text, never translated — the report and the
 # debug log are machine-readable. Exception: the --tmux log pane
 # (DEBUG_LOG_STYLED=1) adds ANSI colour codes around the timestamp and token.
@@ -626,6 +632,7 @@ trace_event() {
             TMUTIL) color=$'\033[38;5;26m' ;;
             SKIP) color=$'\033[38;5;137m' ;;
             KEEP) color=$'\033[38;5;133m' ;;
+            DISABLED) color=$'\033[38;5;101m' ;;
             PRUNE) color=$'\033[38;5;61m' ;;
             WALK) color=$'\033[38;5;66m' ;;
             *) color=$'\033[38;5;102m' ;;
@@ -2666,8 +2673,134 @@ valid_pattern_if_rule() {
     return 1
 }
 
+# Expand a leading ~ and every $HOME token, as the config loader does.
+expand_conf_target() {
+    local target="$1" home_token
+    home_token="\$HOME"
+    case "$target" in
+        "~"*) target="${HOME}${target#\~}" ;;
+    esac
+    printf '%s' "${target//${home_token}/$HOME}"
+}
+
+# Comparison form of a rule target: path and prune targets ignore trailing slashes.
+normalize_rule_target() {
+    local target="$2"
+    case "$1" in
+        path|prune) while [[ "$target" == ?*/ ]]; do target="${target%/}"; done ;;
+    esac
+    printf '%s' "$target"
+}
+
+# True when $2 is a valid target for a disable| rule of kind $1 (before expansion).
+# shellcheck disable=SC2088,SC2016
+disable_target_valid() {
+    case "$1" in
+        path|prune)
+            case "$2" in
+                /*|\~|\~/*|\$HOME|\$HOME/*) [[ "$2" != *$'\t'* ]] ;;
+                *) return 1 ;;
+            esac
+            ;;
+        pattern) [[ -n "$2" && "$2" != */* && "$2" != *$'\t'* ]] ;;
+        *) return 1 ;;
+    esac
+}
+
+# True when the built-in catalog (default.conf) has a $1 rule with target $2.
+default_catalog_has_rule() {
+    local kind="$1" want="$2" file line rest target
+    file="$(resolve_default_conf)"
+    [[ -f "$file" && -r "$file" ]] || return 1
+    want="$(normalize_rule_target "$kind" "$(expand_conf_target "$want")")"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        case "$line" in
+            ""|\#*) continue ;;
+        esac
+        [[ "${line%%|*}" = "$kind" ]] || continue
+        rest="${line#*|}"
+        target="$(normalize_rule_target "$kind" "$(expand_conf_target "${rest%%|*}")")"
+        [[ "$target" = "$want" ]] && return 0
+    done < "$file"
+    return 1
+}
+
+# First pass over a user config file: record its disable|<kind>:<target>|reason
+# entries in CONF_DISABLES, before default.conf is parsed (parse_config_file
+# skips the built-in rules they name). Invalid entries are errors.
+collect_disables() {
+    local file="$1" line line_num=0 rest entry_target entry_reason kind value
+    [[ -f "$file" && -r "$file" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line_num=$((line_num + 1))
+        case "$line" in
+            disable\|*) ;;
+            *) continue ;;
+        esac
+        rest="${line#*|}"
+        entry_target="${rest%%|*}"
+        entry_reason=""
+        if [[ "$rest" == *'|'* ]]; then entry_reason="${rest#*|}"; fi
+        RULE_CONTEXT="${file}:${line_num} | disable|${entry_target} | ${entry_reason}"
+        kind="${entry_target%%:*}"
+        value="${entry_target#*:}"
+        if [[ "$entry_target" != *:* || -z "$entry_reason" ]] || ! disable_target_valid "$kind" "$value"; then
+            record_error "$MSG_INVALID_DISABLE ${file}:${line_num}"
+            continue
+        fi
+        value="$(normalize_rule_target "$kind" "$(expand_conf_target "$value")")"
+        RULE_CONTEXT="${file}:${line_num} | disable|${kind}:${value} | ${entry_reason}"
+        CONF_DISABLE_SEQ=$((CONF_DISABLE_SEQ + 1))
+        CONF_DISABLES="${CONF_DISABLES}${CONF_DISABLE_SEQ}|${kind}|${value}|${RULE_CONTEXT}
+"
+    done < "$file"
+    RULE_CONTEXT=""
+}
+
+# True when a disable| entry names the built-in rule $1|$2; the rule is then
+# recorded in CONF_DISABLED_RULES under category $3 and must not be loaded.
+disable_matches_builtin() {
+    local kind="$1" target id d_kind d_target d_context matched=1
+    target="$(normalize_rule_target "$1" "$2")"
+    while IFS='|' read -r id d_kind d_target d_context; do
+        [[ -n "$id" && "$d_kind" = "$kind" && "$d_target" = "$target" ]] || continue
+        # Every entry naming the rule is marked used (two spellings of one
+        # target must not leave a false stale warning); the rule is reported once.
+        CONF_DISABLE_HITS="${CONF_DISABLE_HITS}${id}
+"
+        if [[ "$matched" -eq 1 ]]; then
+            CONF_DISABLED_RULES="${CONF_DISABLED_RULES}${id}|${kind}|${target}|${3}|${d_context}
+"
+            matched=0
+        fi
+    done <<EOF
+${CONF_DISABLES}
+EOF
+    return "$matched"
+}
+
+# A disable| entry that removed no built-in rule is stale (the catalog changed):
+# warn, but never stop the run. --add and scripts/check-conf.sh reject it up front.
+warn_unmatched_disables() {
+    local id kind target context
+    while IFS='|' read -r id kind target context; do
+        [[ -n "$id" ]] || continue
+        case $'\n'"$CONF_DISABLE_HITS" in
+            *$'\n'"$id"$'\n'*) continue ;;
+        esac
+        RULE_CONTEXT="$context"
+        log_error "${MSG_DISABLE_STALE} ${kind}:${target} (${context%% | *})"
+        add_report_line "WARN  ${MSG_DISABLE_NO_MATCH} ${kind}:${target}"
+    done <<EOF
+${CONF_DISABLES}
+EOF
+    RULE_CONTEXT=""
+}
+
+# parse_config_file <file> [builtin]: "builtin" marks the shipped catalog, whose
+# rules a disable| entry of a user file removes.
 parse_config_file() {
-    local file="$1"
+    local file="$1" builtin="${2:-}"
     if [[ ! -f "$file" ]]; then
         return 0
     fi
@@ -2721,7 +2854,23 @@ parse_config_file() {
         fi
 
         RULE_CONTEXT="${file}:${line_num} | ${entry_type}|${entry_target} | ${entry_reason}"
+        if [[ -n "$builtin" && -n "$CONF_DISABLES" ]]; then
+            case "$entry_type" in
+                path|pattern|prune)
+                    if disable_matches_builtin "$entry_type" "$entry_target" "$RULE_CATEGORY"; then
+                        continue
+                    fi
+                    ;;
+            esac
+        fi
         case "$entry_type" in
+            disable)
+                # Collected before default.conf (collect_disables). The shipped
+                # catalog cannot disable its own rules.
+                if [[ -n "$builtin" ]]; then
+                    log_error "Warning: Unknown config entry type '${entry_type}' at ${file}:${line_num}"
+                fi
+                ;;
             keep)
                 if [[ "$entry_target" != /* || "$entry_target" == *$'\t'* ]]; then
                     record_error "$MSG_INVALID_KEEP ${file}:${line_num}"
@@ -2832,20 +2981,33 @@ load_config() {
     CONF_KEEPS=""
     CONF_RULES=""
     CONF_PRUNE_RULES=""
+    CONF_DISABLES=""
+    CONF_DISABLED_RULES=""
+    CONF_DISABLE_HITS=""
+    CONF_DISABLE_SEQ=0
     CONF_SCAN_IMAGES=0
     CONF_REPORT_PATH=""
     CONF_DESKTOP_REPORT=0
     CONF_INVENTORY=0
 
+    # disable| entries of the user files come first: they decide which built-in
+    # rules the default catalog loads.
+    collect_disables "${CUSTOM_CONF}"
+    if [[ -n "${TM_EXCLUSIONS_EXTRA_CONF:-}" ]]; then
+        collect_disables "${TM_EXCLUSIONS_EXTRA_CONF}"
+    fi
+
     # The default catalog is required, even on a first run without custom rules.
     local default_conf
     default_conf="$(resolve_default_conf)"
     if [[ -f "$default_conf" && -r "$default_conf" ]]; then
-        parse_config_file "$default_conf"
+        parse_config_file "$default_conf" builtin
+        warn_unmatched_disables
     else
         record_error "$MSG_DEFAULT_CONF_UNREADABLE $default_conf"
     fi
-    # Merge custom config (path/pattern/prune append; setting last-wins)
+    # Merge custom config (path/pattern/prune append; setting last-wins;
+    # disable| entries were applied to the built-in rules above)
     parse_config_file "${CUSTOM_CONF}"
     # Extra config last: rules are additive; settings override earlier files.
     # Users point TM_EXCLUSIONS_EXTRA_CONF to an additional config file.
@@ -2908,6 +3070,7 @@ write_custom_config_if_absent() {
 # Types: path (static path), pattern (directory name for scan), prune (skip during scan)
 #        pattern-if (sibling file glob/directory name glob)
 #        keep (protect a path and descendants from exclusion)
+#        disable (turn off one built-in rule: disable|<path|pattern|prune>:<target>|reason)
 #        setting (preferences: report_path, desktop_report, scan_images, inventory)
 #
 # Sections: a line starting with "#@" (e.g. "#@MyCategory") groups the rules
@@ -2921,6 +3084,8 @@ write_custom_config_if_absent() {
 # pattern-if|meson.build/meson-out-*|Meson build output
 # prune|~/Archive|Skip dynamic matches in archive directory
 # keep|~/VMs|Keep VM data in backups
+# disable|pattern:target|Rust build output is wanted in my backups
+# disable|path:$HOME/.npm/_npx|Keep the npx cache in backups
 # setting|scan_images|false
 # setting|report_path|~/Documents/tm-exclusions-last.txt
 # setting|desktop_report|true
@@ -2967,7 +3132,7 @@ cmd_config_add() {
     local entry_reason="$3"
 
     case "${entry_type}" in
-        path|pattern|pattern-if|prune|keep) ;;
+        path|pattern|pattern-if|prune|keep|disable) ;;
         *)
             log_error "${MSG_ERROR_INVALID_TYPE}"
             exit 1
@@ -3000,6 +3165,16 @@ cmd_config_add() {
     if [[ "$entry_type" = keep && "$entry_path" != /* && "$entry_path" != '~' && "$entry_path" != '~/'* && "$entry_path" != '$HOME' && "$entry_path" != '$HOME/'* ]]; then
         log_error "$MSG_INVALID_KEEP"
         exit 1
+    fi
+    if [[ "$entry_type" = disable ]]; then
+        if [[ "$entry_path" != *:* || -z "$entry_reason" ]] || ! disable_target_valid "${entry_path%%:*}" "${entry_path#*:}"; then
+            log_error "$MSG_INVALID_DISABLE"
+            exit 1
+        fi
+        if ! default_catalog_has_rule "${entry_path%%:*}" "${entry_path#*:}"; then
+            log_error "$MSG_DISABLE_NO_MATCH ${entry_path}"
+            exit 1
+        fi
     fi
     local line rest
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -3202,6 +3377,168 @@ ${CONF_KEEPS}
 EOF
     RULE_CONTEXT=""
     RULE_CATEGORY=""
+}
+
+# Report one path a disabled rule left excluded: the report line and the
+# terminal line give a conditional removal command (another active rule, such
+# as a pattern-if, may still cover the path, and the next run would exclude it
+# again), both ending with the removal argument, shell-quoted (printf %q,
+# Bash 3.2) so the command can be pasted whatever the path holds.
+report_disabled_still_excluded() {
+    local quoted
+    quoted="$(printf '%q' "$1")"
+    add_report_line "DISABLED ${1} (${MSG_DISABLED_STILL_EXCLUDED} ${quoted})"
+    log_info "  ${MSG_DISABLED_STILL_EXCLUDED} ${quoted}"
+}
+
+# One report line per built-in rule a disable| entry removed, and one more for
+# each path such a rule used to manage that is still excluded: the exclusion is
+# left in place, so the report says why instead of leaving it unexplained.
+# A pattern rule has no fixed target: report_disabled_pattern_exclusions walks
+# the scan root, read-only, to find what its matches left excluded. A prune rule
+# never excluded anything, so it has nothing to list.
+report_disabled_rules() {
+    local id kind target category context path matches status
+    [[ -n "$CONF_DISABLED_RULES" ]] || return 0
+    while IFS='|' read -r id kind target category context; do
+        [[ -n "$id" ]] || continue
+        RULE_CONTEXT="$context"
+        RULE_CATEGORY="$category"
+        add_report_line "DISABLED ${kind}|${target} (${MSG_DISABLED_RULE})"
+        [[ "$kind" = path ]] || continue
+        case "$target" in
+            *'*'*|*'?'*|*'['*) matches="$(compgen -G "$target" || true)" ;;
+            *) matches="$target" ;;
+        esac
+        while IFS= read -r path; do
+            [[ -n "$path" && -e "$path" ]] || continue
+            if tm_is_excluded "$path"; then
+                report_disabled_still_excluded "$path"
+            else
+                status=$?
+                if [[ "$status" -ne 1 ]]; then record_error "$MSG_CHECK_FAILED $path"; fi
+            fi
+        done <<EOF
+${matches}
+EOF
+    done <<EOF
+${CONF_DISABLED_RULES}
+EOF
+    report_disabled_pattern_exclusions
+    RULE_CONTEXT=""
+    RULE_CATEGORY=""
+}
+
+# Read-only discovery for the disabled pattern rules: walk the scan root with
+# the scan's bounds (depth 6, prune zones, newline and photo-library paths) and
+# report each match tmutil still lists as excluded. Nothing is added or removed.
+# Unlike the scan, a match is never a stopping point: nothing is excluded here,
+# so a match left included can still hold an excluded one (proj/node_modules
+# included, proj/node_modules/inner/node_modules excluded). Needs tmutil:
+# without it no path is ever excluded.
+report_disabled_pattern_exclusions() {
+    local scan_root="${HOME}" id kind target category context
+    local names="" found found_errors matches paths candidate line n status
+    local -a rule_category=() rule_context=()
+    [[ "${HAS_TMUTIL}" -eq 1 ]] || return 0
+    n=0
+    while IFS='|' read -r id kind target category context; do
+        [[ -n "$id" && "$kind" = pattern ]] || continue
+        names="${names}${target}"$'\n'
+        rule_category[n]="$category"
+        rule_context[n]="$context"
+        n=$((n + 1))
+    done <<EOF
+${CONF_DISABLED_RULES}
+EOF
+    [[ -n "$names" ]] || return 0
+    make_tmp_file found disabled_found || return 0
+    make_tmp_file found_errors disabled_errors || return 0
+    make_tmp_file matches disabled_matches || return 0
+    make_tmp_file paths disabled_paths || return 0
+
+    # Same shape as the scan: newline paths and photo libraries are pruned, so
+    # are the prune zones. The pattern guards are applied to each match below.
+    local name root_glob first=1
+    set -- "$scan_root" -maxdepth 6 -path "*"$'\n'"*" -prune -o -iname '*.photoslibrary' -prune -o
+    if [[ -n "${CONF_PRUNES}" ]]; then
+        while IFS= read -r root_glob; do
+            [[ -n "$root_glob" ]] || continue
+            scan_root_reachable "$root_glob" "$scan_root" || continue
+            root_glob="$(printf '%s' "$root_glob" | sed 's/[][\*?]/\\&/g')"
+            set -- "$@" -path "$root_glob" -prune -o
+        done <<EOF
+${CONF_PRUNES}
+EOF
+    fi
+    set -- "$@" '(' -type d '('
+    while IFS= read -r name; do
+        [[ -z "$name" ]] && continue
+        if [[ "$first" -eq 1 ]]; then first=0; else set -- "$@" -o; fi
+        set -- "$@" -name "$name"
+    done <<EOF
+${names}
+EOF
+    set -- "$@" ')' -print ')'
+    # A failed traversal is an error, but what it listed is still checked.
+    if ! find "$@" > "$found" 2>"$found_errors"; then
+        RULE_CONTEXT=""
+        RULE_CATEGORY=""
+        record_scan_failure "$scan_root" "$found_errors"
+    fi
+
+    # Pair each directory with the first disabled rule whose glob matches its
+    # name and whose guard accepts it. `case` with extglob off, as the scan
+    # does. The matches file stores the rule number before the tab, so a tab in
+    # the path (the last field) cannot shift the other fields.
+    local extglob_was_on=0 dir base rc
+    if shopt -q extglob; then extglob_was_on=1; fi
+    shopt -u extglob
+    while IFS= read -r dir; do
+        case "$dir" in
+            "${scan_root%/}"/*) ;;
+            *) continue ;;
+        esac
+        base="${dir##*/}"
+        n=-1
+        while IFS='|' read -r id kind target category context; do
+            [[ -n "$id" && "$kind" = pattern ]] || continue
+            n=$((n + 1))
+            # shellcheck disable=SC2254
+            case "$base" in
+                $target)
+                    rc=0
+                    pattern_match_allowed "$target" "$dir" || rc=$?
+                    [[ "$rc" -eq 0 ]] || continue
+                    is_pruned "$dir" && continue
+                    printf '%s\t%s\n' "$n" "$dir" >> "$matches"
+                    printf '%s\n' "$dir" >> "$paths"
+                    break
+                    ;;
+            esac
+        done <<EOF
+${CONF_DISABLED_RULES}
+EOF
+    done < "$found"
+    if [[ "$extglob_was_on" -eq 1 ]]; then shopt -s extglob; fi
+
+    # One parallel read of every candidate, then a lookup per path. A status
+    # tmutil cannot give (2) is reported, never read as "included".
+    [[ -s "$paths" ]] || return 0
+    status_prefetch_file "$paths"
+    while IFS= read -r line; do
+        n="${line%%$'\t'*}"
+        candidate="${line#*$'\t'}"
+        RULE_CATEGORY="${rule_category[n]}"
+        RULE_CONTEXT="${rule_context[n]}"
+        if tm_is_excluded "$candidate"; then
+            report_disabled_still_excluded "$candidate"
+        else
+            status=$?
+            if [[ "$status" -ne 1 ]]; then record_error "$MSG_CHECK_FAILED $candidate"; fi
+        fi
+    done < "$matches"
+    status_prefetch_reset
 }
 
 # Cut $1 to $2 characters and set CAP_TEXT, ending with "..." when cut. A
@@ -5466,6 +5803,7 @@ main() {
     fi
 
     check_keeps
+    report_disabled_rules
 
     # Execute based on mode
     case "${MODE}" in
