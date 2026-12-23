@@ -35,6 +35,8 @@ PREFIX ?= $(shell \
   else echo /usr/local/bin; fi)
 INSTALL_NAME = tm-exclusions
 SHARE_DIR ?= $(abspath $(PREFIX)/../share/tm-exclusions)
+ZSH_COMPLETION_DIR ?= $(abspath $(PREFIX)/../share/zsh/site-functions)
+ZSH_COMPLETION = _$(INSTALL_NAME)
 BASE_BRANCH ?= master
 INSTALL_BIN = /usr/bin/install
 RM_BIN = /bin/rm
@@ -43,7 +45,7 @@ RMDIR_BIN = /bin/rmdir
 # Auto-detect whether elevation is required for install/uninstall.
 # Override with: make install SUDO= (skip) or make install SUDO=sudo (force)
 SUDO := $(shell \
-  prefix_ok=''; share_ok=''; \
+  prefix_ok=''; share_ok=''; zsh_ok=''; \
   if [ -d "$(PREFIX)" ]; then \
     if [ -w "$(PREFIX)" ]; then prefix_ok=1; fi; \
   elif [ -w "$(dir $(PREFIX))" ]; then \
@@ -54,15 +56,20 @@ SUDO := $(shell \
   elif [ -w "$(dir $(SHARE_DIR))" ]; then \
     share_ok=1; \
   fi; \
-  if [ -n "$$prefix_ok" ] && [ -n "$$share_ok" ]; then echo ''; \
+  zsh_parent="$(ZSH_COMPLETION_DIR)"; \
+  while [ ! -e "$$zsh_parent" ] && [ "$$zsh_parent" != / ]; do \
+    zsh_parent=$$(dirname "$$zsh_parent"); \
+  done; \
+  if [ -d "$$zsh_parent" ] && [ -w "$$zsh_parent" ]; then zsh_ok=1; fi; \
+  if [ -n "$$prefix_ok" ] && [ -n "$$share_ok" ] && [ -n "$$zsh_ok" ]; then echo ''; \
   else echo 'sudo'; fi)
 
 # Guard: install paths are embedded in shell source as single-quoted literals,
 # so a path containing a single quote would silently mangle the destination.
 # Checked at make level: by the time the shell sees it, the quoting is broken.
 QUOTE := '
-CHECK_QUOTES = $(if $(findstring $(QUOTE),$(CURDIR)$(PREFIX)$(SHARE_DIR)),\
-  $(error Paths containing a single quote are not supported: $(CURDIR) $(PREFIX) $(SHARE_DIR)))
+CHECK_QUOTES = $(if $(findstring $(QUOTE),$(CURDIR)$(PREFIX)$(SHARE_DIR)$(ZSH_COMPLETION_DIR)),\
+  $(error Paths containing a single quote are not supported: $(CURDIR) $(PREFIX) $(SHARE_DIR) $(ZSH_COMPLETION_DIR)))
 
 # Shell snippet: request macOS admin (Authorization Services), else print fallback.
 # Expects $$cmd (POSIX command string, absolute paths, single-quoted arguments).
@@ -175,6 +182,7 @@ test: ## Run all test suites
 	@echo "Running version display tests..."
 	@$(TEST_BASH) tests/test_version_display.sh
 	@$(TEST_BASH) tests/test_label_rules.sh
+	@$(TEST_BASH) tests/test_zsh_completion.sh
 	@echo "Running admin dialog tests..."
 	@$(TEST_BASH) tests/test_admin_dialog.sh
 
@@ -220,6 +228,7 @@ lint: ## Run ShellCheck on all shell scripts and syntax-check locale tables
 	@shellcheck -x -s bash tests/test_scan_single_find.sh
 	@shellcheck -x -s bash tests/test_scan_pruning.sh
 	@shellcheck -x -s bash tests/test_label_rules.sh
+	@shellcheck -x -s bash tests/test_zsh_completion.sh
 	@shellcheck -x -s bash tests/test_admin_dialog.sh
 	@shellcheck -x -s bash scripts/measure-scan.sh
 	@shellcheck -x -s bash tests/test_summary.sh
@@ -289,19 +298,21 @@ check-links: ## Check Markdown links with lychee (network; not part of make chec
 
 install: setup ## Install tm-exclusions to PREFIX (Homebrew bin if writable, else /usr/local/bin)
 	@echo "Installing $(INSTALL_NAME) to $(PREFIX)..."
-	@$(CHECK_QUOTES)CUR='$(CURDIR)'; PRE='$(PREFIX)'; SHR='$(SHARE_DIR)'; \
-	cmd="$(INSTALL_BIN) -d '$$SHR' '$$SHR/locales' '$$PRE' && $(INSTALL_BIN) -m 755 '$$CUR/$(SCRIPT)' '$$PRE/$(INSTALL_NAME)' && $(INSTALL_BIN) -m 644 '$$CUR/config/default.conf' '$$SHR/default.conf' && $(INSTALL_BIN) -m 644 '$$CUR/config/extra-prunes.example.conf' '$$SHR/extra-prunes.example.conf' && $(INSTALL_BIN) -m 644 '$$CUR'/locales/*.sh '$$SHR/locales/'"; \
+	@$(CHECK_QUOTES)CUR='$(CURDIR)'; PRE='$(PREFIX)'; SHR='$(SHARE_DIR)'; ZSH_DIR='$(ZSH_COMPLETION_DIR)'; \
+	cmd="$(INSTALL_BIN) -d '$$SHR' '$$SHR/locales' '$$PRE' '$$ZSH_DIR' && $(INSTALL_BIN) -m 755 '$$CUR/$(SCRIPT)' '$$PRE/$(INSTALL_NAME)' && $(INSTALL_BIN) -m 644 '$$CUR/config/default.conf' '$$SHR/default.conf' && $(INSTALL_BIN) -m 644 '$$CUR/config/extra-prunes.example.conf' '$$SHR/extra-prunes.example.conf' && $(INSTALL_BIN) -m 644 '$$CUR'/locales/*.sh '$$SHR/locales/' && $(INSTALL_BIN) -m 644 '$$CUR/completions/$(ZSH_COMPLETION)' '$$ZSH_DIR/$(ZSH_COMPLETION)'"; \
 	if [ -z "$(SUDO)" ]; then \
-	  $(INSTALL_BIN) -d "$$SHR" "$$SHR/locales" "$$PRE" \
+	  $(INSTALL_BIN) -d "$$SHR" "$$SHR/locales" "$$PRE" "$$ZSH_DIR" \
 	  && $(INSTALL_BIN) -m 755 "$$CUR/$(SCRIPT)" "$$PRE/$(INSTALL_NAME)" \
 	  && $(INSTALL_BIN) -m 644 "$$CUR/config/default.conf" "$$SHR/default.conf" \
 	  && $(INSTALL_BIN) -m 644 "$$CUR/config/extra-prunes.example.conf" "$$SHR/extra-prunes.example.conf" \
-	  && $(INSTALL_BIN) -m 644 "$$CUR"/locales/*.sh "$$SHR/locales/"; \
-	elif $(SUDO) $(INSTALL_BIN) -d "$$SHR" "$$SHR/locales" "$$PRE" \
+	  && $(INSTALL_BIN) -m 644 "$$CUR"/locales/*.sh "$$SHR/locales/" \
+	  && $(INSTALL_BIN) -m 644 "$$CUR/completions/$(ZSH_COMPLETION)" "$$ZSH_DIR/$(ZSH_COMPLETION)"; \
+	elif $(SUDO) $(INSTALL_BIN) -d "$$SHR" "$$SHR/locales" "$$PRE" "$$ZSH_DIR" \
 	  && $(SUDO) $(INSTALL_BIN) -m 755 "$$CUR/$(SCRIPT)" "$$PRE/$(INSTALL_NAME)" \
 	  && $(SUDO) $(INSTALL_BIN) -m 644 "$$CUR/config/default.conf" "$$SHR/default.conf" \
 	  && $(SUDO) $(INSTALL_BIN) -m 644 "$$CUR/config/extra-prunes.example.conf" "$$SHR/extra-prunes.example.conf" \
-	  && $(SUDO) $(INSTALL_BIN) -m 644 "$$CUR"/locales/*.sh "$$SHR/locales/"; then \
+	  && $(SUDO) $(INSTALL_BIN) -m 644 "$$CUR"/locales/*.sh "$$SHR/locales/" \
+	  && $(SUDO) $(INSTALL_BIN) -m 644 "$$CUR/completions/$(ZSH_COMPLETION)" "$$ZSH_DIR/$(ZSH_COMPLETION)"; then \
 	  :; \
 	else \
 	  $(OSASCRIPT_OR_DIE); \
@@ -309,17 +320,17 @@ install: setup ## Install tm-exclusions to PREFIX (Homebrew bin if writable, els
 	@echo "Installed. Run '$(INSTALL_NAME) --help' to get started."
 
 uninstall: ## Remove tm-exclusions from PREFIX
-	@$(CHECK_QUOTES)PRE='$(PREFIX)'; SHR='$(SHARE_DIR)'; \
-	if [ ! -f "$$PRE/$(INSTALL_NAME)" ] && [ ! -f "$$SHR/default.conf" ]; then \
+	@$(CHECK_QUOTES)PRE='$(PREFIX)'; SHR='$(SHARE_DIR)'; ZSH_DIR='$(ZSH_COMPLETION_DIR)'; \
+	if [ ! -f "$$PRE/$(INSTALL_NAME)" ] && [ ! -f "$$SHR/default.conf" ] && [ ! -e "$$ZSH_DIR/$(ZSH_COMPLETION)" ] && [ ! -L "$$ZSH_DIR/$(ZSH_COMPLETION)" ]; then \
 	  echo "$(INSTALL_NAME) is not installed. Nothing to remove."; \
 	else \
 	  echo "Removing $(INSTALL_NAME) from $$PRE..."; \
-	  cmd="$(RM_BIN) -f '$$PRE/$(INSTALL_NAME)' '$$SHR/default.conf' '$$SHR/extra-prunes.example.conf' '$$SHR/locales/'*.sh || exit \$$?; if [ -d '$$SHR/locales' ]; then $(RMDIR_BIN) '$$SHR/locales' 2>/dev/null || true; fi; if [ -d '$$SHR' ]; then $(RMDIR_BIN) '$$SHR' 2>/dev/null || true; fi"; \
+	  cmd="$(RM_BIN) -f '$$PRE/$(INSTALL_NAME)' '$$SHR/default.conf' '$$SHR/extra-prunes.example.conf' '$$SHR/locales/'*.sh '$$ZSH_DIR/$(ZSH_COMPLETION)' || exit \$$?; if [ -d '$$SHR/locales' ]; then $(RMDIR_BIN) '$$SHR/locales' 2>/dev/null || true; fi; if [ -d '$$SHR' ]; then $(RMDIR_BIN) '$$SHR' 2>/dev/null || true; fi"; \
 	  if [ -z "$(SUDO)" ]; then \
-	    $(RM_BIN) -f "$$PRE/$(INSTALL_NAME)" "$$SHR/default.conf" "$$SHR/extra-prunes.example.conf" "$$SHR/locales/"*.sh || exit $$?; \
+	    $(RM_BIN) -f "$$PRE/$(INSTALL_NAME)" "$$SHR/default.conf" "$$SHR/extra-prunes.example.conf" "$$SHR/locales/"*.sh "$$ZSH_DIR/$(ZSH_COMPLETION)" || exit $$?; \
 	    if [ -d "$$SHR/locales" ]; then $(RMDIR_BIN) "$$SHR/locales" 2>/dev/null || true; fi; \
 	    if [ -d "$$SHR" ]; then $(RMDIR_BIN) "$$SHR" 2>/dev/null || true; fi; \
-	  elif $(SUDO) $(RM_BIN) -f "$$PRE/$(INSTALL_NAME)" "$$SHR/default.conf" "$$SHR/extra-prunes.example.conf" "$$SHR/locales/"*.sh; then \
+	  elif $(SUDO) $(RM_BIN) -f "$$PRE/$(INSTALL_NAME)" "$$SHR/default.conf" "$$SHR/extra-prunes.example.conf" "$$SHR/locales/"*.sh "$$ZSH_DIR/$(ZSH_COMPLETION)"; then \
 	    if [ -d "$$SHR/locales" ]; then $(SUDO) $(RMDIR_BIN) "$$SHR/locales" 2>/dev/null || true; fi; \
 	    if [ -d "$$SHR" ]; then $(SUDO) $(RMDIR_BIN) "$$SHR" 2>/dev/null || true; fi; \
 	  else \
