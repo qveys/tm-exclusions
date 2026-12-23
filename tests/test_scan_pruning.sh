@@ -542,6 +542,13 @@ assert_true "rejected custom candidate does not prune nested output" \
     grep -Fxq "$M_HOME/c/out-0/sub/out-3" "$TEST_DIR/visited.marker_apply"
 assert_file_contains "$TEST_DIR/report.marker_apply" \
     "$M_CONF:3 | pattern-if|.meson.*/out-[0-9] | Meson output" "report preserves custom marker rule provenance"
+assert_file_contains "$TEST_DIR/report.marker_apply" \
+    "$(printf '%5d  %s  %s' 4 custom.conf:3 'pattern-if|.meson.*/out-[0-9]')" \
+    "rule summary counts matched custom marker rules"
+assert_file_contains "$TEST_DIR/report.marker_apply" \
+    'custom.conf:4 (pattern-if|.meson.*/targ?t)' "rule summary lists unmatched custom marker rules"
+assert_true "history records the custom marker rule count" \
+    grep -Fxq $'R\tpattern-if|.meson.*/out-[0-9]\t4' "${TM_EXCLUSIONS_REPORT}.tm-exclusions-state"
 
 printf '%s\n' "keep|\$HOME/kept/out-7|Protected output" >> "$M_CONF"
 run_scan "$M_HOME" "$M_DEFAULT" marker_keep "$BASH32" 0
