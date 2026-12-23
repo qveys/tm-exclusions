@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### Features
 
+- **Limit pattern discovery to one filesystem** ([#236](https://github.com/qveys/tm-exclusions/issues/236)): `--one-file-system` skips foreign mountpoints and their subtrees during pattern scans and the trace walk. The report shows the scan scope, and explicit path rules can still cross filesystem boundaries.
+
 - **Custom scan rules can require a project marker** ([#237](https://github.com/qveys/tm-exclusions/issues/237)). Use `pattern-if|marker-glob/directory-glob|reason` in config or add the rule with `--add pattern-if`. Apply and uninstall check for a matching regular sibling file.
 
 - **`--export-brewfile <file>` exports a restore manifest for Homebrew packages** ([#220](https://github.com/qveys/tm-exclusions/issues/220)): a standalone `brew bundle dump` of the installed formulae, casks and taps to an explicitly chosen path, for reinstalling with `brew bundle --file <file>` after a restore. It runs without scanning, modifying exclusions, sudo or a report, and no other mode writes a Brewfile; combining it with a run mode, config command, `--inventory` or `--tmux` exits 1. The dump goes to a temporary file beside the destination and replaces it only after success, so a failed refresh keeps the previous export. Missing Homebrew, a failed dump or an unwritable destination exits nonzero with a localized (en/fr) diagnostic. Covered by `tests/test_export_brewfile.sh` (stubbed `brew`, temporary HOME, destinations with spaces).
