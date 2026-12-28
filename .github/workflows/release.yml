@@ -48,7 +48,7 @@ jobs:
       - name: Generate Housekeeper App Token
         id: app-token
         if: ${{ env.HAS_APP_KEY != '' }}
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.HOUSEKEEPER_CLIENT_ID || 'Iv23lit6RUopXahrI5WB' }}
           private-key: ${{ secrets.HOUSEKEEPER_PRIVATE_KEY }}
@@ -61,7 +61,7 @@ jobs:
       # there is no long-lived PAT fallback.
       - name: Generate tap App Token
         id: tap-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.HOUSEKEEPER_CLIENT_ID || 'Iv23lit6RUopXahrI5WB' }}
           private-key: ${{ secrets.HOUSEKEEPER_PRIVATE_KEY }}
